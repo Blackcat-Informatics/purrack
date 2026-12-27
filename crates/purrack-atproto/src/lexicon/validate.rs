@@ -21,7 +21,11 @@ type Result<T> = core::result::Result<T, ValidationError>;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     /// The types whose values were not validated: those that the catalog lacks,
-    /// and those outside an open union.
+    /// those outside an open union, and those in a field that the schema calls
+    /// `unknown` or does not name.
+    ///
+    /// Within such a value, no further type is listed. A `$type` that is not the
+    /// name of a definition counts as no type.
     pub unvalidated: BTreeSet<TypeRef>,
     /// Whether a blob has the deprecated form of `cid` and `mimeType`, which
     /// states no size. Such a form is read but must not be written.
@@ -39,7 +43,7 @@ impl Report {
 impl Catalog {
     /// Validate a record under the Lexicon of its collection.
     ///
-    /// Unknown fields are ignored. The work grows with the size of the record
+    /// Fields that the schema does not name are no error. The work grows with the size of the record
     /// and not with the number of schemas that refer to each other.
     ///
     /// # Errors
@@ -141,7 +145,9 @@ impl Validator<'_> {
             (Schema::Ref(name), data) => self.reference(name, data),
             (Schema::Union { refs, closed }, data) => self.union(refs, *closed, data),
             (Schema::Unknown, data) => {
-                ensure(plain_object(data).is_some(), Violation::Type("unknown"))
+                ensure(plain_object(data).is_some(), Violation::Type("unknown"))?;
+                self.leave(data);
+                Ok(())
             }
             (schema, _) => Err(Violation::Type(schema.name()).into()),
         }
@@ -157,6 +163,7 @@ impl Validator<'_> {
         }
         for (name, data) in object.entries() {
             let Some(property) = schema.properties.get(name) else {
+                self.leave(data);
                 continue;
             };
             if property.nullable && *data == Data::Null {
@@ -166,6 +173,27 @@ impl Validator<'_> {
                 .map_err(|error| error.within(name))?;
         }
         Ok(())
+    }
+
+    /// Report the outermost types in a value that no schema describes.
+    fn leave(&mut self, data: &Data) {
+        match data {
+            Data::Array(items) => {
+                for item in items {
+                    self.leave(item);
+                }
+            }
+            Data::Object(object) if object.blob().is_none() => {
+                if let Some(name) = object.type_name().and_then(TypeRef::in_data) {
+                    self.report.unvalidated.insert(name);
+                } else {
+                    for (_, data) in object.entries() {
+                        self.leave(data);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     fn reference(&mut self, name: &TypeRef, data: &Data) -> Result<()> {

@@ -17,6 +17,10 @@ const CLOCK_BITS: u32 = 10;
 ///
 /// Its text has 13 characters, one spelling for each value, and sorts in the
 /// order of the values. Anyone can write any value, so the time proves nothing.
+///
+/// The syntax also admits text whose top bit is set, which the layout never
+/// uses. It can be read and written back, and its time exceeds
+/// [`Tid::MAX_MICROS`]. [`Tid::new`] makes no such value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Tid(u64);
 
@@ -72,12 +76,12 @@ impl FromStr for Tid {
             if text.len() != LEN {
                 return None;
             }
-            // The 13 digits carry 65 bits, and the first two must be zero.
+            // The 13 digits carry 65 bits, and the first must be zero.
             let value = text.bytes().try_fold(0_u128, |value, byte| {
                 let digit = DIGITS.iter().position(|&known| known == byte)?;
                 Some((value << 5) | digit as u128)
             })?;
-            u64::try_from(value).ok().filter(|value| value >> 63 == 0)
+            u64::try_from(value).ok()
         };
         read().map(Self).ok_or(SyntaxError { expected: "a TID" })
     }
@@ -116,7 +120,8 @@ pub struct TidAllocator {
 
 impl TidAllocator {
     /// Start an allocator. With `last`, every identifier is later than that
-    /// one, which keeps the order after a restart.
+    /// one, which keeps the order after a restart. If no time after `last`
+    /// fits, each allocation fails.
     ///
     /// # Errors
     /// [`TidError::ClockId`] if `clock_id` exceeds [`Tid::MAX_CLOCK_ID`].

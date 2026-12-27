@@ -23,7 +23,24 @@ fn prohibited_cbor_is_refused() {
     assert_eq!(field(b"\xf9\x3c\x00"), Err(DataError::Float));
     assert_eq!(field(b"\xf7"), Err(DataError::Simple(23)));
     assert_eq!(field(b"\xc1\x01"), Err(DataError::Tag(1)));
-    assert_eq!(field(b"\xd8\x2a\x41\x01"), Err(DataError::InvalidLink));
+    // A link is a zero byte, version 1, the codec, SHA-256, its length and 32 bytes.
+    let link = |head: [u8; 5], digest: usize| {
+        let content = [&head[..], &vec![7; digest]].concat();
+        let length = u8::try_from(content.len()).expect("a short link");
+        field(&[b"\xd8\x2a\x58", &[length][..], &content].concat())
+    };
+    assert!(link([0, 1, 0x71, 0x12, 32], 32).is_ok());
+    for (head, digest) in [
+        ([1, 1, 0x71, 0x12, 32], 32),
+        ([0, 0, 0x71, 0x12, 32], 32),
+        ([0, 1, 0x70, 0x12, 32], 32),
+        ([0, 1, 0x71, 0x13, 32], 32),
+        ([0, 1, 0x71, 0x12, 31], 32),
+        ([0, 1, 0x71, 0x12, 32], 31),
+        ([0, 1, 0x71, 0x12, 32], 33),
+    ] {
+        assert_eq!(link(head, digest), Err(DataError::InvalidLink), "{head:?}");
+    }
     assert_eq!(
         field(b"\x1b\x80\0\0\0\0\0\0\0"),
         Err(DataError::IntegerRange)
@@ -164,6 +181,15 @@ fn a_tid_joins_a_time_and_a_clock() {
     let last = Tid::new(Tid::MAX_MICROS, Tid::MAX_CLOCK_ID).expect("in range");
     assert_eq!(last.to_string(), "bzzzzzzzzzzzz");
     assert_eq!(Tid::new(Tid::MAX_MICROS + 1, 0), Err(TidError::Time));
+    // The syntax admits the top bit, up to 64 one bits.
+    for text in ["c222222222222", "jzzzzzzzzzzzz"] {
+        let tid: Tid = text.parse().expect("a TID");
+        assert!(tid > last && tid.micros() > Tid::MAX_MICROS);
+        assert_eq!(tid.to_string(), text);
+        let mut after = TidAllocator::new(0, Some(tid)).expect("a clock identifier");
+        assert_eq!(after.allocate(0), Err(TidError::Time));
+    }
+    assert!("k222222222222".parse::<Tid>().is_err());
     assert_eq!(Tid::new(0, Tid::MAX_CLOCK_ID + 1), Err(TidError::ClockId));
 }
 

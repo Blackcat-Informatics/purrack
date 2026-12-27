@@ -55,7 +55,7 @@ assert_eq!(Object::from_drisl(&note.to_drisl(), Limits::DEFAULT)?, note);
 | Work | `Limits` bounds the length and the nesting of the input. Validation follows the data and never a chain of schemas, so its work grows with the record |
 | Identifiers | Each identifier keeps its spelling. `normalized` gives the form for comparison |
 | Lexicons | The caller pins each Lexicon by the CID of its document. The crate fetches none |
-| Unknown types | A type without a schema in the catalog, or outside the list of an open union, is no error. The report names it |
+| Unknown types | A type is no error if the catalog lacks its schema, an open union does not list it, or it stands in a field that the schema calls `unknown` or does not name. The report names it |
 
 A permission set, an endpoint or a space type is checked when its Lexicon is
 loaded. The crate does not interpret permissions and does not validate the

@@ -245,6 +245,46 @@ fn unknown_types_are_reported_and_not_refused() {
 }
 
 #[test]
+fn types_that_no_schema_describes_are_reported() {
+    let lexicon = r#"{"lexicon":1,"id":"org.example.open","defs":{"main":{"type":"record","key":"any",
+        "record":{"type":"object","properties":{"any":{"type":"unknown"}}}}}}"#;
+    let catalog = catalog(&[lexicon]);
+    let typed = r#"{"$type":"org.example.part","inner":{"$type":"org.example.inner"}}"#;
+    for (fields, expected) in [
+        (format!(r#""any":{typed}"#), &["org.example.part"][..]),
+        (
+            format!(r#""any":{{"list":[1,{typed}]}}"#),
+            &["org.example.part"],
+        ),
+        (format!(r#""extra":{typed}"#), &["org.example.part"]),
+        (r#""any":{"a":1},"extra":[null]"#.to_owned(), &[]),
+    ] {
+        let record = format!(r#"{{"$type":"org.example.open",{fields}}}"#);
+        let expected = expected.iter().map(ToString::to_string).collect();
+        assert_eq!(validate(&catalog, &record), Ok(expected), "{fields}");
+    }
+}
+
+#[test]
+fn a_definition_may_contain_itself() {
+    let lexicon = r##"{"lexicon":1,"id":"org.example.tree","defs":{
+        "main":{"type":"record","key":"any","record":{"type":"object","properties":{"root":{"type":"ref","ref":"#node"}}}},
+        "node":{"type":"object","required":["n"],"properties":{"n":{"type":"integer","const":1,"default":1},
+            "next":{"type":"ref","ref":"#node"}}}}}"##;
+    let catalog = catalog(&[lexicon]);
+    let record = |leaf: i64| {
+        let (open, close) = (r#"{"n":1,"next":"#.repeat(40), "}".repeat(40));
+        format!(r#"{{"$type":"org.example.tree","root":{open}{{"n":{leaf}}}{close}}}"#)
+    };
+    assert_eq!(validate(&catalog, &record(1)), Ok(vec![]));
+    let place = format!("/root{}/n", "/next".repeat(40));
+    assert_eq!(
+        validate(&catalog, &record(2)),
+        Err((place, Violation::NotListed))
+    );
+}
+
+#[test]
 fn a_blob_of_the_deprecated_form_is_read_and_reported() {
     let blob = r#"{"cid":"bafkreiccldh766hwcnuxnf2wh6jgzepf2nlu2lvcllt63eww5p6chi4ity","mimeType":"image/png"}"#;
     let record = object(&format!(
@@ -307,6 +347,8 @@ fn a_strong_reference_needs_a_uri_and_a_permitted_cid() {
     );
     assert!(read(uri, "zdj7WhuEjrB52m1BisYCtmjH1hSKa7yZ3jEZ9JcXaFRD51wVz").is_err());
     assert!(read("https://example.com", cid).is_err());
+    // The same digest with an unused bit set.
+    assert!(read(uri, &cid.replace("rz2a", "rz2b")).is_err());
 }
 
 #[test]

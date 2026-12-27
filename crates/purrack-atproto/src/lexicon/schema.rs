@@ -267,12 +267,12 @@ fn schema(object: &Object, base: &Nsid) -> Result<Schema> {
     Ok(match required(object, "type")? {
         "boolean" => {
             let constant = optional(object, "const")?;
-            default::<bool>(object, constant.is_some())?;
+            optional::<bool>(object, "default")?;
             Schema::Boolean { constant }
         }
         "integer" => {
             let constant = optional::<i64>(object, "const")?;
-            default::<i64>(object, constant.is_some())?;
+            optional::<i64>(object, "default")?;
             let listed = list(object, "enum")?.map(BTreeSet::from_iter);
             Schema::Integer {
                 range: Bounds::new(optional(object, "minimum")?, optional(object, "maximum")?)?,
@@ -315,7 +315,12 @@ fn schema(object: &Object, base: &Nsid) -> Result<Schema> {
 
 fn string(object: &Object) -> Result<StringSchema> {
     let constant = optional::<&str>(object, "const")?;
-    default::<&str>(object, constant.is_some())?;
+    let default = optional::<&str>(object, "default")?;
+    ensure(
+        !(constant.is_some() && default.is_some()),
+        "default",
+        "a constant has no default",
+    )?;
     list::<&str>(object, "knownValues")?;
     let listed = object
         .get("enum")
@@ -334,15 +339,6 @@ fn string(object: &Object) -> Result<StringSchema> {
 }
 
 /// Check that a default has the right type and stands beside no constant.
-fn default<'a, T: Field<'a>>(object: &'a Object, constant: bool) -> Result<()> {
-    let default = optional::<T>(object, "default")?;
-    ensure(
-        !(constant && default.is_some()),
-        "default",
-        "a constant has no default",
-    )
-}
-
 /// Join a constant and a list of values into one list.
 fn narrow<T: Ord>(constant: Option<T>, listed: Option<BTreeSet<T>>) -> Result<Option<BTreeSet<T>>> {
     let Some(constant) = constant else {
