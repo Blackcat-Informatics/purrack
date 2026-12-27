@@ -1,0 +1,46 @@
+<!-- SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc. -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+
+# Contributing to purrack
+
+Read the [code of conduct](CODE_OF_CONDUCT.md). Report a security concern
+through the [private channel](SECURITY.md), never in a public issue.
+
+## Describe the change
+
+Search the [existing issues](https://github.com/Blackcat-Informatics/purrack/issues)
+first. For a defect, give the commit, the smallest input that shows it, and the
+expected and observed result. For a proposal, describe the task that needs it.
+
+All issues and pull requests go on GitHub.
+
+## Submit it
+
+Create a branch from `main` for one focused change. Run `make check` before you
+open the pull request. The [README](README.md#run-the-gates) lists the commands
+and their tools.
+
+Use a short descriptive commit subject. In the pull request, explain what
+changes and why, and list the checks that you ran and any that you left out.
+Commits on `main` are signed.
+
+## Establish the origin
+
+Contributors are responsible for the provenance and licensing of everything
+they submit, regardless of the tools, methods or assistance used in its
+creation. Give each new file of your own its SPDX header, and submit only code
+that you can offer under all three [licenses](LICENSING.md#code).
+
+Submit work that is not your own separately from your contributions. Mark it
+"Submitted on behalf of a third party: [named here]" and state its source and
+license, as the agreement below requires. Follow the rules for
+[third-party material](LICENSING.md#third-party-material).
+
+## Contributor License Agreement
+
+Contributions are accepted under the Blackcat Informatics® Inc. Individual
+Contributor License Agreement:
+https://gist.github.com/paudley/9dc0e45e79ad668b4c74b6c55a93e710
+
+CLA Assistant asks for your signature on your first pull request. One
+signature covers every Blackcat Informatics® repository that refers to it.
