@@ -21,6 +21,8 @@ class Problems(unittest.TestCase):
         (self.root / "LICENSES").mkdir()
         for path in check.LICENSES:
             shutil.copyfile(ROOT / path, self.root / path)
+        for folder in check.VENDORED:
+            shutil.copytree(ROOT / folder, self.root / folder)
         self.write("guide.md", check.DOCUMENTS)
         self.write("tool.py", check.CODE)
 
@@ -59,6 +61,18 @@ class Problems(unittest.TestCase):
             text.write(b"\n")
         (self.root / "LICENSE-MULAN").unlink()
         self.assertEqual(len(self.found()), 2)
+
+    def test_refuses_altered_added_or_missing_material_from_elsewhere(self):
+        for folder in check.VENDORED:
+            file = next(path for path in (self.root / folder).rglob("*") if path.is_file())
+            original = file.read_bytes()
+            file.write_bytes(original + b"\n")
+            self.assertEqual(len(self.found()), 1)
+            file.unlink()
+            self.assertEqual(len(self.found()), 1)
+            file.write_bytes(original)
+            self.write(f"{folder}added.py", check.CODE)
+            self.assertEqual(len(self.found()), 1)
 
 
 if __name__ == "__main__":
