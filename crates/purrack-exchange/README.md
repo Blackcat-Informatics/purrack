@@ -1,0 +1,41 @@
+<!-- SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc. -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+
+# purrack-exchange
+
+What a protocol engine asks of its host, and the HTTP response header fields
+that it reads as typed values. The crate opens no connection, reads no clock and
+has no dependency.
+
+```rust
+use purrack_exchange::header;
+
+// Two lines of the field `Link` in one response. The first is malformed.
+let lines = [
+    r#"<card.acl; rel="acl""#,
+    r#"<card.acl>; rel="acl", <http://www.w3.org/ns/ldp#Resource>; rel="type""#,
+];
+let links: Vec<_> = lines.into_iter().filter_map(|line| header::link(line).ok()).flatten().collect();
+let acl = links.iter().find(|link| link.relates("acl"));
+assert_eq!(acl.map(header::Link::target), Some("card.acl"));
+
+let tag = header::etag(r#""v1""#)?;
+assert!(!tag.is_weak());
+assert_eq!(tag.to_string(), r#""v1""#);
+# Ok::<(), header::HeaderError>(())
+```
+
+## Contract
+
+| Subject | Rule |
+| --- | --- |
+| Clock | The host gives the time in microseconds since the Unix epoch. It may repeat and run back |
+| Entropy | The host fills a buffer with random bytes, or reports that it cannot |
+| Field lines | A function reads one line. A malformed line is refused whole, with the place of the fault. The other lines are not affected |
+| `Link` | RFC 8288. A target stays as it was written. A link with an anchor speaks for another resource, so `Link::relates` does not count it |
+| `WWW-Authenticate` | RFC 9110. A line can hold several challenges. A challenge that repeats a parameter is refused |
+| `ETag` | RFC 9110, with the strong and the weak comparison |
+| `Allow` | RFC 9110. The case of a method matters |
+| `Accept-Patch`, `Accept-Post`, `Accept-Put` | A list of media ranges, as the Solid Protocol defines for `Accept-Put` |
+
+The crate does not define the HTTP exchange itself.

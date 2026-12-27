@@ -5,6 +5,9 @@
 
 ## Unreleased
 
+- Add `purrack-exchange`: the clock and entropy interfaces of a host, and the
+  header fields `Link`, `WWW-Authenticate`, `ETag`, `Allow`, `Accept-Patch`,
+  `Accept-Post` and `Accept-Put`.
 - Add `purrack-atproto`: the AT Protocol data model in DRISL-CBOR and JSON,
   its identifiers, and the validation of records under pinned Lexicons.
 - Offer code under MIT, Apache-2.0 or MulanPSL-2.0 and documentation under

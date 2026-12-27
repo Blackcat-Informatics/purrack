@@ -8,8 +8,8 @@ the home for the host programs that build on
 [PurRDF](https://github.com/Blackcat-Informatics/purrdf), the RDF 1.2 toolkit of
 [Blackcat Informatics® Inc.](https://blackcatinformatics.ca/)
 
-Its scope is four programs. None of them exists yet. The first part of the
-personal server does, as a library.
+Its scope is four programs. None of them exists yet. The first parts
+do, as libraries.
 
 - A personal server with an AT Protocol personal data server
 - A Solid pod server
@@ -19,6 +19,7 @@ personal server does, as a library.
 | Crate | Content |
 | --- | --- |
 | [`purrack-atproto`](crates/purrack-atproto/README.md) | The AT Protocol data model, its identifiers and Lexicon validation |
+| [`purrack-exchange`](crates/purrack-exchange/README.md) | The clock and the random source that a host supplies, and typed HTTP header fields |
 
 The repository has no release, and its crates are not on a registry.
 
