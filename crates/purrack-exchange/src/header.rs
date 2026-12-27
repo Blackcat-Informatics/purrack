@@ -11,7 +11,9 @@
 //! A field value is bytes, and a function reads text. The host decodes the
 //! bytes as UTF-8, or maps each byte to the character of that number as `fetch`
 //! does. The grammars give no meaning to a character beyond ASCII, so both ways
-//! are read alike.
+//! give the same structure. The text that a function returns stays in the chosen
+//! decoding, so the host encodes an entity tag in the way in which it decoded it.
+//! Only the second way keeps a tag that is not UTF-8.
 
 mod challenge;
 mod link;
@@ -160,7 +162,8 @@ impl MediaRange {
 }
 
 /// Read one of the fields `Accept-Patch`, `Accept-Post` and `Accept-Put`: the
-/// media types that the method accepts.
+/// media types that the method accepts. An empty value gives an empty list, also
+/// for `Accept-Patch`, whose grammar asks for one type.
 ///
 /// # Errors
 /// [`HeaderError`] if the value is no list of media ranges.

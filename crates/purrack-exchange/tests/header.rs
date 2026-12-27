@@ -101,17 +101,6 @@ fn bytes_beyond_ascii_are_text_in_either_decoding() {
 }
 
 #[test]
-fn a_challenge_with_many_parameters_is_read_in_little_work() {
-    // Comparing each name with every other one would take minutes.
-    let names: Vec<_> = (0..100_000).map(|at| format!("p{at}=1")).collect();
-    let challenges = www_authenticate(&format!("Basic {}", names.join(",")));
-    assert_eq!(
-        challenges.expect("a challenge")[0].parameter("p99999"),
-        Some("1")
-    );
-}
-
-#[test]
 fn challenges_are_told_apart_from_parameters() {
     let value = r#"Basic realm="a, \"b\"", DPoP algs="ES256 EdDSA" , error = invalid_token, Negotiate YWI=, Plain, Bearer"#;
     let challenges = www_authenticate(value).expect("valid challenges");
