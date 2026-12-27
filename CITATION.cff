@@ -9,7 +9,9 @@ authors:
   - name: "Blackcat Informatics® Inc."
     website: "https://blackcatinformatics.ca/"
 repository-code: "https://github.com/Blackcat-Informatics/purrack"
-abstract: Resource, Attestation and Codec Kernel.
+abstract: >-
+  The purrdf RACK (Resources, Attestations, Codecs and Kernels), the home for
+  the host programs that build on PurRDF.
 license:
   - MIT
   - Apache-2.0

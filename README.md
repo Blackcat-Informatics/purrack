@@ -3,11 +3,20 @@
 
 # purrack
 
-purrack is the Resource, Attestation and Codec Kernel of
+purrack is the purrdf RACK: Resources, Attestations, Codecs and Kernels. It is
+the home for the host programs that build on
+[PurRDF](https://github.com/Blackcat-Informatics/purrdf), the RDF 1.2 toolkit of
 [Blackcat Informatics® Inc.](https://blackcatinformatics.ca/)
 
+Its scope is four programs. None of them exists yet.
+
+- A personal server with an AT Protocol personal data server
+- A Solid pod server
+- A host for the EU Digital Identity Wallet
+- A Solid client
+
 The repository holds its license terms, contribution rules and checks. It
-contains no library code and has no release.
+contains no program code and has no release.
 
 ## Run the gates
 
@@ -33,6 +42,9 @@ same command on every pull request.
 
 | Term | Meaning |
 | --- | --- |
+| AT Protocol | The open protocol for social applications in which a personal data server holds each account's records |
+| EU Digital Identity Wallet | The wallet for identity data and attestations that the European Union's eIDAS regulation defines |
+| Solid | The specifications for personal data stores, called pods, that applications read and write with their owner's permission |
 | Code terms | The choice of `MIT OR Apache-2.0 OR MulanPSL-2.0` that covers every file except documentation and the license texts |
 | Documentation terms | `CC-BY-4.0`, which covers Markdown files, issue forms and the citation record |
 | SPDX header | The two comment lines at the top of a file that name its copyright holder and its license |
