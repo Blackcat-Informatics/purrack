@@ -33,8 +33,9 @@ SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
 The [Creative Commons Attribution 4.0 International license](LICENSES/CC-BY-4.0.txt)
 covers Markdown files, issue forms and the citation record. They carry
-`SPDX-License-Identifier: CC-BY-4.0`. When you share an adaptation, credit the
-copyright holder, link to the source and the license, and identify your changes.
+`SPDX-License-Identifier: CC-BY-4.0`. When you share the material, credit the
+copyright holder, link to the source and the license, and state whether you
+changed it.
 
 ## About MulanPSL-2.0
 
@@ -65,7 +66,9 @@ license text with a reviewed SHA-256 digest.
 The repository contains no third-party material except the license texts
 themselves. Such material keeps its own terms under every choice above. A change
 that adds some names its scope and license here, includes the full license text
-and records the origin in [Provenance](PROVENANCE.md).
+and records the origin in [Provenance](PROVENANCE.md). It keeps the original
+notices, and adds a rule for the files to `tools/check.py`, which otherwise
+refuses them.
 
 ## Commercial licensing
 
@@ -80,22 +83,20 @@ To obtain such a license, contact <licensing@blackcatinformatics.ca>.
 
 "Blackcat Informatics®" is a registered trademark of Blackcat Informatics® Inc.
 None of the open licenses grants a right to use this name, its logos or its
-marks beyond the notices that a license requires. See Apache License 2.0 §6 and
+marks, except as the license itself states. See Apache License 2.0 §6 and
 MulanPSL-2.0 §3. Nominative references, such as "built on purrack", are
 permitted. Uses that imply endorsement or origin are not.
 
 ## Contributions
 
-Unless you explicitly state otherwise, any contribution that you intentionally
-submit for inclusion is licensed under the terms above, code under
-`MIT OR Apache-2.0 OR MulanPSL-2.0` and documentation under `CC-BY-4.0`, without
-additional terms or conditions.
-
-Contributions are also subject to the
+Contributions are accepted under the
 [Contributor License Agreement](CONTRIBUTING.md#contributor-license-agreement).
-It permits Blackcat Informatics® Inc. to license contributed material under other
-terms, including proprietary ones, so that the commercial reservation covers the
-whole work. You keep the copyright in your contribution.
+The project offers them to recipients under the terms above: code under
+`MIT OR Apache-2.0 OR MulanPSL-2.0` and documentation under `CC-BY-4.0`.
+
+The agreement also permits Blackcat Informatics® Inc. to license contributed
+material under other terms, including proprietary ones, so that the commercial
+reservation extends to it. You keep the copyright in your contribution.
 
 ## Copyright notice
 

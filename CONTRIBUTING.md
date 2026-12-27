@@ -28,10 +28,13 @@ Commits on `main` are signed.
 
 Contributors are responsible for the provenance and licensing of everything
 they submit, regardless of the tools, methods or assistance used in its
-creation. Submit only code that you can offer under all three
-[licenses](LICENSING.md#code). Give each new file its SPDX header. Record
-material from elsewhere in [Provenance](PROVENANCE.md) with its source,
-revision and terms.
+creation. Give each new file of your own its SPDX header, and submit only code
+that you can offer under all three [licenses](LICENSING.md#code).
+
+Submit work that is not your own separately from your contributions. Mark it
+"Submitted on behalf of a third party: [named here]" and state its source and
+license, as the agreement below requires. Follow the rules for
+[third-party material](LICENSING.md#third-party-material).
 
 ## Contributor License Agreement
 

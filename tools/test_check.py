@@ -39,11 +39,20 @@ class Problems(unittest.TestCase):
     def test_refuses_the_terms_of_the_other_kind(self):
         self.write("guide.md", check.CODE)
         self.write("tool.py", check.DOCUMENTS)
-        self.assertEqual(len(self.found()), 2)
+        self.assertEqual({line.split(":")[0] for line in self.found()}, {"guide.md", "tool.py"})
 
     def test_refuses_a_file_without_a_header(self):
         (self.root / "tool.py").write_text("pass\n", encoding="utf-8")
         self.assertEqual(len(self.found()), 2)
+
+    def test_refuses_a_second_license_below_the_header(self):
+        with (self.root / "tool.py").open("a", encoding="utf-8") as text:
+            text.write("\n# SPDX-License-Identifier: GPL-3.0-only\n")
+        self.assertEqual(self.found(), ["tool.py: also declares 'SPDX-License-Identifier: GPL-3.0-only'"])
+
+    def test_refuses_a_link(self):
+        (self.root / "link.py").symlink_to("tool.py")
+        self.assertEqual(len(self.found()), 1)
 
     def test_refuses_an_altered_or_missing_license_text(self):
         with (self.root / "LICENSE-MIT").open("ab") as text:

@@ -4,14 +4,21 @@
 """Check the license texts and the SPDX header of every file in the repository."""
 
 import hashlib
+import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 COPYRIGHT = "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc."
 CODE = "MIT OR Apache-2.0 OR MulanPSL-2.0"
 DOCUMENTS = "CC-BY-4.0"
+IDENTIFIER = "SPDX-License-Identifier:"
+# A declaration has nothing but comment marks before it.
+DECLARATION = re.compile(rf"\W*{IDENTIFIER}")
 HEADER_LINES = 4
+# A second declaration this near the top means that other terms also apply.
+DECLARATION_LINES = 20
 
 # The SHA-256 digest of each reviewed license text.
 LICENSES = {
@@ -31,13 +38,16 @@ def terms(path):
 
 def header_value(line):
     """Return a header line without its comment marks."""
-    return line.strip().removeprefix("<!--").removesuffix("-->").strip("#/ ")
+    return line.strip().removeprefix("<!--").removesuffix("-->").strip("#/*- ")
 
 
 def problems(root, paths):
     """Return a line for each license text or header that breaks the rules."""
     found = [f"{path}: the license text is missing" for path in LICENSES if path not in paths]
     for path in paths:
+        if (root / path).is_symlink() or not (root / path).is_file():
+            found.append(f"{path}: not a regular file; add a rule for it to tools/check.py")
+            continue
         data = (root / path).read_bytes()
         if path in LICENSES:
             if hashlib.sha256(data).hexdigest() != LICENSES[path]:
@@ -49,10 +59,15 @@ def problems(root, paths):
             found.append(f"{path}: not UTF-8 text, so it cannot carry an SPDX header; "
                          "add a rule for this kind of file to tools/check.py")
             continue
-        head = [header_value(line) for line in text.splitlines()[:HEADER_LINES]]
-        for line in (COPYRIGHT, f"SPDX-License-Identifier: {terms(path)}"):
-            if line not in head:
-                found.append(f"{path}: the first {HEADER_LINES} lines lack '{line}'")
+        lines = [header_value(line) for line in text.splitlines()[:DECLARATION_LINES]]
+        expected = f"{IDENTIFIER} {terms(path)}"
+        for line in (COPYRIGHT, expected):
+            if line not in lines[:HEADER_LINES]:
+                found.append(f"{path}: the first {HEADER_LINES} lines lack '{line}'. For material "
+                             "from elsewhere, keep its notices and add a rule to tools/check.py")
+        for line in lines:
+            if DECLARATION.match(line) and line != expected:
+                found.append(f"{path}: also declares '{line}'")
     return found
 
 
@@ -62,7 +77,7 @@ def main():
         ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
         check=True, capture_output=True).stdout.decode().split("\0")
     # A deleted file stays listed until the deletion is staged.
-    paths = sorted({path for path in listed if path and (root / path).is_file()})
+    paths = sorted({path for path in listed if path and os.path.lexists(root / path)})
     found = problems(root, paths)
     for line in found:
         print(line, file=sys.stderr)
