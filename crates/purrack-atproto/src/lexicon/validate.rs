@@ -43,8 +43,9 @@ impl Report {
 impl Catalog {
     /// Validate a record under the Lexicon of its collection.
     ///
-    /// Fields that the schema does not name are no error. The work grows with the size of the record
-    /// and not with the number of schemas that refer to each other.
+    /// Fields that the schema does not name are no error. The work grows with
+    /// the size of the record and not with the number of schemas that refer to
+    /// each other.
     ///
     /// # Errors
     /// [`ValidationError`] for the first rule that the record breaks. A type
@@ -183,16 +184,20 @@ impl Validator<'_> {
                     self.leave(item);
                 }
             }
-            Data::Object(object) if object.blob().is_none() => {
+            Data::Object(object) => {
                 if let Some(name) = object.type_name().and_then(TypeRef::in_data) {
                     self.report.unvalidated.insert(name);
                 } else {
-                    for (_, data) in object.entries() {
-                        self.leave(data);
-                    }
+                    self.leave_fields(object);
                 }
             }
             _ => {}
+        }
+    }
+
+    fn leave_fields(&mut self, object: &Object) {
+        for (_, data) in object.entries() {
+            self.leave(data);
         }
     }
 
@@ -251,6 +256,8 @@ impl Validator<'_> {
                 max_size.is_none_or(|max| blob.size <= max),
                 Violation::BlobSize,
             )?;
+            // A blob may have further fields, which no schema describes.
+            self.leave_fields(object);
             blob.mime_type
         } else {
             let mime_type = legacy_mime_type(object).ok_or(Violation::Type("blob"))?;

@@ -247,9 +247,15 @@ fn unknown_types_are_reported_and_not_refused() {
 #[test]
 fn types_that_no_schema_describes_are_reported() {
     let lexicon = r#"{"lexicon":1,"id":"org.example.open","defs":{"main":{"type":"record","key":"any",
-        "record":{"type":"object","properties":{"any":{"type":"unknown"}}}}}}"#;
+        "record":{"type":"object","properties":{"any":{"type":"unknown"},"file":{"type":"blob"}}}}}}"#;
     let catalog = catalog(&[lexicon]);
     let typed = r#"{"$type":"org.example.part","inner":{"$type":"org.example.inner"}}"#;
+    let blob = |more: &str| {
+        let link = "bafkreiccldh766hwcnuxnf2wh6jgzepf2nlu2lvcllt63eww5p6chi4ity";
+        format!(
+            r#"{{"$type":"blob","ref":{{"$link":"{link}"}},"mimeType":"a/b","size":1,"more":{more}}}"#
+        )
+    };
     for (fields, expected) in [
         (format!(r#""any":{typed}"#), &["org.example.part"][..]),
         (
@@ -257,6 +263,9 @@ fn types_that_no_schema_describes_are_reported() {
             &["org.example.part"],
         ),
         (format!(r#""extra":{typed}"#), &["org.example.part"]),
+        (format!(r#""extra":{}"#, blob(typed)), &["org.example.part"]),
+        (format!(r#""file":{}"#, blob(typed)), &["org.example.part"]),
+        (format!(r#""file":{}"#, blob("1")), &[]),
         (r#""any":{"a":1},"extra":[null]"#.to_owned(), &[]),
     ] {
         let record = format!(r#"{{"$type":"org.example.open",{fields}}}"#);

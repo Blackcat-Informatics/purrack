@@ -338,7 +338,6 @@ fn string(object: &Object) -> Result<StringSchema> {
     })
 }
 
-/// Check that a default has the right type and stands beside no constant.
 /// Join a constant and a list of values into one list.
 fn narrow<T: Ord>(constant: Option<T>, listed: Option<BTreeSet<T>>) -> Result<Option<BTreeSet<T>>> {
     let Some(constant) = constant else {

@@ -15,6 +15,9 @@ pub struct Limits {
     /// the input, so this also bounds the memory.
     pub max_bytes: usize,
     /// The most arrays and objects open at once.
+    ///
+    /// Decoding uses the call stack once for each level. The default needs less
+    /// than 512 KiB in a debug build. The largest value needs up to 2 MiB.
     pub max_depth: u8,
 }
 
