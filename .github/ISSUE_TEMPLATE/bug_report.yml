@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+# SPDX-License-Identifier: CC-BY-4.0
+name: Bug report
+description: Report an unexpected result or a failed check.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For security concerns, use the [private reporting process](https://github.com/Blackcat-Informatics/purrack/blob/main/SECURITY.md).
+        Remove private data from examples and logs.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: Give the command and the smallest input that shows the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and observed behavior
+      description: Include the relevant error message or the first difference in output.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the platform and the tool versions.

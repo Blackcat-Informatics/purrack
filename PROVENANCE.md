@@ -1,0 +1,16 @@
+<!-- SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc. -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+
+# Provenance
+
+This record names the origin and terms of material that was not written for
+purrack. [Licensing](LICENSING.md) states the terms of everything else.
+
+| Material | Origin and terms |
+| --- | --- |
+| `LICENSE-MIT`, `LICENSE-APACHE`, `LICENSE-MULAN`, `LICENSES/CC-BY-4.0.txt` | Unchanged from the [PurRDF repository](https://github.com/Blackcat-Informatics/purrdf/tree/438a0bf07b62b082e4623c0e851272e95d39afa8). Each text states its own terms. |
+| `LICENSING.md`, and the public key in `SECURITY.md` | The licensing terms adapt those of the same PurRDF revision, © 2026 Blackcat Informatics® Inc., [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The key is unchanged. |
+| Code of conduct, issue forms, pull request template and the outline of the contribution guide and security policy | Adapted from the [thin-rust repository](https://github.com/Blackcat-Informatics/thin-rust/tree/f9a5c9085a1e4861a63217dc4554f2663595abfd), © 2026 Blackcat Informatics® Inc., [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). |
+
+For other material, record the source, the exact revision, the paths, the terms
+and any change made to it.
