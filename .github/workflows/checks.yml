@@ -17,12 +17,89 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The only job. It builds nothing, so it needs no planning job.
-  check:
+  # Checks that need no build, and the choice of what to build.
+  plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 2
+    outputs:
+      rust: ${{ steps.paths.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # GitHub checks out a pull request as its merge into main, so the
+          # first parent holds what the change started from.
+          fetch-depth: 2
+          persist-credentials: false
+      - run: make policy
+      - name: Read the changed paths
+        id: paths
+        # The README.md of a crate is not a document here, because its examples
+        # are tests.
+        run: |
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          printf '%s\n' "$changed"
+          if grep -qvE '^([^/]+\.md|CITATION\.cff|\.github/(ISSUE_TEMPLATE/.+|[^/]+\.md))$' <<< "$changed"; then
+            echo rust=true >> "$GITHUB_OUTPUT"
+          else
+            echo rust=false >> "$GITHUB_OUTPUT"
+          fi
+
+  rust:
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MSRV: '1.101.0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: make check
+      - name: Install the compilers
+        id: compiler
+        run: |
+          rustup toolchain install
+          rustup toolchain install "$MSRV" --profile minimal
+          echo "version=$(rustc --version)" >> "$GITHUB_OUTPUT"
+      - name: Restore the build cache
+        id: build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: build-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: build-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler.outputs.version }}-${{ hashFiles('Cargo.lock') }}-
+      - name: Install the WebAssembly host
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: make rust
+      - run: make wasm
+      - name: Build on the oldest supported compiler
+        run: cargo +"$MSRV" check --locked --workspace
+      - name: Save the build cache
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: ${{ steps.build.outputs.cache-primary-key }}
+
+  # The summary. It runs always, and accepts a skipped build only where the plan
+  # asked for none.
+  check:
+    needs: [plan, rust]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Judge the other jobs
+        env:
+          PLAN: ${{ needs.plan.result }}
+          DUE: ${{ needs.plan.outputs.rust }}
+          RUST: ${{ needs.rust.result }}
+        run: |
+          echo "plan: $PLAN, rust: $RUST, rust due: $DUE"
+          case "$PLAN $DUE $RUST" in
+            'success true success' | 'success false skipped') ;;
+            *) exit 1 ;;
+          esac

@@ -4,3 +4,5 @@
 /.worktrees/
 /.stage/
 __pycache__/
+
+/target/
