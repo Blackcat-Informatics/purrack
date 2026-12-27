@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
 * text=auto eol=lf
+*.png binary
 # The digests in tools/check.py cover the exact bytes.
 /LICENSE-* -text
 /LICENSES/* -text

@@ -16,6 +16,7 @@ DOCUMENTS = "CC-BY-4.0"
 IDENTIFIER = "SPDX-License-Identifier:"
 # A declaration has nothing but comment marks before it.
 DECLARATION = re.compile(rf"\W*{IDENTIFIER}")
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 HEADER_LINES = 4
 # A second declaration this near the top means that other terms also apply.
 DECLARATION_LINES = 20
@@ -53,6 +54,11 @@ def problems(root, paths):
             if hashlib.sha256(data).hexdigest() != LICENSES[path]:
                 found.append(f"{path}: the text differs from the reviewed copy")
             continue
+        # PROVENANCE.md states the terms of the images, which cannot carry a header.
+        if path.endswith(".png"):
+            if not data.startswith(PNG_SIGNATURE):
+                found.append(f"{path}: not a PNG image")
+            continue
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
@@ -82,7 +88,7 @@ def main():
     for line in found:
         print(line, file=sys.stderr)
     if not found:
-        print(f"check: {len(paths)} files carry their license terms")
+        print(f"check: {len(paths)} files keep the license rules")
     return 1 if found else 0
 
 

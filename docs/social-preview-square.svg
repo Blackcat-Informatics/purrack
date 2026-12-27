@@ -1,0 +1,150 @@
+<!-- SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc. -->
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1080" role="img" aria-labelledby="title desc">
+  <title id="title">purrack</title>
+  <desc id="desc">Serve yourself. Resources, Attestations, Codecs and Kernels. A black cat carries a server rack by its handle. The rack has a red, a blue, a yellow and a green unit.</desc>
+  <defs>
+    <filter id="soft-white-glow" x="-12%" y="-12%" width="124%" height="124%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0" stdDeviation="18" flood-color="#ffffff" flood-opacity="0.78"/>
+      <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#ffffff" flood-opacity="0.72"/>
+    </filter>
+    <style>
+      .cat { fill: #111214; }
+      .feature { fill: #ffffff; }
+      .feature-stroke { fill: none; stroke: #ffffff; stroke-linecap: round; stroke-linejoin: round; }
+      text { font-family: "DejaVu Sans", sans-serif; }
+    </style>
+    <linearGradient id="night" x2="1" y2="1">
+      <stop stop-color="#0b0f17"/>
+      <stop offset="1" stop-color="#141c2b"/>
+    </linearGradient>
+  </defs>
+  <rect width="1080" height="1080" fill="url(#night)"/>
+  <g transform="translate(192 -32) scale(.68)">
+  <g id="purrack-logo" filter="url(#soft-white-glow)">
+    <g id="cat-head-core">
+      <path id="cat-silhouette" class="cat" d="
+        M512 268
+        C548 268 583 272 616 282
+        C677 204 777 116 811 119
+        C833 154 842 280 825 374
+        C820 405 813 434 804 459
+        C820 474 842 481 864 478
+        C853 507 827 529 794 540
+        C817 551 841 555 867 552
+        C850 580 817 601 776 607
+        C737 694 635 750 512 750
+        C389 750 287 694 248 607
+        C207 601 174 580 157 552
+        C183 555 207 551 230 540
+        C197 529 171 507 160 478
+        C182 481 204 474 220 459
+        C211 434 204 405 199 374
+        C182 280 191 154 213 119
+        C247 116 347 204 408 282
+        C441 272 476 268 512 268 Z"/>
+
+      <path id="left-inner-ear" class="feature" d="
+        M251 173
+        C289 192 360 250 399 318
+        C364 337 330 355 299 374
+        C267 312 247 235 251 173 Z"/>
+      <path id="right-inner-ear" class="feature" d="
+        M773 173
+        C735 192 664 250 625 318
+        C660 337 694 355 725 374
+        C757 312 777 235 773 173 Z"/>
+
+      <path id="left-eye" class="feature" d="
+        M307 458
+        C352 427 420 426 474 459
+        C430 501 358 503 307 458 Z"/>
+      <path id="right-eye" class="feature" d="
+        M550 459
+        C604 426 672 427 717 458
+        C666 503 594 501 550 459 Z"/>
+
+      <path id="left-pupil" class="cat" d="
+        M386 442
+        C407 470 407 527 386 555
+        C365 527 365 470 386 442 Z"/>
+      <path id="right-pupil" class="cat" d="
+        M638 442
+        C659 470 659 527 638 555
+        C617 527 617 470 638 442 Z"/>
+      <path id="left-eye-spark" class="feature" d="M396 461 C404 474 403 493 396 508 C386 493 387 474 396 461 Z"/>
+      <path id="right-eye-spark" class="feature" d="M648 461 C656 474 655 493 648 508 C638 493 639 474 648 461 Z"/>
+
+      <path id="left-brow" class="feature-stroke" stroke-width="9" d="M307 422 C358 397 432 405 474 447"/>
+      <path id="right-brow" class="feature-stroke" stroke-width="9" d="M717 422 C666 397 592 405 550 447"/>
+
+      <path id="nose" class="feature" d="
+        M475 570
+        C491 558 533 558 549 570
+        C544 586 528 601 512 614
+        C496 601 480 586 475 570 Z"/>
+
+      <g id="whiskers" stroke-width="7">
+        <path class="feature-stroke" d="M226 552 C293 541 354 546 409 566"/>
+        <path class="feature-stroke" d="M236 585 C301 572 361 578 416 599"/>
+        <path class="feature-stroke" d="M798 552 C731 541 670 546 615 566"/>
+        <path class="feature-stroke" d="M788 585 C723 572 663 578 608 599"/>
+      </g>
+    </g>
+
+    <g id="service-rack" transform="rotate(-5 512 640)" stroke-linecap="round" stroke-linejoin="round">
+      <path id="rack-handle-edge" fill="none" stroke="#111214" stroke-width="46" d="M424 700 V674 Q424 647 451 647 H573 Q600 647 600 674 V700"/>
+      <path id="rack-handle" fill="none" stroke="#fffdf5" stroke-width="25" d="M424 700 V674 Q424 647 451 647 H573 Q600 647 600 674 V700"/>
+      <rect id="rack-frame" x="354" y="692" width="316" height="252" rx="24" fill="#fffdf5" stroke="#111214" stroke-width="13"/>
+      <g id="unit-resources">
+        <rect x="375" y="712" width="274" height="48" rx="10" fill="#ea4335" stroke="#111214" stroke-width="8"/>
+        <path fill="none" stroke="#fffdf5" stroke-width="17" d="M405 736 h.01 M433 736 h.01"/>
+        <path fill="none" stroke="#111214" stroke-width="10" d="M537 727 v18 M563 727 v18 M589 727 v18 M615 727 v18"/>
+      </g>
+      <g id="unit-attestations">
+        <rect x="375" y="766.5" width="274" height="48" rx="10" fill="#4285f4" stroke="#111214" stroke-width="8"/>
+        <path fill="none" stroke="#fffdf5" stroke-width="17" d="M405 790.5 h.01 M433 790.5 h.01"/>
+        <path fill="none" stroke="#111214" stroke-width="10" d="M537 781.5 v18 M563 781.5 v18 M589 781.5 v18 M615 781.5 v18"/>
+      </g>
+      <g id="unit-codecs">
+        <rect x="375" y="821" width="274" height="48" rx="10" fill="#fbbc05" stroke="#111214" stroke-width="8"/>
+        <path fill="none" stroke="#fffdf5" stroke-width="17" d="M405 845 h.01 M433 845 h.01"/>
+        <path fill="none" stroke="#111214" stroke-width="10" d="M537 836 v18 M563 836 v18 M589 836 v18 M615 836 v18"/>
+      </g>
+      <g id="unit-kernels">
+        <rect x="375" y="875.5" width="274" height="48" rx="10" fill="#34a853" stroke="#111214" stroke-width="8"/>
+        <path fill="none" stroke="#fffdf5" stroke-width="17" d="M405 899.5 h.01 M433 899.5 h.01"/>
+        <path fill="none" stroke="#111214" stroke-width="10" d="M537 890.5 v18 M563 890.5 v18 M589 890.5 v18 M615 890.5 v18"/>
+      </g>
+    </g>
+
+    <g id="mouth-bite" class="cat">
+      <path id="upper-mouth" d="
+        M459 604
+        C474 621 492 629 512 629
+        C532 629 550 621 565 604
+        L565 637
+        C552 633 545 642 540 657
+        C527 650 518 640 512 627
+        C506 640 497 650 484 657
+        C479 642 472 633 459 637 Z"/>
+      <path id="left-tiny-fang" d="M446 615 L471 615 L459 638 Z"/>
+      <path id="right-tiny-fang" d="M553 615 L578 615 L565 638 Z"/>
+    </g>
+  </g>
+  </g>
+  <g text-anchor="middle">
+  <text x="540" y="778" font-size="146" font-weight="700" fill="#ffffff">purrack</text>
+  <text x="540" y="872" font-size="58" font-weight="700" fill="#ffcf54">Serve yourself.</text>
+  </g>
+  <text x="212" y="950" font-size="42" fill="#c9d6e8"><tspan font-weight="700" fill="#ff6b5e">R</tspan>esources</text>
+  <text x="560" y="950" font-size="42" fill="#c9d6e8"><tspan font-weight="700" fill="#7aa7ff">A</tspan>ttestations</text>
+  <text x="212" y="1016" font-size="42" fill="#c9d6e8"><tspan font-weight="700" fill="#ffcf54">C</tspan>odecs</text>
+  <text x="560" y="1016" font-size="42" fill="#c9d6e8"><tspan font-weight="700" fill="#5fd07e">K</tspan>ernels</text>
+  <g stroke-width="16">
+    <path stroke="#ea4335" d="M0 1072 H270"/>
+    <path stroke="#4285f4" d="M270 1072 H540"/>
+    <path stroke="#fbbc05" d="M540 1072 H810"/>
+    <path stroke="#34a853" d="M810 1072 H1080"/>
+  </g>
+</svg>

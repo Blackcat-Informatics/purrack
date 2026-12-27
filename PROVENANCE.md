@@ -15,3 +15,12 @@ purrack. [Licensing](LICENSING.md) states the terms of everything else.
 
 For other material, record the source, the exact revision, the paths, the terms
 and any change made to it.
+
+## Brand artwork
+
+The [logo and sharing cards](docs/BRAND.md) use the cat, bite and glow of the
+[PurRDF logo](https://github.com/Blackcat-Informatics/purrdf/blob/9c53340b1b5d73b4fd1ec73f396644ca0233620a/docs/purrdf-logo.svg),
+unchanged, and the layout of the
+[thin-rust sharing cards](https://github.com/Blackcat-Informatics/thin-rust/blob/c5efb38ff9656943caa929aa644b774b407113ac/docs/BRAND.md#sharing-cards).
+The server rack is original to purrack. The SVG files and the rendered PNG files
+are © 2026 Blackcat Informatics® Inc., under the [code terms](LICENSING.md#code).
