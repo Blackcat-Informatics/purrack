@@ -5,7 +5,13 @@
 //!
 //! Each function reads the value of one field line. A response can hold several
 //! lines of one name. Read each by itself, so that a malformed line does not
-//! hide a valid one.
+//! hide a valid one. Some hosts, such as `fetch`, join the lines with commas.
+//! A fault then refuses them all.
+//!
+//! A field value is bytes, and a function reads text. The host decodes the
+//! bytes as UTF-8, or maps each byte to the character of that number as `fetch`
+//! does. The grammars give no meaning to a character beyond ASCII, so both ways
+//! are read alike.
 
 mod challenge;
 mod link;
@@ -94,7 +100,7 @@ pub fn etag(value: &str) -> Result<EntityTag, HeaderError> {
     let weak = reader.eat("W/");
     reader.expect("\"", "a quoted entity tag")?;
     // A backslash is an ordinary character here and escapes nothing.
-    let opaque = reader.take_while(|c| c == '!' || (c > '"' && !c.is_control()));
+    let opaque = reader.take_while(|c| c == '!' || (c > '"' && !c.is_ascii_control()));
     reader.expect("\"", "the closing quotation mark")?;
     reader.end()?;
     Ok(EntityTag {

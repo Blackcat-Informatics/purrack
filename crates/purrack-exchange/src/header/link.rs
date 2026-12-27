@@ -28,8 +28,14 @@ impl Link {
         parameter(&self.parameters, name)
     }
 
-    /// The resource that the link starts from, if that is another than the one
-    /// of the response. It can be relative to the URL of the response.
+    /// All parameters in their order.
+    #[must_use]
+    pub fn parameters(&self) -> &[Parameter] {
+        &self.parameters
+    }
+
+    /// The resource that the link starts from, if the link names one. It can be
+    /// relative to the URL of the response, and can be that URL.
     #[must_use]
     pub fn anchor(&self) -> Option<&str> {
         self.parameter("anchor")
@@ -38,8 +44,8 @@ impl Link {
     /// Whether this link says that the resource of the response has the
     /// relation `rel` to the target.
     ///
-    /// Relations are compared without case. A link with an anchor speaks for
-    /// another resource, so this is false for it.
+    /// Relations are compared without case. A link with an anchor can speak for
+    /// another resource, so this is false for it, whatever the anchor is.
     #[must_use]
     pub fn relates(&self, rel: &str) -> bool {
         self.anchor().is_none()
@@ -51,18 +57,18 @@ impl Link {
     }
 }
 
-/// Read the field `Link`.
+/// Read the field `Link`. A link that names no relation says nothing and is left
+/// out, as in appendix B.2 of RFC 8288.
 ///
 /// # Errors
-/// [`HeaderError`] if the value is no list of links, or if a link has no
-/// parameter `rel`.
+/// [`HeaderError`] if the value is no list of links.
 pub fn link(value: &str) -> Result<Vec<Link>, HeaderError> {
     let mut reader = Reader::new(value);
     let mut links = Vec::new();
-    while reader.next_item(links.is_empty())? {
-        let start = reader.clone();
+    while reader.next_item(true)? {
         reader.expect("<", "a target in angle brackets")?;
-        let target = reader.take_while(|c| !matches!(c, '<' | '>' | '"' | ' ') && !c.is_control());
+        let target =
+            reader.take_while(|c| !matches!(c, '<' | '>' | '"' | ' ') && !c.is_ascii_control());
         reader.expect(">", "the closing angle bracket")?;
         let mut parameters = Vec::new();
         while reader.semicolon() {
@@ -79,13 +85,13 @@ pub fn link(value: &str) -> Result<Vec<Link>, HeaderError> {
             };
             parameters.push((name, value));
         }
-        if parameter(&parameters, "rel").is_none() {
-            return Err(start.error("a link with a relation"));
+        reader.end_item()?;
+        if parameter(&parameters, "rel").is_some_and(|rel| !rel.trim_ascii().is_empty()) {
+            links.push(Link {
+                target: target.to_owned(),
+                parameters,
+            });
         }
-        links.push(Link {
-            target: target.to_owned(),
-            parameters,
-        });
     }
     Ok(links)
 }

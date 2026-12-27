@@ -3,6 +3,8 @@
 
 //! The field `WWW-Authenticate` of RFC 9110.
 
+use std::collections::BTreeSet;
+
 use super::reader::Reader;
 use super::{HeaderError, Parameter, parameter};
 
@@ -55,10 +57,10 @@ pub fn www_authenticate(value: &str) -> Result<Vec<Challenge>, HeaderError> {
     let mut challenges = Vec::new();
     while reader.next_item(challenges.is_empty())? {
         let scheme = reader.token("a scheme")?.to_ascii_lowercase();
-        let credentials = if reader.space() {
-            credentials(&mut reader)?
-        } else {
+        let credentials = if reader.take_while(|c| c == ' ').is_empty() {
             Credentials::Parameters(Vec::new())
+        } else {
+            credentials(&mut reader)?
         };
         challenges.push(Challenge {
             scheme,
@@ -73,6 +75,7 @@ fn credentials(reader: &mut Reader<'_>) -> Result<Credentials, HeaderError> {
         return Ok(Credentials::Token(token));
     }
     let mut parameters: Vec<Parameter> = Vec::new();
+    let mut names = BTreeSet::new();
     loop {
         // The comma after a parameter precedes either another one or the next
         // challenge. Only a parameter has an equals sign after its first token.
@@ -88,7 +91,7 @@ fn credentials(reader: &mut Reader<'_>) -> Result<Credentials, HeaderError> {
         }
         ahead.space();
         let name = name.to_ascii_lowercase();
-        if parameter(&parameters, &name).is_some() {
+        if !names.insert(name.clone()) {
             return Err(start.error("a parameter that is not repeated"));
         }
         parameters.push((name, ahead.value()?));

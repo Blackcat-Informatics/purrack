@@ -54,10 +54,20 @@ fn links_follow_rfc_8288() {
     assert_eq!(other[0].anchor(), Some("/other"));
 
     assert_eq!(link(" , "), Ok(vec![]));
+    // A link without a relation is left out and does not hide the next one.
+    let links = link(r#"<a>, <b>; rel, <c>; rel=" ", <d>; title=x, <.acl>; rel="acl""#);
+    let links = links.expect("valid links");
+    assert_eq!(links.iter().map(Link::target).collect::<Vec<_>>(), [".acl"]);
+    let languages = link("<a>; rel=alternate; hreflang=en; hreflang=de").expect("a valid link");
+    assert_eq!(languages[0].parameters()[2].1, "de");
+    for (value, at) in [
+        ("<a>; title=my title; rel=acl", 14),
+        (r#"<a>; "x"; rel=b"#, 5),
+    ] {
+        assert_eq!(link(value).map_err(|error| error.at), Err(at), "{value}");
+    }
     for value in [
         "a; rel=next",
-        "<a>",
-        "<a>; title=x",
         "<a>; rel=next <b>; rel=next",
         "<a b>; rel=next",
         r#"<a>; rel="next"#,
@@ -66,6 +76,39 @@ fn links_follow_rfc_8288() {
     ] {
         assert!(link(value).is_err(), "{value:?}");
     }
+}
+
+#[test]
+fn bytes_beyond_ascii_are_text_in_either_decoding() {
+    // The letter in UTF-8, and its bytes C5 82 as one character each.
+    for text in ["\u{142}", "\u{c5}\u{82}"] {
+        let links = link(&format!(r#"<.acl>; rel="acl"; title="{text}\{text}""#));
+        let links = links.expect("a valid link");
+        assert!(links[0].relates("acl"));
+        assert_eq!(links[0].parameter("title"), Some(&*text.repeat(2)));
+        let tag = etag(&format!(r#""{text}""#)).expect("an entity tag");
+        assert_eq!(tag.to_string(), format!(r#""{text}""#));
+        let challenges = www_authenticate(&format!(r#"Basic realm="{text}""#));
+        assert_eq!(
+            challenges.expect("a challenge")[0].parameter("realm"),
+            Some(text)
+        );
+    }
+    for control in ['\u{0}', '\n', '\r', '\u{7f}'] {
+        assert!(link(&format!(r#"<a>; rel="{control}""#)).is_err());
+        assert!(etag(&format!(r#""{control}""#)).is_err());
+    }
+}
+
+#[test]
+fn a_challenge_with_many_parameters_is_read_in_little_work() {
+    // Comparing each name with every other one would take minutes.
+    let names: Vec<_> = (0..100_000).map(|at| format!("p{at}=1")).collect();
+    let challenges = www_authenticate(&format!("Basic {}", names.join(",")));
+    assert_eq!(
+        challenges.expect("a challenge")[0].parameter("p99999"),
+        Some("1")
+    );
 }
 
 #[test]
@@ -81,6 +124,12 @@ fn challenges_are_told_apart_from_parameters() {
         *challenges[2].credentials(),
         Credentials::Token("YWI=".to_owned())
     );
+    let token = "aZ09-._~+/==";
+    let bearer = www_authenticate(&format!("X {token}, Y")).expect("valid challenges");
+    assert_eq!(
+        *bearer[0].credentials(),
+        Credentials::Token(token.to_owned())
+    );
     assert_eq!(
         *challenges[3].credentials(),
         Credentials::Parameters(vec![])
@@ -92,6 +141,7 @@ fn challenges_are_told_apart_from_parameters() {
         "Basic realm=a=b",
         "=a",
         "Basic @",
+        "Basic\trealm=a",
     ] {
         assert!(www_authenticate(value).is_err(), "{value:?}");
     }
@@ -113,8 +163,8 @@ fn entity_tags_compare_by_strength() {
 #[test]
 fn methods_and_media_ranges_are_lists() {
     assert_eq!(allow("").as_deref(), Ok(&[][..]));
-    let methods = allow("GET,HEAD , ,PATCH").expect("methods");
-    assert_eq!(methods, ["GET", "HEAD", "PATCH"]);
+    let methods = allow("GET,head , ,PATCH").expect("methods");
+    assert_eq!(methods, ["GET", "head", "PATCH"]);
     assert!(allow("GET HEAD").is_err());
 
     let ranges = media_ranges(r#"Text/N3, text/*;q=0.5 ; Charset="utf-8";, */*"#).expect("ranges");

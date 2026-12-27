@@ -100,7 +100,7 @@ impl<'a> Reader<'a> {
         if !self.eat("\"") {
             return self.token("a token or a quoted string").map(str::to_owned);
         }
-        let is_text = |c: char| c == '\t' || !c.is_control();
+        let is_text = |c: char| c == '\t' || !c.is_ascii_control();
         let mut out = String::new();
         loop {
             out.push_str(self.take_while(|c| is_text(c) && !matches!(c, '"' | '\\')));
@@ -125,6 +125,15 @@ impl<'a> Reader<'a> {
             *self = ahead;
         }
         found
+    }
+
+    /// Check that the item ends here.
+    pub(super) fn end_item(&self) -> Result<(), HeaderError> {
+        let mut ahead = self.clone();
+        ahead.space();
+        (ahead.is_done() || ahead.eat(","))
+            .then_some(())
+            .ok_or_else(|| ahead.error("a comma"))
     }
 
     /// Go to the next item of a list. Return whether there is one. Empty items
