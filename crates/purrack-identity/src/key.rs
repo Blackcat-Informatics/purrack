@@ -29,7 +29,8 @@ impl Curve {
 /// A public key: a curve and a point in compressed form.
 ///
 /// The form of the point is checked. Whether the point is on the curve is not,
-/// so a signature check must refuse one that is not.
+/// so a signature check must refuse one that is not. Of an uncompressed point,
+/// only the x coordinate and the parity of y are kept.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PublicKey {
     curve: Curve,

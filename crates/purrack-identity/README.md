@@ -7,15 +7,14 @@ Accounts of the [AT Protocol](https://atproto.com/specs/atp): what a
 [DID](https://atproto.com/specs/did) document says about an account, whether
 its [handle](https://atproto.com/specs/handle) is its own, and which host may
 write for it. For a [`did:plc`](https://web.plc.directory/spec/v0.1/did-plc), it
-replays the log of operations and shows who held the account at any time.
+replays the log of operations and shows who held the account over time.
 
 The crate sends no request. It names what to look up, and the caller passes the
 answers.
 
 ```rust
 use purrack_atproto::Did;
-use purrack_identity::{Answer, Confirmation, Discovery, Endpoint, Identity, Method, Network};
-use purrack_identity::{dns_name, well_known_url};
+use purrack_identity::{Answer, Confirmation, Discovery, Endpoint, Identity, Lookup, Method, Network};
 
 let did = Did::new("did:web:cat.test")?;
 let network = Network::Development;
@@ -35,8 +34,9 @@ let account = Identity::from_document(
 )?;
 
 let handle = account.claimed_handle().ok_or("no handle")?.clone();
-assert_eq!(dns_name(&handle).as_deref(), Some("_atproto.tom.cat.test"));
-assert_eq!(well_known_url(&handle), "https://tom.cat.test/.well-known/atproto-did");
+let lookup = Lookup::new(&handle, network).ok_or("a reserved handle")?;
+assert_eq!(lookup.dns_name().as_deref(), Some("_atproto.tom.cat.test"));
+assert_eq!(lookup.well_known_url(), "https://tom.cat.test/.well-known/atproto-did");
 let discovery = Discovery {
     handle: handle.clone(),
     dns: Answer::from_txt(["did=did:web:cat.test"]),
@@ -59,12 +59,17 @@ assert!(account.check_writer(&former, &key).is_err());
 | Hosts | The public network admits HTTPS and no reserved domain. The network for development adds `localhost`, `.test` and HTTP. An IP address is refused |
 | Documents | The `id` must be the DID asked for. A wrong entry is ignored, and the account then lacks that part |
 | Keys | P-256 and secp256k1. The signing key, the Spaces key and the keys that control a DID have types of their own. The Spaces key is on P-256 |
-| Handles | DNS wins over HTTPS. A handle is confirmed only if it names the DID whose document claims it |
-| No answer | A lookup without an answer leaves a handle unresolved, which is not the same as absent |
-| Operation logs | `History::replay` checks the DID, each content identifier, each signature and the recovery rules. The caller passes the check of a signature |
+| Handles | DNS wins over HTTPS. A handle is confirmed only if it names the DID whose document claims it. A reserved handle has no `Lookup` |
+| No answer | If neither way gives a DID and one gives no answer, the handle is unresolved, which is not the same as absent |
+| Operation logs | `History::replay` checks the DID, each content identifier, each signature and the recovery rules. The caller passes the check of a signature. An operation has at most 7500 bytes and ten rotation keys |
 | Writing | A host may write if the document names it and its signing key |
 
 The crate checks the form of a public key and not whether its point is on the
-curve. It has no ECDSA of its own. It cannot tell that a directory withholds the
-newest operations. It does not know the age of a document or the status of an
-account, so the caller must decide on both before a write.
+curve. It has no ECDSA of its own.
+
+An operation log cannot prove that it is complete. A directory can leave out the
+newest operations, or undone ones and so the trace of a takeover. The times are
+also its own statement, and the recovery window rests on them.
+
+The crate does not know the age of a document or the status of an account, so the
+caller must decide on both before a write.

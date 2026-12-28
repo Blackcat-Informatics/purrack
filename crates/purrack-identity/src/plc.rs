@@ -5,7 +5,7 @@
 
 use core::fmt;
 
-use purrack_atproto::{Cid, Data, Did, Handle, Limits, Object};
+use purrack_atproto::{Cid, Data, Did, Limits, Object};
 use purrdf_lex::json::{self, Value};
 use purrdf_xsd::rfc3339::{self, LeapSecond, Separator};
 
@@ -15,6 +15,13 @@ use crate::network::{Endpoint, Network};
 
 /// The longest log that [`History::replay`] reads.
 pub const MAX_LOG_BYTES: usize = 1024 * 1024;
+
+/// The most rotation keys of one operation. The method permits five today, and
+/// its directory holds older operations with ten.
+const MAX_ROTATION_KEYS: usize = 10;
+
+/// The most bytes of one operation, as the method sets it.
+const MAX_OPERATION_BYTES: usize = 7500;
 
 /// How long a stronger key can undo an operation, in milliseconds.
 const RECOVERY_WINDOW: i64 = 72 * 60 * 60 * 1000;
@@ -76,6 +83,9 @@ pub enum PlcProblem {
     NotALog,
     /// The entry or its operation has a wrong or missing field.
     Malformed,
+    /// The operation is longer than 7500 bytes or has more than ten rotation
+    /// keys.
+    TooLarge,
     /// The entry or the hash of the first operation names another DID.
     OtherDid,
     /// The stated content identifier is not that of the operation.
@@ -107,6 +117,7 @@ impl fmt::Display for PlcError {
             PlcProblem::TooLong => "the log is too long",
             PlcProblem::NotALog => "the log is not a JSON array with entries",
             PlcProblem::Malformed => "a field is wrong or missing",
+            PlcProblem::TooLarge => "the operation is too long or has too many keys",
             PlcProblem::OtherDid => "the operation belongs to another DID",
             PlcProblem::OtherCid => "the content identifier is not that of the operation",
             PlcProblem::OutOfOrder => "the entry is older than the one before it",
@@ -127,8 +138,14 @@ impl History {
     ///
     /// The log holds undone operations too. Which operations are in force
     /// follows from the signatures and the recovery rules, and must agree with
-    /// what the log says. A directory that leaves out the newest operations is
-    /// not found out.
+    /// what the log says.
+    ///
+    /// The log cannot prove that it is complete. A directory can leave out the
+    /// newest operations, and undone operations with all that follows them. It
+    /// also states the times, on which the recovery window rests.
+    ///
+    /// The method permits five different rotation keys. This accepts ten, and
+    /// repeated ones, because the directory holds such operations.
     ///
     /// # Errors
     /// [`PlcError`] for the first entry that breaks a rule.
@@ -220,6 +237,9 @@ impl History {
         if entry.did != did.as_str() {
             return Err(PlcProblem::OtherDid);
         }
+        if entry.operation.to_drisl().len() > MAX_OPERATION_BYTES {
+            return Err(PlcProblem::TooLarge);
+        }
         let cid = entry.operation.cid();
         if entry.cid != cid.to_string() {
             return Err(PlcProblem::OtherCid);
@@ -230,6 +250,12 @@ impl History {
         }
 
         let state = read_state(did, &entry.operation, network).ok_or(PlcProblem::Malformed)?;
+        if state
+            .as_ref()
+            .is_some_and(|state| state.rotation_keys.len() > MAX_ROTATION_KEYS)
+        {
+            return Err(PlcProblem::TooLarge);
+        }
         let proof = Signed::read(&entry.operation).ok_or(PlcProblem::Malformed)?;
         let previous = match entry.operation.get("prev") {
             Some(Data::Null) => None,
@@ -434,11 +460,11 @@ fn read_state(did: &Did, operation: &Object, network: Network) -> Option<Option<
             );
             (identity, keys)
         }
-        // The form of the first operations of the directory.
-        "create" => {
+        // The old form of a first operation. It cannot follow another.
+        "create" if operation.get("prev") == Some(&Data::Null) => {
             let signing = key(operation.text("signingKey")?)?;
             let recovery = key(operation.text("recoveryKey")?)?;
-            let handle = Handle::new(operation.text("handle")?).ok()?;
+            let handle = operation.text("handle")?;
             let identity = Identity::new(
                 did.clone(),
                 [format!("at://{handle}").as_str()].into_iter(),

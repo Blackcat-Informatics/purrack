@@ -7,8 +7,8 @@
 
 use purrack_atproto::{Did, Handle};
 use purrack_identity::{
-    Answer, Confirmation, Curve, Discovery, DocumentError, Endpoint, Identity, Method, MethodError,
-    Network, PublicKey, SigningKey, WriteRefusal, dns_name,
+    Answer, Confirmation, Curve, Discovery, DocumentError, Endpoint, Identity, Lookup, Method,
+    MethodError, Network, PublicKey, SigningKey, WriteRefusal,
 };
 use purrdf_lex::json;
 
@@ -152,7 +152,7 @@ fn a_method_says_where_the_document_is() {
 #[test]
 fn an_endpoint_is_an_admitted_server_alone() {
     assert_eq!(
-        endpoint("https://PDS.cat.com:443/"),
+        endpoint("HTTPS://PDS.cat.com:443/"),
         endpoint("https://pds.cat.com")
     );
     assert_eq!(
@@ -259,6 +259,21 @@ fn discovery_reads_records_and_responses() {
         Answer::Unavailable
     );
 
+    for status in [302, 403, 429] {
+        let answer = Answer::from_well_known(status, body.as_bytes());
+        assert_eq!(answer, Answer::Unavailable, "{status}");
+    }
+
+    let lookup = |text: &str| Lookup::new(&handle(text), Network::Public);
+    for reserved in [
+        "metadata.google.internal",
+        "printer.LOCAL",
+        "handle.invalid",
+        "a.test",
+    ] {
+        assert_eq!(lookup(reserved), None, "{reserved}");
+    }
+    let name = |text: &str| lookup(text).expect("a lookup").dns_name();
     let fits = format!(
         "{}.{}.{}.{}.com",
         "a".repeat(63),
@@ -267,8 +282,8 @@ fn discovery_reads_records_and_responses() {
         "d".repeat(48)
     );
     assert_eq!(fits.len(), 244);
-    assert!(dns_name(&handle(&fits)).is_some());
-    assert_eq!(dns_name(&handle(&fits.replace(".com", "d.com"))), None);
+    assert!(name(&fits).is_some());
+    assert_eq!(name(&fits.replace(".com", "d.com")), None);
 }
 
 #[test]

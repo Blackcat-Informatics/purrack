@@ -11,19 +11,36 @@ use crate::network::Network;
 /// What stands in an API response for an account without a confirmed handle.
 pub const INVALID_HANDLE: &str = "handle.invalid";
 
-/// The DNS name whose TXT records name the DID of `handle`.
-///
-/// `None` if the name is longer than DNS permits. HTTPS serves such a handle.
-#[must_use]
-pub fn dns_name(handle: &Handle) -> Option<String> {
-    let name = format!("_atproto.{}", handle.normalized());
-    (name.len() <= 253).then_some(name)
-}
+/// Where to look up a handle that the network admits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lookup(Handle);
 
-/// The URL whose body is the DID of `handle`.
-#[must_use]
-pub fn well_known_url(handle: &Handle) -> String {
-    format!("https://{}/.well-known/atproto-did", handle.normalized())
+impl Lookup {
+    /// The places for `handle`, or `None` if it can never resolve on `network`.
+    ///
+    /// A document can claim any handle, so this refuses the names of local and
+    /// other reserved domains before a request. A public name can still have a
+    /// private address, which is for the caller to refuse.
+    #[must_use]
+    pub fn new(handle: &Handle, network: Network) -> Option<Self> {
+        network.admits(handle).then(|| Self(handle.normalized()))
+    }
+
+    /// The DNS name whose TXT records name the DID.
+    ///
+    /// `None` if the name is longer than DNS permits. HTTPS serves such a
+    /// handle.
+    #[must_use]
+    pub fn dns_name(&self) -> Option<String> {
+        let name = format!("_atproto.{}", self.0);
+        (name.len() <= 253).then_some(name)
+    }
+
+    /// The URL whose body is the DID.
+    #[must_use]
+    pub fn well_known_url(&self) -> String {
+        format!("https://{}/.well-known/atproto-did", self.0)
+    }
 }
 
 /// What one way of discovery says about a handle.
@@ -40,7 +57,7 @@ pub enum Answer {
 }
 
 impl Answer {
-    /// Read the TXT records of [`dns_name`], each as its joined strings.
+    /// Read the TXT records of [`Lookup::dns_name`], each as its joined strings.
     ///
     /// A record without the prefix `did=` or without a DID after it is ignored.
     pub fn from_txt<'a>(records: impl IntoIterator<Item = &'a str>) -> Self {
@@ -54,10 +71,11 @@ impl Answer {
         })
     }
 
-    /// Read the final HTTP response for [`well_known_url`].
+    /// Read the final HTTP response for [`Lookup::well_known_url`].
     ///
-    /// White space around the DID is ignored. A server that is too busy or that
-    /// fails gives no answer.
+    /// White space around the DID is ignored. A success without a DID and the
+    /// statuses 404 and 410 say that there is none. Any other status is no
+    /// answer.
     #[must_use]
     pub fn from_well_known(status: u16, body: &[u8]) -> Self {
         match status {
@@ -65,8 +83,8 @@ impl Answer {
                 .ok()
                 .and_then(|text| Did::new(text).ok())
                 .map_or(Self::Absent, Self::Did),
-            408 | 429 | 500..=599 => Self::Unavailable,
-            _ => Self::Absent,
+            404 | 410 => Self::Absent,
+            _ => Self::Unavailable,
         }
     }
 }

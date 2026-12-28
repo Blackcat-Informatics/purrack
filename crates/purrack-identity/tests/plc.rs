@@ -8,9 +8,11 @@
 
 #![expect(clippy::expect_used, reason = "a failed step fails its test")]
 
+use std::cell::Cell;
+
 use purrack_atproto::{Cid, Codec, Data, Did, Limits, Object};
 use purrack_identity::{
-    Endpoint, History, Network, PlcError, PlcProblem, PublicKey, RotationKey, WriteRefusal,
+    Endpoint, History, KemKey, Network, PlcError, PlcProblem, PublicKey, RotationKey, WriteRefusal,
 };
 
 const HOUR: i64 = 60 * 60 * 1000;
@@ -22,7 +24,7 @@ const WEAK: u8 = 2;
 const SIGNING: u8 = 3;
 const STRANGER: u8 = 4;
 
-/// The multikey form of a synthetic P-256 key.
+/// One of four public keys.
 fn key(seed: u8) -> PublicKey {
     // Any x coordinate serves, because no curve arithmetic runs here.
     let known = [
@@ -146,11 +148,12 @@ fn account(host: &str, rotation: &[u8]) -> String {
         .collect();
     format!(
         r#""type":"plc_operation","alsoKnownAs":["at://tom.cat.com"],"rotationKeys":[{}],
-           "verificationMethods":{{"atproto":"{}"}},
+           "verificationMethods":{{"atproto":"{}","atproto_kem":"{}"}},
            "services":{{"atproto_pds":{{"type":"AtprotoPersonalDataServer",
                "endpoint":"https://{host}"}}}}"#,
         rotation.join(","),
         key(SIGNING).to_did_key(),
+        key(WEAK).to_did_key(),
     )
 }
 
@@ -184,6 +187,9 @@ fn a_move_keeps_the_did_and_shows_who_held_the_account_when() {
     assert_eq!(state.identity.did(), &log.did());
     assert_eq!(state.rotation_keys, [RotationKey(key(STRONG))]);
     let signing = state.identity.signing_key().expect("a key");
+    assert_eq!(signing.0, key(SIGNING));
+    let kem = state.identity.kem_key().map(KemKey::public_key);
+    assert_eq!(kem, Some(&key(WEAK)));
     assert_eq!(
         state
             .identity
@@ -270,6 +276,73 @@ fn a_first_operation_in_the_old_form_is_read() {
     assert_eq!(first.identity.host(), Some(&endpoint("old.cat.com")));
     let handle = first.identity.claimed_handle().map(ToString::to_string);
     assert_eq!(handle.as_deref(), Some("tom.cat.com"));
+}
+
+#[test]
+fn the_old_form_is_a_first_operation_alone_and_may_claim_no_valid_handle() {
+    let old = |handle: &str| {
+        format!(
+            r#""type":"create","handle":"{handle}","service":"https://old.cat.com",
+               "signingKey":"{}","recoveryKey":"{}""#,
+            key(SIGNING).to_did_key(),
+            key(STRONG).to_did_key(),
+        )
+    };
+    let mut log = Log::default();
+    log.push(&old("tom_cat.cat.com"), None, STRONG, 0);
+    let history = log.replay().expect("a log");
+    let first = history.operations()[0].state.as_ref().expect("a state");
+    assert_eq!(first.identity.claimed_handle(), None);
+
+    log.push(&old("tom.cat.com"), Some(0), STRONG, 1);
+    assert_eq!(problem(log.replay()), (1, PlcProblem::Malformed));
+}
+
+#[test]
+fn an_operation_is_limited_before_any_signature_is_checked() {
+    let replay = |members: &str| {
+        let mut log = Log::default();
+        log.push(members, None, WEAK, 0);
+        let calls = Cell::new(0);
+        let count = |key: &PublicKey, message: &[u8], signature: &[u8; 64]| {
+            calls.set(calls.get() + 1);
+            verify(key, message, signature)
+        };
+        let result = History::replay(&log.did(), &log.json(), Network::Public, &count);
+        (
+            result.map(|_| ()).map_err(|error| error.problem),
+            calls.get(),
+        )
+    };
+    // The directory holds operations with ten keys and with repeated ones.
+    let mut keys = [STRONG; 11];
+    keys[9] = WEAK;
+    assert_eq!(replay(&account("old.cat.com", &keys[..10])), (Ok(()), 10));
+    let refused = (Err(PlcProblem::TooLarge), 0);
+    assert_eq!(replay(&account("old.cat.com", &keys)), refused);
+    let long = format!(
+        r#"{},"note":"{}""#,
+        account("old.cat.com", &[WEAK]),
+        "a".repeat(7500)
+    );
+    assert_eq!(replay(&long), refused);
+}
+
+#[test]
+fn a_second_recovery_keeps_the_trace_of_the_first() {
+    let mut log = Log::default();
+    log.push(
+        &account("a.cat.com", &[STRONG, SIGNING, WEAK]),
+        None,
+        STRONG,
+        0,
+    );
+    log.push(&account("b.cat.com", &[WEAK]), Some(0), WEAK, 1);
+    log.push(&account("c.cat.com", &[SIGNING]), Some(0), SIGNING, 2);
+    log.push(&account("d.cat.com", &[STRONG]), Some(0), STRONG, 3);
+    let history = log.undone(&[1, 2]).replay().expect("a log");
+    let undone: Vec<_> = history.operations().iter().map(|op| op.undone_by).collect();
+    assert_eq!(undone, [None, Some(2), Some(3), None]);
 }
 
 #[test]

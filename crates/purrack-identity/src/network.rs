@@ -51,7 +51,7 @@ impl Network {
 /// The location of a server: a scheme, a hostname and a port.
 ///
 /// Two spellings of one location are equal: the default port and a final slash
-/// are dropped, and the hostname is lowercase.
+/// are dropped, and the scheme and hostname are lowercase.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Endpoint {
     secure: bool,
@@ -79,11 +79,12 @@ impl Endpoint {
     /// IP address, and for a scheme or a host that `network` does not admit.
     pub fn parse(text: &str, network: Network) -> Result<Self, EndpointError> {
         let read = || {
-            let (secure, rest) = match text.strip_prefix("https://") {
-                Some(rest) => (true, rest),
-                None if network == Network::Development => (false, text.strip_prefix("http://")?),
-                None => return None,
-            };
+            let (scheme, rest) = text.split_once("://")?;
+            let secure = scheme.eq_ignore_ascii_case("https");
+            let plain = network == Network::Development && scheme.eq_ignore_ascii_case("http");
+            if !secure && !plain {
+                return None;
+            }
             let rest = rest.strip_suffix('/').unwrap_or(rest);
             let (host, port) = match rest.split_once(':') {
                 Some((host, port)) => (host, read_port(port)?),

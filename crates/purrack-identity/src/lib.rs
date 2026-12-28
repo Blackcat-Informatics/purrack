@@ -11,7 +11,7 @@ mod network;
 mod plc;
 
 pub use document::{DocumentError, Identity, MAX_DOCUMENT_BYTES, WriteRefusal};
-pub use handle::{Answer, Confirmation, Discovery, INVALID_HANDLE, dns_name, well_known_url};
+pub use handle::{Answer, Confirmation, Discovery, INVALID_HANDLE, Lookup};
 pub use key::{Curve, KemKey, KeyError, PublicKey, SigningKey};
 pub use network::{Endpoint, EndpointError, Method, MethodError, Network};
 pub use plc::{
