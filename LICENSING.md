@@ -70,6 +70,7 @@ themselves.
 | --- | --- |
 | `crates/purrack-atproto/tests/interop/` | [CC0 1.0](crates/purrack-atproto/tests/interop/LICENSE-CC0) |
 | `crates/purrack-identity/tests/interop/` | [CC0 1.0](crates/purrack-identity/tests/interop/LICENSE-CC0) |
+| `crates/purrack-repo/tests/interop/` | [CC0 1.0](crates/purrack-repo/tests/interop/LICENSE-CC0) |
 
 Such material keeps its own terms under every choice above. A change
 that adds some names its scope and license here, includes the full license text

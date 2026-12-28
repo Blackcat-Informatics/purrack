@@ -5,6 +5,9 @@
 
 ## Unreleased
 
+- Add `purrack-repo`: the Merkle Search Tree of the AT Protocol, version 3
+  commits, CAR files of whole repositories, slices whose changes are verified, and
+  proofs of a record or its absence.
 - Add `purrack-identity`: DID documents of the AT Protocol, public keys by role,
   the confirmation of handles, account status, the check of the host that may
   write, and `did:plc`: the replay of operation logs and new operations.

@@ -492,3 +492,17 @@ fn a_changed_log_is_refused() {
     twice.push(&account("old.cat.com", &[STRONG]), None, STRONG, 7);
     assert_eq!(problem(twice.replay()), (2, PlcProblem::UnknownPrevious));
 }
+
+#[test]
+fn an_operation_with_the_upper_s_is_refused() {
+    let draft = Draft::first(&[RotationKey(key(STRONG))]);
+    let mut signature = sign(&key(STRONG), &draft.message().expect("a message"));
+    let begin = |signature: &[u8; 64]| {
+        let operation = draft.sign(signature).expect("an operation");
+        // ECDSA itself accepts both values of s.
+        History::begin(operation, START, Network::Development, &|_, _, _| true).err()
+    };
+    assert_eq!(begin(&signature), None);
+    signature[32] |= 0x80;
+    assert_eq!(begin(&signature), Some(PlcProblem::Unauthorized));
+}

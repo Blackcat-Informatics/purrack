@@ -108,8 +108,18 @@ class Key:
             value = mac(state, value)
 
 
+class Link(bytes):
+    """The binary form of a content identifier."""
+
+
+def link(content):
+    """Return the identifier of these DRISL bytes."""
+    return Link(b"\x01\x71\x12\x20" + hashlib.sha256(content).digest())
+
+
 def cbor(value):
-    """Return the DRISL bytes of null, text, a list or a dictionary."""
+    """Return the DRISL bytes of null, a natural number below 65536, text, bytes,
+    a link, a list or a dictionary."""
     def head(major, length):
         if length < 24:
             return bytes([major << 5 | length])
@@ -118,6 +128,12 @@ def cbor(value):
 
     if value is None:
         return b"\xf6"
+    if isinstance(value, int):
+        return head(0, value)
+    if isinstance(value, Link):
+        return b"\xd8\x2a" + cbor(b"\x00" + value)
+    if isinstance(value, bytes):
+        return head(2, len(value)) + value
     if isinstance(value, str):
         return head(3, len(value.encode())) + value.encode()
     if isinstance(value, list):
@@ -209,7 +225,7 @@ def entry(did, cids, step):
     operation["sig"] = signature
     digest = hashlib.sha256(cbor(operation)).digest()
     did = did or f"did:plc:{base32(digest)[:24]}"
-    cids.append("b" + base32(b"\x01\x71\x12\x20" + digest))
+    cids.append("b" + base32(link(cbor(operation))))
     day, hour = divmod(hours, 24)
     methods = [("atproto", signing), ("atproto_kem", KEM)]
     return did, {

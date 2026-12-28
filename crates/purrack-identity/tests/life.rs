@@ -88,6 +88,19 @@ fn the_log_and_the_documents_tell_the_same_life() {
     for (index, operation) in operations.iter().enumerate() {
         let state = operation.state.as_ref().expect("a state");
         assert_eq!(state.identity, identity(&record, index), "entry {index}");
+        // The generator states the keys, so a key lost on both sides shows.
+        let entry = object(&items(&record, "entries")[index]);
+        let document = object(entry.get("document").expect("a document"));
+        let methods = items(document, "verificationMethod").iter().map(object);
+        let stated: Vec<_> = methods
+            .map(|method| format!("did:key:{}", text(method, "publicKeyMultibase")))
+            .collect();
+        let signing = state.identity.signing_key().map(|key| key.0.to_did_key());
+        let spaces = state
+            .identity
+            .kem_key()
+            .map(|key| key.public_key().to_did_key());
+        assert_eq!([signing, spaces].map(Option::unwrap_or_default), *stated);
     }
     let undone: Vec<_> = operations.iter().map(|entry| entry.undone_by).collect();
     assert_eq!(undone, [None, None, None, Some(4), None]);
