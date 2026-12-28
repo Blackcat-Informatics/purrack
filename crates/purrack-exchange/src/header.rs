@@ -163,7 +163,7 @@ impl MediaRange {
 
 /// Read one of the fields `Accept-Patch`, `Accept-Post` and `Accept-Put`: the
 /// media types that the method accepts. An empty value gives an empty list, also
-/// for `Accept-Patch`, whose grammar asks for one type.
+/// for `Accept-Patch`, whose grammar asks for at least one type.
 ///
 /// # Errors
 /// [`HeaderError`] if the value is no list of media ranges.

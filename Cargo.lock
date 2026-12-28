@@ -41,6 +41,15 @@ name = "purrack-exchange"
 version = "0.1.0"
 
 [[package]]
+name = "purrack-testkit"
+version = "0.1.0"
+dependencies = [
+ "purrdf-core",
+ "purrdf-lex",
+ "purrdf-sparql-eval",
+]
+
+[[package]]
 name = "purrdf-cdt"
 version = "5.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

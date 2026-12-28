@@ -13,8 +13,10 @@ repository = "https://github.com/Blackcat-Informatics/purrack"
 publish = false
 
 [workspace.dependencies]
+purrdf-core = "5.1.5"
 purrdf-iri = "5.1.5"
 purrdf-lex = "5.1.5"
+purrdf-sparql-eval = "5.1.5"
 purrdf-text = "5.1.5"
 purrdf-xsd = "5.1.5"
 thin-rust-sha2 = "0.1.2"

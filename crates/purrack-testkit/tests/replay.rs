@@ -1,0 +1,236 @@
+// SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+// SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+//! The replay under the two adapters of the exchange: `SERVICE` and `LOAD`.
+
+use std::cell::RefCell;
+use std::time::Duration;
+
+use purrack_testkit::{Replay, Unmet};
+use purrdf_core::RdfDatasetBuilder;
+use purrdf_sparql_eval::{
+    CancellationFlag, GraphResolveRequest, GraphResolver as _, HttpExchange as _,
+    HttpExchangeRequest, HttpFailure, HttpGraphResolver, HttpMethod, HttpOutcome,
+    HttpRemoteQuerySource, LoadError, RemoteError, ServiceRequest, ServiceResolver as _,
+};
+
+const FILE: &str = r#"{
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://cat.test/card",
+        "headers": [["Accept", "text/turtle"]]
+      },
+      "response": {
+        "status": 302,
+        "headers": [["Location", "/moved"]]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://cat.test/moved",
+        "headers": [["Accept", "text/turtle"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Content-Type", "text/turtle"]],
+        "bodyHex": "3c3e2061203c3e202e"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://cat.test/card",
+        "headers": [["Accept", "text/turtle"]]
+      },
+      "transport": "the name does not resolve"
+    }
+  ]
+}"#;
+const CARD: &str = "https://cat.test/card";
+
+fn get<'a>(target: &'a str, headers: &'a [(&'static str, &'a str)]) -> HttpExchangeRequest<'a> {
+    HttpExchangeRequest {
+        method: HttpMethod::Get,
+        target,
+        fixed_headers: headers,
+        profile_headers: &[],
+        body: b"",
+        timeout: Duration::from_secs(1),
+        stop: None,
+    }
+}
+
+#[test]
+fn load_follows_the_recorded_redirect_and_then_meets_the_failure() {
+    let replay = Replay::from_json(FILE).expect("a file");
+    let seen = RefCell::new(Vec::new());
+    let decoder = |body: &[u8], media_type: &str, base: &str| {
+        let call = (body.to_vec(), media_type.to_owned(), base.to_owned());
+        seen.borrow_mut().push(call);
+        RdfDatasetBuilder::new()
+            .freeze()
+            .map_err(|error| error.to_string())
+    };
+    let load = HttpGraphResolver::new(&replay, decoder, "text/turtle");
+    let request = || GraphResolveRequest {
+        iri: CARD,
+        stop: None,
+    };
+    assert!(load.resolve(request()).is_ok());
+    let expected = (
+        b"<> a <> .".to_vec(),
+        "text/turtle".to_owned(),
+        "https://cat.test/moved".to_owned(),
+    );
+    assert_eq!(*seen.borrow(), [expected]);
+    // The second request for the same document gets the second answer.
+    let error = load.resolve(request()).err();
+    assert_eq!(
+        error,
+        Some(LoadError::Transport("the name does not resolve".to_owned()))
+    );
+    assert_eq!(replay.finish(), Ok(()));
+}
+
+#[test]
+fn service_gets_the_recorded_rows_for_the_recorded_query_alone() {
+    let file = |query: &str| {
+        format!(
+            r#"{{"exchanges": [{{
+                "request": {{
+                    "method": "POST",
+                    "target": "https://cat.test/sparql",
+                    "headers": [
+                        ["content-type", "application/sparql-query"],
+                        ["accept", "application/sparql-results+json"],
+                        ["user-agent", "{}"]
+                    ],
+                    "body": "{query}"
+                }},
+                "response": {{
+                    "status": 200,
+                    "headers": [["Content-Type", "application/sparql-results+json"]],
+                    "body": "{{\"head\":{{\"vars\":[\"n\"]}},\"results\":{{\"bindings\":[{{}},{{}}]}}}}"
+                }}
+            }}]}}"#,
+            purrdf_sparql_eval::remote_http::DEFAULT_USER_AGENT
+        )
+    };
+    let request = |silent| ServiceRequest {
+        endpoint: "https://cat.test/sparql",
+        query_text: "SELECT ?n {}",
+        silent,
+        stop: None,
+        max_intermediate_cells: None,
+    };
+    let replay = Replay::from_json(&file("SELECT ?n {}")).expect("a file");
+    let rows = HttpRemoteQuerySource::new(&replay).resolve(request(false));
+    assert_eq!(rows.expect("rows").rows.len(), 2);
+    assert_eq!(replay.finish(), Ok(()));
+
+    // SILENT may hide the failure from the query, and the end still shows it.
+    let replay = Replay::from_json(&file("SELECT ?other {}")).expect("a file");
+    let rows = HttpRemoteQuerySource::new(&replay).resolve(request(true));
+    assert!(matches!(rows, Err(RemoteError::HostFault { .. })));
+    let unmet = replay.finish().expect_err("a difference");
+    let sparql = "POST https://cat.test/sparql";
+    let expected = Unmet {
+        unrecorded: vec![format!(
+            "{sparql}, which differs from the recorded {sparql} in its body"
+        )],
+        unused: vec![sparql.to_owned()],
+    };
+    assert_eq!(unmet, expected);
+}
+
+#[test]
+fn a_request_that_differs_is_refused_without_its_header_values() {
+    let accept = [("ACCEPT", "text/turtle")];
+    let secret = [("accept", "text/turtle"), ("authorization", "s3cret")];
+    for (request, part) in [
+        (get("https://cat.test/other", &accept), Some("target")),
+        (get(CARD, &secret), Some("headers")),
+        (get(CARD, &[]), Some("headers")),
+        (
+            HttpExchangeRequest {
+                method: HttpMethod::Post,
+                ..get(CARD, &accept)
+            },
+            Some("method"),
+        ),
+        (
+            HttpExchangeRequest {
+                body: b"more",
+                ..get(CARD, &accept)
+            },
+            Some("body"),
+        ),
+        (get(CARD, &accept), None),
+    ] {
+        let replay = Replay::from_json(FILE).expect("a file");
+        let result = (&replay).exchange(request);
+        let unmet = replay.finish().expect_err("requests that never came");
+        if let Some(part) = part {
+            let Err(HttpFailure::Fault(message)) = result else {
+                unreachable!("{part} is not compared")
+            };
+            assert!(message.ends_with(&format!("in its {part}")), "{message}");
+            assert!(!message.contains("s3cret"));
+            assert_eq!((unmet.unrecorded.len(), unmet.unused.len()), (1, 3));
+        } else {
+            assert!(matches!(result, Ok(HttpOutcome::Response(_))));
+            assert_eq!((unmet.unrecorded.len(), unmet.unused.len()), (0, 2));
+        }
+    }
+}
+
+#[test]
+fn a_stop_signal_uses_up_no_exchange() {
+    let replay = Replay::from_json(FILE).expect("a file");
+    let stop = CancellationFlag::new();
+    stop.cancel();
+    let request = HttpExchangeRequest {
+        stop: Some(&stop),
+        ..get(CARD, &[("accept", "text/turtle")])
+    };
+    let result = (&replay).exchange(request);
+    assert!(matches!(result, Err(HttpFailure::Governed(_))));
+    let unmet = replay.finish().expect_err("requests that never came");
+    assert_eq!((unmet.unrecorded.len(), unmet.unused.len()), (0, 3));
+}
+
+#[test]
+fn a_file_with_a_mistake_is_refused() {
+    let good = r#"{"method": "GET", "target": "https://cat.test/"}"#;
+    let read = |exchange: &str| {
+        let result = Replay::from_json(&format!(r#"{{"exchanges": [{exchange}]}}"#));
+        result.err().map(|error| error.exchange)
+    };
+    assert_eq!(
+        read(&format!(
+            r#"{{"request": {good}, "response": {{"status": 204}}}}"#
+        )),
+        None
+    );
+    for exchange in [
+        format!(r#"{{"request": {good}}}"#),
+        format!(r#"{{"request": {good}, "response": {{"status": 204}}, "transport": "x"}}"#),
+        format!(r#"{{"request": {good}, "response": {{"status": 0}}}}"#),
+        format!(r#"{{"request": {good}, "response": {{"status": 200, "bodyHex": "abc"}}}}"#),
+        format!(
+            r#"{{"request": {good}, "response": {{"status": 200, "body": "", "bodyHex": ""}}}}"#
+        ),
+        format!(r#"{{"request": {good}, "response": {{"status": 200, "headers": [["a"]]}}}}"#),
+        format!(r#"{{"request": {good}, "response": {{"status": 200, "header": []}}}}"#),
+        r#"{"request": {"method": "GET"}, "transport": "x"}"#.to_owned(),
+    ] {
+        assert_eq!(read(&exchange), Some(Some(0)), "{exchange}");
+    }
+    for file in ["", "[]", "{}", r#"{"exchanges": {}}"#] {
+        let error = Replay::from_json(file).expect_err("no file");
+        assert_eq!(error.exchange, None);
+    }
+}

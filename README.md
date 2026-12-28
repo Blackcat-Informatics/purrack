@@ -20,6 +20,7 @@ do, as libraries.
 | --- | --- |
 | [`purrack-atproto`](crates/purrack-atproto/README.md) | The AT Protocol data model, its identifiers and Lexicon validation |
 | [`purrack-exchange`](crates/purrack-exchange/README.md) | The clock and the random source that a host supplies, and typed HTTP header fields |
+| [`purrack-testkit`](crates/purrack-testkit/README.md) | Test support: an HTTP exchange that answers from a file |
 
 The repository has no release, and its crates are not on a registry.
 
