@@ -6,7 +6,7 @@
 use core::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use purrdf_lex::json::{self, Object, Value};
+use purrdf_lex::json::{self, Limits, Object, Value};
 use purrdf_sparql_eval::{
     HttpExchange, HttpExchangeRequest, HttpFailure, HttpOutcome, HttpResponse, HttpStatus,
     TrippedGovernor,
@@ -65,32 +65,42 @@ impl core::error::Error for Unmet {}
 ///
 /// The exchange is implemented for `&Replay`, so that a test keeps the value and
 /// can call [`finish`](Self::finish).
-#[derive(Debug)]
 pub struct Replay {
     state: Mutex<State>,
 }
 
-#[derive(Debug)]
+/// Shows no recorded header value or body.
+impl fmt::Debug for Replay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let state = self.state();
+        let requests = state.exchanges.iter();
+        let requests: Vec<_> = requests.map(|item| item.request.to_string()).collect();
+        f.debug_struct("Replay")
+            .field("exchanges", &requests)
+            .field("unrecorded", &state.unrecorded)
+            .finish_non_exhaustive()
+    }
+}
+
 struct State {
     exchanges: Vec<Exchange>,
     unrecorded: Vec<String>,
 }
 
-#[derive(Debug)]
 struct Exchange {
     request: Request,
     answer: Answer,
     used: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 enum Answer {
     Response(HttpResponse),
     /// The host reached no server.
     Transport(String),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 struct Request {
     method: String,
     target: String,
@@ -130,7 +140,12 @@ impl Replay {
             exchange: None,
             problem: problem.to_owned(),
         };
-        let file = json::read(text).map_err(|error| whole(&error.to_string()))?;
+        // Of two members with one name, only the first would be seen.
+        let limits = Limits {
+            unique_members: true,
+            ..Limits::DEFAULT
+        };
+        let file = json::read_with(text, limits).map_err(|error| whole(&error.to_string()))?;
         let list = file
             .as_object()
             .and_then(|file| file.get("exchanges"))

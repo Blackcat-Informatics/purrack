@@ -36,7 +36,8 @@ const FILE: &str = r#"{
       "response": {
         "status": 200,
         "headers": [["Content-Type", "text/turtle"]],
-        "bodyHex": "3c3e2061203c3e202e"
+        "bodyHex": "3c3e2061203c3e202e",
+        "finalUrl": "https://cat.test/final"
       }
     },
     {
@@ -83,7 +84,7 @@ fn load_follows_the_recorded_redirect_and_then_meets_the_failure() {
     let expected = (
         b"<> a <> .".to_vec(),
         "text/turtle".to_owned(),
-        "https://cat.test/moved".to_owned(),
+        "https://cat.test/final".to_owned(),
     );
     assert_eq!(*seen.borrow(), [expected]);
     // The second request for the same document gets the second answer.
@@ -188,6 +189,45 @@ fn a_request_that_differs_is_refused_without_its_header_values() {
 }
 
 #[test]
+fn every_part_of_a_header_and_a_body_counts() {
+    let file = r#"{"exchanges": [{
+        "request": {
+            "method": "POST",
+            "target": "https://cat.test/card",
+            "headers": [["accept", "a/b"], ["user-agent", "cat"], ["Authorization", "s3cret"]],
+            "body": "one"
+        },
+        "response": {"status": 204}
+    }]}"#;
+    let accept = ("accept", "a/b");
+    let agent = ("user-agent", "cat");
+    let secret = |value: &str| [("authorization".to_owned(), value.to_owned())];
+    let answered = |fixed: &[(&'static str, &str)], profile: &[(String, String)], body: &[u8]| {
+        let replay = Replay::from_json(file).expect("a file");
+        assert!(!format!("{replay:?}").contains("s3cret"));
+        let request = HttpExchangeRequest {
+            method: HttpMethod::Post,
+            profile_headers: profile,
+            body,
+            ..get(CARD, fixed)
+        };
+        let result = (&replay).exchange(request);
+        assert_eq!(result.is_ok(), replay.finish().is_ok());
+        result.is_ok()
+    };
+    assert!(answered(&[accept, agent], &secret("s3cret"), b"one"));
+    assert!(!answered(
+        &[("accept", "a/c"), agent],
+        &secret("s3cret"),
+        b"one"
+    ));
+    assert!(!answered(&[agent, accept], &secret("s3cret"), b"one"));
+    assert!(!answered(&[accept, agent], &secret("other!"), b"one"));
+    assert!(!answered(&[accept, agent], &[], b"one"));
+    assert!(!answered(&[accept, agent], &secret("s3cret"), b"two"));
+}
+
+#[test]
 fn a_stop_signal_uses_up_no_exchange() {
     let replay = Replay::from_json(FILE).expect("a file");
     let stop = CancellationFlag::new();
@@ -229,7 +269,15 @@ fn a_file_with_a_mistake_is_refused() {
     ] {
         assert_eq!(read(&exchange), Some(Some(0)), "{exchange}");
     }
-    for file in ["", "[]", "{}", r#"{"exchanges": {}}"#] {
+    // The second copy of a member would be lost.
+    let twice = [
+        r#"{"exchanges": [], "exchanges": []}"#.to_owned(),
+        format!(
+            r#"{{"exchanges": [{{"request": {good}, "response": {{"status": 200, "status": 401}}}}]}}"#
+        ),
+    ];
+    let others = ["", "[]", "{}", r#"{"exchanges": {}}"#];
+    for file in others.into_iter().chain(twice.iter().map(String::as_str)) {
         let error = Replay::from_json(file).expect_err("no file");
         assert_eq!(error.exchange, None);
     }

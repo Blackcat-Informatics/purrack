@@ -10,7 +10,7 @@ connection, and fails for each request that the file lacks.
 
 ```rust
 use purrack_testkit::Replay;
-use purrdf_sparql_eval::{HttpGraphResolver, GraphResolver, GraphResolveRequest, LoadError};
+use purrdf_sparql_eval::{HttpGraphResolver, GraphResolver, GraphResolveRequest};
 
 let replay = Replay::from_json(r#"{"exchanges": [{
     "request": {
@@ -24,7 +24,7 @@ let replay = Replay::from_json(r#"{"exchanges": [{
 let decoder = |_: &[u8], _: &str, _: &str| Err("no parser here".to_owned());
 let load = HttpGraphResolver::new(&replay, decoder, "text/turtle");
 let request = GraphResolveRequest { iri: "https://cat.test/card", stop: None };
-assert!(matches!(load.resolve(request), Err(LoadError::Transport(_))));
+assert!(load.resolve(request).is_err());
 replay.finish()?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
@@ -32,7 +32,8 @@ replay.finish()?;
 ## The file
 
 The file is a JSON object with the list `exchanges`. Its other members, such as the
-license terms, are ignored. An unknown member within an exchange is refused.
+license terms, are ignored. An unknown member within an exchange is refused, and so is
+a name that an object has twice.
 
 | Member of an exchange | Content |
 | --- | --- |
@@ -52,6 +53,10 @@ the hexadecimal digits `bodyHex`, and is empty without them.
 | A request that is not recorded | It fails, and `Replay::finish` reports it even if the caller hid the failure |
 | A recorded request that never came | `Replay::finish` reports it |
 | Stop signal | A signal that has fired ends a request before it is matched |
-| Messages | They name the part that differs and show no header value or body |
+| Messages | They name the part that differs and show no header value or body. They show the whole target, so record no real credential in it |
+
+`Replay` certifies no workspace, so an evaluator with a bounded workspace refuses a
+request before the replay sees it. The file cannot express a redirect whose target the
+host hides, or a request that the host denies.
 
 Use the crate only as a development dependency.
