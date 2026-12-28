@@ -121,6 +121,15 @@ impl PublicKey {
     }
 }
 
+impl core::str::FromStr for PublicKey {
+    type Err = KeyError;
+
+    /// Read the multikey form.
+    fn from_str(text: &str) -> Result<Self, KeyError> {
+        Self::from_multikey(text)
+    }
+}
+
 /// Writes the multikey form.
 impl fmt::Display for PublicKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

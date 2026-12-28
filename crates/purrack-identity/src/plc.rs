@@ -3,6 +3,9 @@
 
 //! The operation log of a `did:plc`, which shows who held an account and when.
 
+mod draft;
+mod signature;
+
 use core::fmt;
 
 use purrack_atproto::{Cid, Data, Did, Limits, Object};
@@ -12,6 +15,8 @@ use purrdf_xsd::rfc3339::{self, LeapSecond, Separator};
 use crate::document::Identity;
 use crate::key::{KemKey, PublicKey, SigningKey};
 use crate::network::{Endpoint, Network};
+
+pub use draft::{Draft, RotationKeysError};
 
 /// The longest log that [`History::replay`] reads.
 pub const MAX_LOG_BYTES: usize = 1024 * 1024;
@@ -57,6 +62,8 @@ pub struct Operation {
     /// When the directory accepted it, in milliseconds since the Unix epoch.
     /// The directory states this time, and no signature covers it.
     pub accepted_at: i64,
+    /// The operation as it was signed, the evidence for the rest.
+    pub signed: Object,
     /// The key that signed it.
     pub signer: RotationKey,
     /// The state that it sets. `None` ends the DID.
@@ -70,6 +77,7 @@ pub struct Operation {
 /// The verified operations of one DID, in the order of the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct History {
+    did: Did,
     operations: Vec<Operation>,
 }
 
@@ -111,22 +119,33 @@ pub struct PlcError {
     pub problem: PlcProblem,
 }
 
+impl fmt::Display for PlcProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::TooLong => "the log is too long",
+            Self::NotALog => "the log is not a JSON array with entries",
+            Self::Malformed => "a field is wrong or missing",
+            Self::TooLarge => "the operation is too long or has too many keys",
+            Self::OtherDid => "the operation belongs to another DID",
+            Self::OtherCid => "the content identifier is not that of the operation",
+            Self::OutOfOrder => "the entry is older than the one before it",
+            Self::UnknownPrevious => "the operation follows none that was in force",
+            Self::Unauthorized => "no entitled key signed the operation",
+            Self::TooLate => "the operation undoes another after the recovery window",
+            Self::WrongStatus => "the log misstates which operations are in force",
+        })
+    }
+}
+
+impl core::error::Error for PlcProblem {}
+
 impl fmt::Display for PlcError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let problem = match self.problem {
-            PlcProblem::TooLong => "the log is too long",
-            PlcProblem::NotALog => "the log is not a JSON array with entries",
-            PlcProblem::Malformed => "a field is wrong or missing",
-            PlcProblem::TooLarge => "the operation is too long or has too many keys",
-            PlcProblem::OtherDid => "the operation belongs to another DID",
-            PlcProblem::OtherCid => "the content identifier is not that of the operation",
-            PlcProblem::OutOfOrder => "the entry is older than the one before it",
-            PlcProblem::UnknownPrevious => "the operation follows none that was in force",
-            PlcProblem::Unauthorized => "no entitled key signed the operation",
-            PlcProblem::TooLate => "the operation undoes another after the recovery window",
-            PlcProblem::WrongStatus => "the log misstates which operations are in force",
-        };
-        write!(f, "entry {} of the operation log: {problem}", self.entry)
+        write!(
+            f,
+            "entry {} of the operation log: {}",
+            self.entry, self.problem
+        )
     }
 }
 
@@ -171,6 +190,7 @@ impl History {
             .ok_or(refuse(PlcProblem::NotALog))?;
 
         let mut history = Self {
+            did: did.clone(),
             operations: Vec::with_capacity(entries.len()),
         };
         let mut undone = Vec::with_capacity(entries.len());
@@ -180,8 +200,16 @@ impl History {
                 problem,
             };
             let entry = Entry::read(entry).ok_or(at(PlcProblem::Malformed))?;
+            if entry.did != did.as_str() {
+                return Err(at(PlcProblem::OtherDid));
+            }
+            if entry.cid != entry.operation.cid().to_string() {
+                return Err(at(PlcProblem::OtherCid));
+            }
             undone.push(entry.undone);
-            history.admit(did, &entry, network, verify).map_err(at)?;
+            history
+                .append(entry.operation, entry.accepted_at, network, verify)
+                .map_err(at)?;
         }
         for (entry, (operation, undone)) in history.operations.iter().zip(undone).enumerate() {
             if operation.undone_by.is_some() != undone {
@@ -190,6 +218,31 @@ impl History {
             }
         }
         Ok(history)
+    }
+
+    /// The history of a new DID, which follows from its first operation.
+    ///
+    /// # Errors
+    /// As for [`append`](Self::append).
+    pub fn begin(
+        operation: Object,
+        now: i64,
+        network: Network,
+        verify: VerifySignature<'_>,
+    ) -> Result<Self, PlcProblem> {
+        let did = Did::new(derive(&operation.cid())).or(Err(PlcProblem::Malformed))?;
+        let mut history = Self {
+            did,
+            operations: Vec::with_capacity(1),
+        };
+        history.append(operation, now, network, verify)?;
+        Ok(history)
+    }
+
+    /// The DID.
+    #[must_use]
+    pub const fn did(&self) -> &Did {
+        &self.did
     }
 
     /// The URL of the audit log of `did` at the server `directory`.
@@ -227,37 +280,40 @@ impl History {
             .filter(|operation| operation.undone_by.is_none())
     }
 
-    fn admit(
+    /// Verify one more operation, which the directory accepted or is to accept
+    /// at `now`, in milliseconds since the Unix epoch.
+    ///
+    /// Do this before a new operation goes to the directory. The directory can
+    /// have further rules.
+    ///
+    /// # Errors
+    /// [`PlcProblem`] if the operation breaks a rule. The history then stays as
+    /// it was.
+    pub fn append(
         &mut self,
-        did: &Did,
-        entry: &Entry<'_>,
+        operation: Object,
+        now: i64,
         network: Network,
         verify: VerifySignature<'_>,
     ) -> Result<(), PlcProblem> {
-        if entry.did != did.as_str() {
-            return Err(PlcProblem::OtherDid);
-        }
-        if entry.operation.to_drisl().len() > MAX_OPERATION_BYTES {
+        if operation.to_drisl().len() > MAX_OPERATION_BYTES {
             return Err(PlcProblem::TooLarge);
         }
-        let cid = entry.operation.cid();
-        if entry.cid != cid.to_string() {
-            return Err(PlcProblem::OtherCid);
-        }
+        let cid = operation.cid();
         let last = self.operations.last();
-        if last.is_some_and(|last| entry.accepted_at < last.accepted_at) {
+        if last.is_some_and(|last| now < last.accepted_at) {
             return Err(PlcProblem::OutOfOrder);
         }
 
-        let state = read_state(did, &entry.operation, network).ok_or(PlcProblem::Malformed)?;
+        let state = read_state(&self.did, &operation, network).ok_or(PlcProblem::Malformed)?;
         if state
             .as_ref()
             .is_some_and(|state| state.rotation_keys.len() > MAX_ROTATION_KEYS)
         {
             return Err(PlcProblem::TooLarge);
         }
-        let proof = Signed::read(&entry.operation).ok_or(PlcProblem::Malformed)?;
-        let previous = match entry.operation.get("prev") {
+        let proof = Signed::read(&operation).ok_or(PlcProblem::Malformed)?;
+        let previous = match operation.get("prev") {
             Some(Data::Null) => None,
             Some(Data::String(cid)) => Some(cid.parse::<Cid>().or(Err(PlcProblem::Malformed))?),
             _ => return Err(PlcProblem::Malformed),
@@ -281,7 +337,7 @@ impl History {
                 let undone = &self.operations[undone];
                 let rank = entitled.iter().position(|key| *key == undone.signer);
                 entitled = &entitled[..rank.unwrap_or(0)];
-                if entry.accepted_at - undone.accepted_at > RECOVERY_WINDOW {
+                if now.saturating_sub(undone.accepted_at) > RECOVERY_WINDOW {
                     return Err(PlcProblem::TooLate);
                 }
             }
@@ -291,7 +347,7 @@ impl History {
             if index != 0 {
                 return Err(PlcProblem::UnknownPrevious);
             }
-            if derive(&cid) != did.as_str() {
+            if derive(&cid) != self.did.as_str() {
                 return Err(PlcProblem::OtherDid);
             }
             (None, proof.signer(&first.rotation_keys, verify))
@@ -307,7 +363,8 @@ impl History {
         }
         self.operations.push(Operation {
             cid,
-            accepted_at: entry.accepted_at,
+            accepted_at: now,
+            signed: operation,
             signer,
             state,
             undone_by: None,
@@ -361,7 +418,7 @@ struct Signed {
 
 impl Signed {
     fn read(operation: &Object) -> Option<Self> {
-        let signature = read_signature(operation.text("sig")?)?;
+        let signature = signature::read(operation.text("sig")?)?;
         let mut entries = operation.entries().to_vec();
         entries.retain(|(name, _)| name != "sig");
         Some(Self {
@@ -376,34 +433,6 @@ impl Signed {
             .find(|key| verify(&key.0, &self.message, &self.signature))
             .copied()
     }
-}
-
-/// Read 64 bytes from base64url without padding. The four bits after the last
-/// byte must be zero, so that a signature has one spelling.
-fn read_signature(text: &str) -> Option<[u8; 64]> {
-    if text.len() != 86 {
-        return None;
-    }
-    let mut bytes = [0; 64];
-    let mut place = bytes.iter_mut();
-    let (mut bits, mut held) = (0_u32, 0);
-    for digit in text.bytes() {
-        let value = match digit {
-            b'A'..=b'Z' => digit - b'A',
-            b'a'..=b'z' => digit - b'a' + 26,
-            b'0'..=b'9' => digit - b'0' + 52,
-            b'-' => 62,
-            b'_' => 63,
-            _ => return None,
-        };
-        bits = (bits << 6) | u32::from(value);
-        held += 6;
-        if held >= 8 {
-            held -= 8;
-            *place.next()? = (bits >> held).to_le_bytes()[0];
-        }
-    }
-    (bits.trailing_zeros() >= 4).then_some(bytes)
 }
 
 /// The DID whose first operation has this content identifier: the first 120

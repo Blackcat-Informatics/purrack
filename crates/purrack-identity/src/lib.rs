@@ -17,5 +17,6 @@ pub use handle::{Answer, Confirmation, Discovery, INVALID_HANDLE, Lookup};
 pub use key::{Curve, KemKey, KeyError, PublicKey, SigningKey};
 pub use network::{Endpoint, EndpointError, Method, MethodError, Network};
 pub use plc::{
-    History, MAX_LOG_BYTES, Operation, PlcError, PlcProblem, PlcState, RotationKey, VerifySignature,
+    Draft, History, MAX_LOG_BYTES, Operation, PlcError, PlcProblem, PlcState, RotationKey,
+    RotationKeysError, VerifySignature,
 };

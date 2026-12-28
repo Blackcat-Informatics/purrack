@@ -67,8 +67,52 @@ assert!(account.check_writer(&former, &key, now, hour).is_err());
 | Handles | DNS wins over HTTPS. A handle is confirmed only if it names the DID whose document claims it. A reserved handle has no `Lookup` |
 | No answer | If neither way gives a DID and one gives no answer, the handle is unresolved, which is not the same as absent |
 | Operation logs | `History::replay` checks the DID, each content identifier, each signature and the recovery rules. The caller passes the check of a signature. An operation has at most 7500 bytes and ten rotation keys |
+| New operations | A `Draft` keeps what it does not change, also unknown keys and services. The caller signs its message, so no private key enters the crate. `History::append` checks the result before it goes to the directory |
 | Status | The flag `active` decides, and the reason explains it. The status is a statement of one host without a signature |
 | Writing | A host may write if the document names it and its signing key, the document is recent, and the account is active. `Account::expire` ends that until the document is read again |
+
+A single owner creates an account, moves it and recovers it:
+
+```rust
+use purrack_atproto::Handle;
+use purrack_identity::{Draft, Endpoint, History, Network, PublicKey, RotationKey, SigningKey};
+
+// These stand in for the key store of a host and its check of a signature.
+let sign = |key: &RotationKey, _: &[u8]| [key.0.point()[1]; 64];
+let verify = |key: &PublicKey, message: &[u8], signature: &[u8; 64]| {
+    sign(&RotationKey(*key), message) == *signature
+};
+let owner = RotationKey("zDnaembgSGUhZULN2Caob4HLJPaxBh92N7rtH21TErzqf8HQo".parse()?);
+let server = RotationKey("zQ3shqwJEJyMBsBXCWyCBpUBMqxcon9oHB7mCvx4sSpMdLJwc".parse()?);
+let (network, now, hour) = (Network::Development, 1_800_000_000_000, 60 * 60 * 1000);
+
+let mut draft = Draft::first(&[owner, server])?;
+draft.set_handle(&Handle::new("tom.cat.test")?);
+draft.set_signing_key(&SigningKey(server.0));
+draft.set_host(&Endpoint::parse("https://old.test", network)?);
+let operation = draft.sign(&sign(&owner, &draft.message()?))?;
+let mut history = History::begin(operation, now, network, &verify)?;
+let did = history.did().clone();
+
+// The former server takes the account over. The key of the owner is stronger.
+let first = history.current().ok_or("no operation")?.clone();
+let mut theft = Draft::after(&first).ok_or("an ended DID")?;
+theft.set_rotation_keys(&[server])?;
+let operation = theft.sign(&sign(&server, &theft.message()?))?;
+history.append(operation, now + hour, network, &verify)?;
+
+let mut rescue = Draft::after(&first).ok_or("an ended DID")?;
+rescue.set_rotation_keys(&[owner])?;
+rescue.set_host(&Endpoint::parse("https://new.test", network)?);
+let operation = rescue.sign(&sign(&owner, &rescue.message()?))?;
+history.append(operation, now + 2 * hour, network, &verify)?;
+
+let state = history.current().and_then(|now| now.state.as_ref()).ok_or("an ended DID")?;
+assert_eq!(state.identity.did(), &did);
+assert_eq!(state.identity.host().map(ToString::to_string).as_deref(), Some("https://new.test"));
+assert_eq!(history.operations()[1].undone_by, Some(2));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
 
 The crate checks the form of a public key and not whether its point is on the
 curve. It has no ECDSA of its own.

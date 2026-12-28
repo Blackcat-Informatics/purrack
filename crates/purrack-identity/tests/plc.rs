@@ -10,9 +10,10 @@
 
 use std::cell::Cell;
 
-use purrack_atproto::{Cid, Codec, Data, Did, Limits, Object};
+use purrack_atproto::{Cid, Codec, Data, Did, Handle, Limits, Object};
 use purrack_identity::{
-    Endpoint, History, KemKey, Network, PlcError, PlcProblem, PublicKey, RotationKey,
+    Draft, Endpoint, History, KemKey, Network, PlcError, PlcProblem, PublicKey, RotationKey,
+    RotationKeysError, SigningKey,
 };
 
 const HOUR: i64 = 60 * 60 * 1000;
@@ -337,6 +338,84 @@ fn a_second_recovery_keeps_the_trace_of_the_first() {
     let history = log.undone(&[1, 2]).replay().expect("a log");
     let undone: Vec<_> = history.operations().iter().map(|op| op.undone_by).collect();
     assert_eq!(undone, [None, Some(2), Some(3), None]);
+}
+
+#[test]
+fn a_draft_changes_one_part_and_keeps_the_others() {
+    let mut log = Log::default();
+    let members = account("old.cat.com", &[STRONG, WEAK])
+        .replace(
+            r#"["at://tom.cat.com"]"#,
+            r#"["https://cat.com","at://tom.cat.com"]"#,
+        )
+        .replace(
+            r#""services":{"#,
+            r#""services":{"labeler":{"type":"Label","endpoint":"x"},"#,
+        );
+    log.push(&members, None, STRONG, 0);
+    let mut history = log.replay().expect("a log");
+
+    let mut draft = Draft::after(history.current().expect("an operation")).expect("a draft");
+    draft.set_handle(&Handle::new("Kit.cat.com").expect("a handle"));
+    draft.set_signing_key(&SigningKey(key(STRANGER)));
+    let too_many = [RotationKey(key(STRONG)); 2];
+    assert_eq!(draft.set_rotation_keys(&too_many), Err(RotationKeysError));
+    assert_eq!(draft.set_rotation_keys(&[]), Err(RotationKeysError));
+    let message = draft.message().expect("a message");
+    let mut append = |signer, hours| {
+        let operation = draft
+            .sign(&sign(&key(signer), &message))
+            .expect("an operation");
+        history.append(operation, START + hours * HOUR, Network::Public, &verify)?;
+        Ok(history.clone())
+    };
+    // A refused operation leaves the history as it was.
+    assert_eq!(append(STRANGER, 1), Err(PlcProblem::Unauthorized));
+    let history = append(WEAK, 1).expect("a change");
+
+    let now = history.current().expect("an operation");
+    let state = now.state.as_ref().expect("a state");
+    let handle = state.identity.claimed_handle().map(Handle::as_str);
+    assert_eq!(handle, Some("kit.cat.com"));
+    assert_eq!(
+        state.identity.signing_key(),
+        Some(&SigningKey(key(STRANGER)))
+    );
+    assert_eq!(state.identity.host(), Some(&endpoint("old.cat.com")));
+    assert_eq!(state.rotation_keys.len(), 2);
+    let kept = now.signed.to_json();
+    assert!(
+        kept.contains(r#"["at://kit.cat.com","https://cat.com"]"#),
+        "{kept}"
+    );
+    assert!(
+        kept.contains(r#""labeler":{"type":"Label","endpoint":"x"}"#),
+        "{kept}"
+    );
+}
+
+#[test]
+fn a_draft_turns_the_old_form_into_the_current_one() {
+    let mut log = Log::default();
+    let members = format!(
+        r#""type":"create","handle":"tom.cat.com","service":"https://old.cat.com",
+           "signingKey":"{}","recoveryKey":"{}""#,
+        key(SIGNING).to_did_key(),
+        key(STRONG).to_did_key(),
+    );
+    log.push(&members, None, STRONG, 0);
+    let mut history = log.replay().expect("a log");
+    let before = history.current().expect("an operation").clone();
+    let draft = Draft::after(&before).expect("a draft");
+    let message = draft.message().expect("a message");
+    let operation = draft
+        .sign(&sign(&key(STRONG), &message))
+        .expect("an operation");
+    let appended = history.append(operation, START + HOUR, Network::Public, &verify);
+    assert_eq!(appended, Ok(()));
+    let after = history.current().expect("an operation");
+    assert_eq!(after.signed.text("type"), Some("plc_operation"));
+    assert_eq!(after.state, before.state);
 }
 
 #[test]
