@@ -3,6 +3,7 @@
 
 #![doc = include_str!("../README.md")]
 
+mod account;
 mod base58;
 mod document;
 mod handle;
@@ -10,7 +11,8 @@ mod key;
 mod network;
 mod plc;
 
-pub use document::{DocumentError, Identity, MAX_DOCUMENT_BYTES, WriteRefusal};
+pub use account::{Account, AccountStatus, Reason, WriteRefusal};
+pub use document::{DocumentError, Identity, MAX_DOCUMENT_BYTES};
 pub use handle::{Answer, Confirmation, Discovery, INVALID_HANDLE, Lookup};
 pub use key::{Curve, KemKey, KeyError, PublicKey, SigningKey};
 pub use network::{Endpoint, EndpointError, Method, MethodError, Network};

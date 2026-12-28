@@ -51,32 +51,6 @@ impl fmt::Display for DocumentError {
 
 impl core::error::Error for DocumentError {}
 
-/// Why a host may not write for an account.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum WriteRefusal {
-    /// The document names no usable host.
-    NoHost,
-    /// The account is at this other host.
-    OtherHost(Endpoint),
-    /// The document names no usable signing key.
-    NoSigningKey,
-    /// The account signs with this other key.
-    OtherSigningKey(SigningKey),
-}
-
-impl fmt::Display for WriteRefusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoHost => f.write_str("the account names no host"),
-            Self::OtherHost(host) => write!(f, "the account is at {host}"),
-            Self::NoSigningKey => f.write_str("the account names no signing key"),
-            Self::OtherSigningKey(key) => write!(f, "the account signs with {}", key.0),
-        }
-    }
-}
-
-impl core::error::Error for WriteRefusal {}
-
 impl Identity {
     /// Read the document that was found for `did`.
     ///
@@ -162,28 +136,6 @@ impl Identity {
     #[must_use]
     pub const fn host(&self) -> Option<&Endpoint> {
         self.host.as_ref()
-    }
-
-    /// Check that `host`, which signs with `key`, may write for this account.
-    ///
-    /// This compares the document alone. It does not tell whether the document
-    /// is current or whether the account is active.
-    ///
-    /// # Errors
-    /// [`WriteRefusal`] if the account moved, changed its key or lacks either.
-    pub fn check_writer(&self, host: &Endpoint, key: &SigningKey) -> Result<(), WriteRefusal> {
-        match &self.host {
-            None => return Err(WriteRefusal::NoHost),
-            Some(current) if current != host => {
-                return Err(WriteRefusal::OtherHost(current.clone()));
-            }
-            Some(_) => {}
-        }
-        match &self.signing_key {
-            None => Err(WriteRefusal::NoSigningKey),
-            Some(current) if current != key => Err(WriteRefusal::OtherSigningKey(*current)),
-            Some(_) => Ok(()),
-        }
     }
 }
 

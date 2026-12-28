@@ -12,7 +12,7 @@ use std::cell::Cell;
 
 use purrack_atproto::{Cid, Codec, Data, Did, Limits, Object};
 use purrack_identity::{
-    Endpoint, History, KemKey, Network, PlcError, PlcProblem, PublicKey, RotationKey, WriteRefusal,
+    Endpoint, History, KemKey, Network, PlcError, PlcProblem, PublicKey, RotationKey,
 };
 
 const HOUR: i64 = 60 * 60 * 1000;
@@ -190,12 +190,6 @@ fn a_move_keeps_the_did_and_shows_who_held_the_account_when() {
     assert_eq!(signing.0, key(SIGNING));
     let kem = state.identity.kem_key().map(KemKey::public_key);
     assert_eq!(kem, Some(&key(WEAK)));
-    assert_eq!(
-        state
-            .identity
-            .check_writer(&endpoint("old.cat.com"), signing),
-        Err(WriteRefusal::OtherHost(endpoint("new.cat.com")))
-    );
 
     // The key that the move removed controls the account no longer.
     log.push(&account("bad.cat.com", &[WEAK]), Some(1), WEAK, 11);

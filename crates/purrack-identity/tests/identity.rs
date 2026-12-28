@@ -8,7 +8,7 @@
 use purrack_atproto::{Did, Handle};
 use purrack_identity::{
     Answer, Confirmation, Curve, Discovery, DocumentError, Endpoint, Identity, Lookup, Method,
-    MethodError, Network, PublicKey, SigningKey, WriteRefusal,
+    MethodError, Network, PublicKey, SigningKey,
 };
 use purrdf_lex::json;
 
@@ -339,45 +339,5 @@ fn a_handle_and_a_did_must_name_each_other() {
     assert_eq!(
         reserved.confirm(&elsewhere, Network::Public),
         Confirmation::Reserved
-    );
-}
-
-#[test]
-fn a_move_or_a_new_key_ends_the_right_to_write() {
-    let (old, new) = (
-        endpoint("https://old.cat.com"),
-        endpoint("https://new.cat.com"),
-    );
-    let at = |host: &str, key: &str| {
-        document(
-            "",
-            &[method("#atproto", "Multikey", ACCOUNT, key)],
-            &service(host),
-        )
-    };
-    let before = at("https://old.cat.com", K256);
-    assert_eq!(before.check_writer(&old, &key(K256)), Ok(()));
-
-    let moved = at("https://new.cat.com", P256);
-    assert_eq!(moved.did(), before.did());
-    assert_eq!(
-        moved.check_writer(&old, &key(K256)),
-        Err(WriteRefusal::OtherHost(new.clone()))
-    );
-    assert_eq!(
-        moved.check_writer(&new, &key(K256)),
-        Err(WriteRefusal::OtherSigningKey(key(P256)))
-    );
-    assert_eq!(moved.check_writer(&new, &key(P256)), Ok(()));
-
-    let keyless = document("", &[], &service("https://new.cat.com"));
-    assert_eq!(
-        keyless.check_writer(&new, &key(P256)),
-        Err(WriteRefusal::NoSigningKey)
-    );
-    let homeless = document("", &[], "");
-    assert_eq!(
-        homeless.check_writer(&new, &key(P256)),
-        Err(WriteRefusal::NoHost)
     );
 }
