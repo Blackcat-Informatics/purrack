@@ -15,6 +15,7 @@ readme = "README.md"
 [dependencies]
 purrack-atproto = { path = "../purrack-atproto" }
 purrack-identity = { path = "../purrack-identity" }
+purrdf-gts.workspace = true
 
 [dev-dependencies]
 purrdf-lex.workspace = true

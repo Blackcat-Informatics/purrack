@@ -12,8 +12,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use purrack_atproto::{Cid, Codec, Data, Limits, Object};
-use purrack_repo::tree::{MAX_KEY_BYTES, depth};
+use purrack_atproto::{Cid, Codec, Data, Object};
+use purrack_repo::tree::{MAX_ENTRIES, MAX_KEY_BYTES, depth};
 use purrack_repo::{BlockMap, Blocks as _, Change, Tree, TreeError};
 use purrdf_lex::json::{self, Value};
 
@@ -410,7 +410,6 @@ fn a_node_that_breaks_a_rule_is_refused() {
         Tree::open(&extra, &blocks).err(),
         Some(TreeError::Invalid(extra))
     );
-    assert!(Object::from_drisl(b"\x00", Limits::DEFAULT).is_err());
 }
 
 #[test]
@@ -429,8 +428,10 @@ fn a_failed_operation_leaves_the_tree_as_it_was() {
     let before = root(&partial);
     let mut failures = 0;
     for name in &keys {
-        failures += usize::from(partial.remove(name.as_bytes(), &alone).is_err());
-        if root(&partial) != before {
+        if partial.remove(name.as_bytes(), &alone).is_err() {
+            failures += 1;
+            assert_eq!(root(&partial), before, "{name}");
+        } else {
             partial = Tree::open(&top, &alone).expect("a tree");
         }
     }
@@ -445,5 +446,94 @@ fn a_failed_operation_leaves_the_tree_as_it_was() {
     let long = vec![b'a'; MAX_KEY_BYTES + 1];
     for key in [&[][..], &long] {
         assert_eq!(full.insert(key, record(1), &blocks), Err(TreeError::Key));
+    }
+}
+
+#[test]
+fn a_node_has_a_limited_number_of_entries() {
+    let keys = (0..).map(key).filter(|key| depth(key.as_bytes()) == 0);
+    let keys: Vec<_> = keys.take(MAX_ENTRIES + 1).collect();
+    let mut blocks = BlockMap::default();
+    let mut tree = Tree::default();
+    for (count, key) in keys.iter().enumerate() {
+        let result = tree.insert(key.as_bytes(), cid(LEAF), &blocks);
+        let expected = if count < MAX_ENTRIES {
+            Ok(None)
+        } else {
+            Err(TreeError::TooWide)
+        };
+        assert_eq!(result, expected);
+    }
+    for count in [MAX_ENTRIES, MAX_ENTRIES + 1] {
+        let mut before = "";
+        let entries = keys[..count].iter().map(|key| {
+            let shared = before
+                .bytes()
+                .zip(key.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            before = key;
+            (
+                i64::try_from(shared).expect("a length"),
+                key.get(shared..).expect("ASCII"),
+                None,
+            )
+        });
+        let entries: Vec<_> = entries.collect();
+        let top = blocks.insert(Codec::Drisl, node(None, &entries).to_drisl());
+        let expected = (count > MAX_ENTRIES).then_some(TreeError::Invalid(top));
+        assert_eq!(Tree::open(&top, &blocks).err(), expected);
+    }
+}
+
+#[test]
+fn the_inversion_refuses_a_subtree_on_the_wrong_side() {
+    let layer = |layer, from| {
+        let keys = (from..).map(|number| (number, key(number)));
+        let mut keys = keys.filter(|(_, key)| depth(key.as_bytes()) == layer);
+        keys.next().expect("a key")
+    };
+    let (number, created) = layer(1, 0);
+    let (number, moved) = layer(0, number + 1);
+    let (_, last) = layer(1, number + 1);
+    let mut blocks = BlockMap::default();
+    let mut add = |left, entries: &[(i64, &str, Option<Cid>)]| {
+        blocks.insert(Codec::Drisl, node(left, entries).to_drisl())
+    };
+    let shared = |a: &str, b: &str| {
+        let shared = a.bytes().zip(b.bytes()).take_while(|(a, b)| a == b).count();
+        i64::try_from(shared).expect("a length")
+    };
+    let subtree = add(None, &[(0, &moved, None)]);
+    let start = shared(&created, &last);
+    let rest = last.get(usize::try_from(start).expect("a length")..);
+    let rest = rest.expect("ASCII");
+    // The new key stands behind the subtree, whose key is the greater one.
+    let cases = [
+        (subtree, add(Some(subtree), &[(0, &created, None)])),
+        (
+            add(Some(subtree), &[(0, &last, None)]),
+            add(Some(subtree), &[(0, &created, None), (start, rest, None)]),
+        ),
+        (
+            add(Some(subtree), &[(0, &last, None)]),
+            add(None, &[(0, &created, Some(subtree)), (start, rest, None)]),
+        ),
+    ];
+    for (index, (before, after)) in cases.into_iter().enumerate() {
+        let mut tree = Tree::open(&after, &blocks).expect("a top node");
+        let change = Change {
+            key: created.as_bytes().into(),
+            before: Some(cid(LEAF)),
+            after: None,
+        };
+        let result = tree.apply([change], &blocks);
+        // The last case has the subtree on its right side.
+        if index < 2 {
+            assert_eq!(result, Err(TreeError::Invalid(subtree)), "{index}");
+        } else {
+            assert_eq!(result, Ok(()));
+            assert_eq!(root(&tree), before.to_string());
+        }
     }
 }

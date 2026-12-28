@@ -6,12 +6,18 @@
 //! `tools/repository_fixture.py` writes the record with an encoder, a tree
 //! builder and ECDSA of its own. This crate has no ECDSA, so the record also
 //! names the key, the message and the signature that belong together.
+//!
+//! `tools/reference_repository.mjs` writes a second one with the reference
+//! implementation of the protocol.
 
 #![expect(
     clippy::expect_used,
     clippy::panic,
     reason = "a failed step fails its test"
 )]
+
+mod reference;
+mod store;
 
 use std::fmt::Write as _;
 
@@ -41,7 +47,10 @@ struct Step {
     cid: Cid,
     writes: Vec<(String, Option<Object>)>,
     records: u64,
+    /// The whole repository, or nothing if the record leaves it out.
     car: Vec<u8>,
+    /// What a server sent of this commit to its subscribers.
+    slice: Vec<u8>,
 }
 
 fn unhex(text: &str) -> Vec<u8> {
@@ -52,13 +61,18 @@ fn unhex(text: &str) -> Vec<u8> {
     digits.collect()
 }
 
-fn steps() -> [Step; 2] {
-    let record = json::read(include_str!("fixture/repository.json")).expect("JSON");
+fn read_steps(record: &str) -> Vec<Step> {
+    let record = json::read(record).expect("JSON");
     let field = |value: &Value, name| {
         let object = value.as_object().expect("an object");
         object.get(name).expect(name).clone()
     };
     let text = |value: &Value, name| field(value, name).as_str().expect(name).to_owned();
+    let file = |step: &Value, name| {
+        let step = step.as_object().expect("an object");
+        let file = step.get(name).and_then(Value::as_str);
+        file.map_or_default(unhex)
+    };
     let did = Did::new(text(&record, "did")).expect("a DID");
     let commits = field(&record, "commits");
     let steps = commits.as_array().expect("commits").iter().map(|step| {
@@ -88,10 +102,15 @@ fn steps() -> [Step; 2] {
             cid: text(step, "commit").parse().expect("a CID"),
             writes: writes.collect(),
             records: field(step, "records").as_u64().expect("a number"),
-            car: unhex(&text(step, "car")),
+            car: file(step, "car"),
+            slice: file(step, "slice"),
         }
     });
-    let steps: Vec<_> = steps.collect();
+    steps.collect()
+}
+
+fn steps() -> [Step; 2] {
+    let steps = read_steps(include_str!("../fixture/repository.json"));
     steps.try_into().unwrap_or_else(|_| panic!("two commits"))
 }
 
@@ -118,22 +137,33 @@ impl Step {
 
     /// Make the writes in `tree`, sign, and return the changes with the commit.
     fn commit(&self, tree: &mut Tree, blocks: &mut BlockMap) -> (Vec<Change>, Commit) {
-        let mut changes = Vec::new();
-        for (path, record) in &self.writes {
-            let after = record
-                .as_ref()
-                .map(|record| blocks.insert(Codec::Drisl, record.to_drisl()));
-            let change = Change {
-                key: path.as_bytes().into(),
-                before: tree.get(path.as_bytes(), blocks).expect("a tree"),
-                after,
-            };
-            tree.apply([change.clone()], blocks).expect("a change");
-            changes.push(change);
+        let mut new = BlockMap::default();
+        let made = self.write(tree, blocks, &mut new);
+        for (cid, bytes) in new.iter() {
+            blocks.insert(cid.codec(), bytes.to_vec());
         }
+        made
+    }
+
+    /// The same over any source, with the new blocks apart.
+    fn write(
+        &self,
+        tree: &mut Tree,
+        blocks: &dyn Blocks,
+        new: &mut BlockMap,
+    ) -> (Vec<Change>, Commit) {
+        let changes = self.writes.iter().map(|(path, record)| Change {
+            key: path.as_bytes().into(),
+            before: tree.get(path.as_bytes(), blocks).expect("a tree"),
+            after: record
+                .as_ref()
+                .map(|record| new.insert(Codec::Drisl, record.to_drisl())),
+        });
+        let changes: Vec<_> = changes.collect();
+        tree.apply(changes.clone(), blocks).expect("the changes");
         let draft = Draft {
             did: self.did.clone(),
-            data: tree.save(blocks).expect("a tree"),
+            data: tree.save(new).expect("a tree"),
             rev: self.rev.parse().expect("a TID"),
             prev: None,
         };
@@ -354,6 +384,16 @@ fn a_slice_shows_exactly_the_stated_changes() {
 
     let conflict = |result| matches!(result, Err(RepositoryError::Tree(TreeError::Conflict)));
     assert!(conflict(read(&changes, &second.data)));
+    // Two changes at one key can state a record that the tree never had.
+    let forge = |before, after| Change {
+        key: b"test.purrack.note/forged"[..].into(),
+        before,
+        after,
+    };
+    let record = changes[0].after;
+    let mut twice = changes.clone();
+    twice.extend([forge(record, None), forge(None, record)]);
+    assert!(conflict(read(&twice, &first.data)));
     for index in 0..changes.len() {
         let mut fewer = changes.clone();
         let left_out = fewer.remove(index);
@@ -362,6 +402,17 @@ fn a_slice_shows_exactly_the_stated_changes() {
         wrong[index].before = Some(first.cid);
         assert!(conflict(read(&wrong, &first.data)), "{left_out:?}");
     }
+}
+
+#[test]
+fn a_commit_without_changes_needs_no_node() {
+    let [step, _] = steps();
+    let file = car(step.cid, &blocks_of(&step.car)[..1]);
+    let read = |before| Slice::read(file.as_slice(), LIMITS, before, &[]);
+    let slice = read(&step.data).expect("a slice");
+    assert_eq!(*slice.commit.cid(), step.cid);
+    assert_eq!(slice.blocks.len(), 1);
+    assert!(read(&step.cid).is_err());
 }
 
 #[test]

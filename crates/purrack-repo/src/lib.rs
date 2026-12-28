@@ -7,6 +7,7 @@ mod blocks;
 pub mod car;
 mod commit;
 mod repository;
+pub mod store;
 pub mod tree;
 
 pub use blocks::{BlockMap, Blocks};

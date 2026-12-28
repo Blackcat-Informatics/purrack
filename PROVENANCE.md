@@ -14,7 +14,7 @@ purrack. [Licensing](LICENSING.md) states the terms of everything else.
 | `.githooks/pre-commit` and the outline of `.github/workflows/checks.yml` | From the same thin-rust revision, © 2026 Blackcat Informatics® Inc., under the [code terms](LICENSING.md#code). |
 | `crates/purrack-atproto/tests/interop/` | Unchanged from the [AT Protocol interoperability tests](https://github.com/bluesky-social/atproto-interop-tests/tree/056e5741bb330757205d6b16db5266fffcae937b): the folders `data-model`, `lexicon` and `syntax` and the file `LICENSE-CC0`. The files are dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). |
 | `crates/purrack-identity/tests/interop/` | Unchanged from the same revision of those tests: the file `crypto/signature-fixtures.json` and the file `LICENSE-CC0`, under the same terms. |
-| `crates/purrack-repo/tests/interop/` | Unchanged from the same revision of those tests: the files `firehose/commit-proof-fixtures.json`, `mst/common_prefix.json`, `mst/example_keys.txt`, `mst/key_heights.json` and `LICENSE-CC0`, under the same terms. |
+| `crates/purrack-repo/tests/interop/` | Unchanged from the same revision of those tests: the files `firehose/commit-proof-fixtures.json`, `mst/key_heights.json` and `LICENSE-CC0`, under the same terms. |
 | `Cargo.toml`, `rust-toolchain.toml` and `clippy.toml` at the root | The lints and layout are from the thin-rust revision above, under the [code terms](LICENSING.md#code). |
 
 For other material, record the source, the exact revision, the paths, the terms

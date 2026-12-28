@@ -270,8 +270,6 @@ impl Proof {
 pub struct Slice {
     /// The new commit.
     pub commit: Commit,
-    /// The part of the new tree that the file holds.
-    pub tree: Tree,
     /// The commit, the new nodes and records, and the nodes that the check read.
     /// Other blocks of the file are left out.
     pub blocks: BlockMap,
@@ -279,7 +277,9 @@ pub struct Slice {
 
 impl Slice {
     /// Read a slice and check that `changes` are exactly those between the tree
-    /// `before` and the tree of its commit, each at a key of its own.
+    /// `before` and the tree of its commit, each at a key of its own. A stated change
+    /// that leaves its key as it was may be there. Without changes, the file can lack
+    /// the top node.
     ///
     /// The signature is not checked: call [`Commit::verify`]. Compare the
     /// revision with that of the commit before as well.
@@ -304,13 +304,19 @@ impl Slice {
                 blocks.insert(Codec::Drisl, read_object(&record, &all)?.into_owned());
             }
         }
+        let top = commit.content().data;
+        if changes.is_empty() && top == *before {
+            if let Some(bytes) = all.block(&top) {
+                blocks.insert(top.codec(), bytes.into_owned());
+            }
+            return Ok(Self { commit, blocks });
+        }
         // The inversion reads each node that differs from the tree before.
         let source = Recorder {
             blocks: &all,
             read: RefCell::default(),
         };
-        let tree = Tree::open(&commit.content().data, &source)?;
-        let mut inverted = tree.clone();
+        let mut inverted = Tree::open(&top, &source)?;
         inverted.apply(changes.iter().cloned().map(Change::inverse), &source)?;
         if inverted.save(&mut BlockMap::default())? != *before {
             return Err(TreeError::Conflict.into());
@@ -320,11 +326,7 @@ impl Slice {
                 blocks.insert(cid.codec(), bytes.into_owned());
             }
         }
-        Ok(Self {
-            commit,
-            tree,
-            blocks,
-        })
+        Ok(Self { commit, blocks })
     }
 }
 

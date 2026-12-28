@@ -4,6 +4,7 @@
 //! Enumeration of a tree, and the changes between two trees.
 
 use core::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use purrack_atproto::Cid;
@@ -257,7 +258,7 @@ impl Tree {
     ///
     /// # Errors
     /// [`TreeError::Conflict`] if a key does not hold what its change starts
-    /// from, and other [`TreeError`]s if a node is missing or not valid. The
+    /// from or has two changes, and other [`TreeError`]s if a node is missing or not valid. The
     /// tree then stays as it was.
     pub fn apply(
         &mut self,
@@ -265,7 +266,12 @@ impl Tree {
         blocks: &dyn Blocks,
     ) -> Result<(), TreeError> {
         let mut tree = self.clone();
+        let mut keys = BTreeSet::new();
         for change in changes {
+            // Two changes at one key can state a record that no tree had.
+            if !keys.insert(Arc::clone(&change.key)) {
+                return Err(TreeError::Conflict);
+            }
             let before = match change.after {
                 Some(record) => tree.insert(&change.key, record, blocks)?,
                 None => tree.remove(&change.key, blocks)?,

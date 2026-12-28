@@ -37,7 +37,7 @@ VENDORED = {
     "crates/purrack-identity/tests/interop/":
         "d3ba408bf8135c4f7184cadf489b36a9f2313ecb885d31d94675834aedf66410",
     "crates/purrack-repo/tests/interop/":
-        "dc4f536a6e0d1c92134d4edc3bf4a262a377b26dc4fc5b311c2d73b43efaa0c6",
+        "eee8e17573f0500e12b57a987a790f4a99b2f4e300fd7414aec5c81796957d47",
 }
 
 # Cargo writes this file and drops comments that it did not write.

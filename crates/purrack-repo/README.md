@@ -6,7 +6,8 @@
 [Repositories](https://atproto.com/specs/repository) of the AT Protocol: the tree
 that maps paths to records, the signed commit on top of it, and the
 [CAR files](https://ipld.io/specs/transport/car/carv1/) that carry both between
-servers. The caller stores the blocks, signs, and checks signatures.
+servers. The module `store` keeps the blocks in a GTS file. The caller publishes the
+file, signs, and checks signatures.
 
 ```rust
 use purrack_atproto::{Codec, Did, Limits, Object};
@@ -56,8 +57,11 @@ assert_eq!(proof.record, None);
 | Signatures | `Commit::verify` binds the commit to the DID of the account and its present signing key. The caller passes the ECDSA check, and `purrack-identity` refuses the upper of the two values of `s` |
 | CAR files | Version 1 with limits for a block and for the file. Each block is checked against its identifier. Blocks come in any order and can repeat |
 | Whole repositories | `Repository::read` needs every node and record, and leaves out each block that the commit does not reach. `write_repository` puts each parent before its parts |
-| Slices | `write_slice` holds the new blocks of a commit and what the check of its changes needs. `Slice::read` undoes the stated changes and compares the result with the tree before |
+| Slices | `write_slice` holds the new blocks of a commit and what the check of its changes needs. `Slice::read` undoes the stated changes, at most one for each key, and compares the result with the tree before. The slice of a commit without changes can lack the top node |
 | Proofs | `write_proof` and `Proof::read` show the record under one key, or that there is none |
+| Storage | Each block is one blob of a [GTS](https://docs.rs/purrdf-gts) file with its exact bytes. An `Index` maps the identifiers of one account to the pins of GTS, and both names are checked against the bytes |
+| Reopening | `Index::rebuild` needs the blobs of the file alone. It takes the newest commit of each account that the caller accepts, and every block of its tree |
+| New blocks | A `Store` holds them in memory up to a limit. `Store::checkpoint` writes them alone to a segment, and `Store::published` drops them when the file is durable |
 
 Reading does not check the signature, because the reader then has no identity to
 check it with. Call `Commit::verify` before you use the result. Compare the
@@ -69,6 +73,17 @@ file that was cut between two blocks has no mark of it, and the missing part sho
 when the tree is read. The files carry no media: a record refers to its blobs by
 their identifiers.
 
+The signatures of a GTS file and those of commits are separate. The caller reads the
+GTS file with its own trust and limits, and `Index::rebuild` asks for the signature
+of each commit. A GTS file with frames after its last commit is refused, so read its
+committed part alone. A deleted record stays in the file and has no pin after a
+rebuild.
+
 `tests/fixture/repository.json` holds two commits of one synthetic account, from
 before and after its move to another host. `tools/repository_fixture.py` at the root
 of the repository writes it with an encoder and a tree builder of its own.
+
+`tests/fixture/reference.json` holds five commits of another synthetic account,
+written by version 0.13.0 of the reference implementation, `@atproto/repo`. The
+script `tools/reference_repository.mjs` made it. That library takes revisions from
+the clock, so a new run gives other commits.

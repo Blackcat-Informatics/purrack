@@ -406,6 +406,35 @@ impl Edit<'_> {
         }
     }
 
+    /// Check that a subtree of a node at `layer` keeps to its side of the key.
+    ///
+    /// Without the key, nothing would show that a tree had put it on the wrong
+    /// side. Only the nodes next to the key can tell: at the `last` slots if the
+    /// subtree is before the key, or else at the first ones.
+    fn check_edge(
+        &self,
+        mut layer: u8,
+        child: &Child,
+        bounds: Bounds<'_>,
+        last: bool,
+    ) -> Result<(), TreeError> {
+        let (mut low, mut high) = (bounds.low.map(Arc::from), bounds.high.map(Arc::from));
+        let mut next = Some(child.clone());
+        while let Some(child) = next {
+            layer = layer.saturating_sub(1);
+            let bounds = Bounds {
+                low: low.as_deref(),
+                high: high.as_deref(),
+            };
+            let node = child.load(self.blocks, layer, bounds)?;
+            let slot = if last { node.entries.len() } else { 0 };
+            let inner = node.bounds(slot, bounds);
+            (low, high) = (inner.low.map(Arc::from), inner.high.map(Arc::from));
+            next = node.slot(slot).cloned();
+        }
+        Ok(())
+    }
+
     /// Join two neighbouring subtrees of a node at `layer`.
     fn join(
         &self,
@@ -415,7 +444,15 @@ impl Edit<'_> {
     ) -> Result<Option<Child>, TreeError> {
         let (a, b) = match (left.0, right.0) {
             (Some(a), Some(b)) => (a, b),
-            (one, other) => return Ok(one.or(other).cloned()),
+            (Some(a), None) => {
+                self.check_edge(layer, a, left.1, true)?;
+                return Ok(Some(a.clone()));
+            }
+            (None, Some(b)) => {
+                self.check_edge(layer, b, right.1, false)?;
+                return Ok(Some(b.clone()));
+            }
+            (None, None) => return Ok(None),
         };
         let below = layer.saturating_sub(1);
         let a = a.load(self.blocks, below, left.1)?;
