@@ -34,6 +34,8 @@ LICENSES = {
 VENDORED = {
     "crates/purrack-atproto/tests/interop/":
         "0aff256af571bc7a85df64f09ff4247d87b74f74f01358b57f41c5ea01175023",
+    "crates/purrack-identity/tests/interop/":
+        "d3ba408bf8135c4f7184cadf489b36a9f2313ecb885d31d94675834aedf66410",
 }
 
 # Cargo writes this file and drops comments that it did not write.

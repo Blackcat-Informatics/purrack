@@ -6,3 +6,4 @@
 /LICENSE-* -text
 /LICENSES/* -text
 /crates/purrack-atproto/tests/interop/** -text
+/crates/purrack-identity/tests/interop/** -text

@@ -73,6 +73,7 @@ class Problems(unittest.TestCase):
             file.write_bytes(original)
             self.write(f"{folder}added.py", check.CODE)
             self.assertEqual(len(self.found()), 1)
+            (self.root / folder / "added.py").unlink()
 
 
 if __name__ == "__main__":

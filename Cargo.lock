@@ -37,6 +37,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "purrack-identity"
+version = "0.1.0"
+dependencies = [
+ "purrack-atproto",
+ "purrdf-lex",
+ "purrdf-xsd",
+]
+
+[[package]]
 name = "purrdf-cdt"
 version = "5.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
