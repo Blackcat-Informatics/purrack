@@ -47,6 +47,13 @@ class Problems(unittest.TestCase):
         (self.root / "tool.py").write_text("pass\n", encoding="utf-8")
         self.assertEqual(len(self.found()), 2)
 
+    def test_reads_the_header_of_a_json_file_from_strings(self):
+        header = f'  "{check.COPYRIGHT}",\n  "SPDX-License-Identifier: {check.CODE}"\n'
+        (self.root / "data.json").write_text(f"[\n{header}]\n", encoding="utf-8")
+        self.assertEqual(self.found(), [])
+        (self.root / "data.json").write_text("[]\n", encoding="utf-8")
+        self.assertEqual(len(self.found()), 2)
+
     def test_refuses_a_second_license_below_the_header(self):
         with (self.root / "tool.py").open("a", encoding="utf-8") as text:
             text.write("\n# SPDX-License-Identifier: GPL-3.0-only\n")

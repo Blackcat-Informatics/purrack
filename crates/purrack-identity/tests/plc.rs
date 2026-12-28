@@ -25,7 +25,7 @@ const WEAK: u8 = 2;
 const SIGNING: u8 = 3;
 const STRANGER: u8 = 4;
 
-/// One of four public keys.
+/// One of six public keys.
 fn key(seed: u8) -> PublicKey {
     // Any x coordinate serves, because no curve arithmetic runs here.
     let known = [
@@ -33,6 +33,8 @@ fn key(seed: u8) -> PublicKey {
         "zDnaeTiq1PdzvZXUaMdezchcMJQpBdH2VN4pgrrEhMCCbmwSb",
         "zQ3shqwJEJyMBsBXCWyCBpUBMqxcon9oHB7mCvx4sSpMdLJwc",
         "zQ3shokFTS3brHcDQrn82RUDfCZESWL1ZdCEJwekUDPQiYBme",
+        "zQ3shtxV1FrJfhqE1dvxYRcCknWNjHc3c5X1y3ZSoPDi2aur2",
+        "zQ3shZc2QzApp2oymGvQbzP8eKheVshBHbU4ZYjeXqwSKEn6N",
     ];
     PublicKey::from_multikey(known[usize::from(seed) - 1]).expect("a key")
 }
@@ -396,7 +398,7 @@ fn a_draft_changes_one_part_and_keeps_the_others() {
 
 #[test]
 fn a_draft_needs_a_permitted_list_of_rotation_keys() {
-    for inherited in [&[STRONG; 10][..], &[STRONG, WEAK, STRONG]] {
+    for inherited in [&[1, 2, 3, 4, 5, 6][..], &[STRONG, WEAK, STRONG]] {
         let mut log = Log::default();
         log.push(&account("old.cat.com", inherited), None, STRONG, 0);
         let history = log.replay().expect("a log");
@@ -404,7 +406,7 @@ fn a_draft_needs_a_permitted_list_of_rotation_keys() {
         draft.set_host(&endpoint("new.cat.com"));
         assert_eq!(draft.message(), Err(DraftError::RotationKeys));
         assert_eq!(draft.sign(&[0; 64]), Err(DraftError::RotationKeys));
-        draft.set_rotation_keys(&[STRONG, WEAK].map(|seed| RotationKey(key(seed))));
+        draft.set_rotation_keys(&[1, 2, 3, 4, 5].map(|seed| RotationKey(key(seed))));
         assert!(draft.message().is_ok());
     }
     assert_eq!(Draft::first(&[]).message(), Err(DraftError::RotationKeys));

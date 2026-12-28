@@ -114,6 +114,11 @@ assert_eq!(history.operations()[1].undone_by, Some(2));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+`tests/fixture/account.json` holds the life of one synthetic account: its
+operation log with real signatures, its DID documents, and recorded lookups of its
+handles. `tools/identity_fixture.py` at the root of the repository writes it. The
+keys follow from public seeds, so use them for tests alone.
+
 The crate checks the form of a public key and not whether its point is on the
 curve. It has no ECDSA of its own.
 

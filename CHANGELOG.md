@@ -8,6 +8,7 @@
 - Add `purrack-identity`: DID documents of the AT Protocol, public keys by role,
   the confirmation of handles, account status, the check of the host that may
   write, and `did:plc`: the replay of operation logs and new operations.
+  A generated fixture holds the life of one synthetic account.
 - Add `purrack-atproto`: the AT Protocol data model in DRISL-CBOR and JSON,
   its identifiers, and the validation of records under pinned Lexicons.
 - Offer code under MIT, Apache-2.0 or MulanPSL-2.0 and documentation under

@@ -50,8 +50,8 @@ def terms(path):
 
 
 def header_value(line):
-    """Return a header line without its comment marks."""
-    return line.strip().removeprefix("<!--").removesuffix("-->").strip("#/*- ")
+    """Return a header line without its comment marks, or without the marks of a JSON string."""
+    return line.strip().removeprefix("<!--").removesuffix("-->").strip("#/*-\", ")
 
 
 def vendored(path):

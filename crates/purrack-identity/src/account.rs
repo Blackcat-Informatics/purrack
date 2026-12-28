@@ -196,8 +196,8 @@ impl Account {
     /// Check that `host`, which signs with `key`, may write at `now`.
     ///
     /// The document must be at most `max_age` milliseconds old, counted from the
-    /// start of its lookup. One from the
-    /// future is stale too, because the clock went back.
+    /// start of its lookup. One from the future is stale too, because the clock
+    /// went back.
     ///
     /// # Errors
     /// [`WriteRefusal`] if the document is stale, if the account moved, changed
