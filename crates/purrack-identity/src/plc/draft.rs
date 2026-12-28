@@ -7,7 +7,7 @@ use core::fmt;
 
 use purrack_atproto::{Cid, Data, DataError, Handle, Object};
 
-use super::{Operation, RotationKey, signature};
+use super::{Operation, RotationKey, old_name, old_service, signature};
 use crate::key::{KemKey, SigningKey};
 use crate::network::Endpoint;
 
@@ -30,34 +30,52 @@ pub struct Draft {
     host: Option<String>,
 }
 
-/// The rotation keys are not one to five different keys.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RotationKeysError;
+/// Why a draft gives no operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DraftError {
+    /// There are not one to five different rotation keys. The directory holds
+    /// older operations with more, so a draft can inherit them.
+    RotationKeys,
+    /// A part of the previous operation is no valid data in its new place.
+    Data(DataError),
+}
 
-impl fmt::Display for RotationKeysError {
+impl fmt::Display for DraftError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("an operation needs one to five different rotation keys")
+        f.write_str(match self {
+            Self::RotationKeys => "an operation needs one to five different rotation keys",
+            Self::Data(_) => "a part of the previous operation is not valid",
+        })
     }
 }
 
-impl core::error::Error for RotationKeysError {}
+impl core::error::Error for DraftError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::RotationKeys => None,
+            Self::Data(error) => Some(error),
+        }
+    }
+}
+
+impl From<DataError> for DraftError {
+    fn from(error: DataError) -> Self {
+        Self::Data(error)
+    }
+}
 
 impl Draft {
     /// The first operation of a new DID, with the strongest key first.
-    ///
-    /// # Errors
-    /// [`RotationKeysError`] unless there are one to five different keys.
-    pub fn first(rotation_keys: &[RotationKey]) -> Result<Self, RotationKeysError> {
-        let mut draft = Self {
+    #[must_use]
+    pub fn first(rotation_keys: &[RotationKey]) -> Self {
+        Self {
             previous: None,
-            rotation_keys: Vec::new(),
+            rotation_keys: rotation_keys.to_vec(),
             names: Vec::new(),
             methods: Vec::new(),
             services: Vec::new(),
             host: None,
-        };
-        draft.set_rotation_keys(rotation_keys)?;
-        Ok(draft)
+        }
     }
 
     /// An operation that follows `operation` and keeps its state.
@@ -81,9 +99,9 @@ impl Draft {
             // The old form has a field for each part that it can set.
             draft
                 .names
-                .push(Data::String(format!("at://{}", signed.text("handle")?)));
+                .push(Data::String(old_name(signed.text("handle")?)));
             draft.set_key("atproto", signed.text("signingKey")?.to_owned());
-            draft.host = Some(signed.text("service")?.to_owned());
+            draft.host = Some(old_service(signed.text("service")?));
         } else {
             if let Some(Data::Array(names)) = signed.get("alsoKnownAs") {
                 draft.names.clone_from(names);
@@ -129,29 +147,17 @@ impl Draft {
     }
 
     /// Set the keys that control the DID, the strongest first.
-    ///
-    /// # Errors
-    /// [`RotationKeysError`] unless there are one to five different keys. The
-    /// draft then keeps the keys that it had.
-    pub fn set_rotation_keys(&mut self, keys: &[RotationKey]) -> Result<(), RotationKeysError> {
-        let repeated = keys
-            .iter()
-            .enumerate()
-            .any(|(index, key)| keys[..index].contains(key));
-        if repeated || !(1..=MAX_NEW_ROTATION_KEYS).contains(&keys.len()) {
-            return Err(RotationKeysError);
-        }
+    pub fn set_rotation_keys(&mut self, keys: &[RotationKey]) {
         self.rotation_keys = keys.to_vec();
-        Ok(())
     }
 
     /// The bytes to sign with ECDSA and SHA-256, by a rotation key that the
     /// previous operation lists. For a first operation, by one of its own.
     ///
     /// # Errors
-    /// [`DataError`] if a part taken from the previous operation is no valid
-    /// data in its new place.
-    pub fn message(&self) -> Result<Vec<u8>, DataError> {
+    /// [`DraftError`] unless there are one to five different rotation keys, and
+    /// for an inherited part that is no valid data.
+    pub fn message(&self) -> Result<Vec<u8>, DraftError> {
         Ok(Object::new(self.fields()?)?.to_drisl())
     }
 
@@ -163,15 +169,22 @@ impl Draft {
     ///
     /// # Errors
     /// As for [`message`](Self::message).
-    pub fn sign(&self, signature: &[u8; 64]) -> Result<Object, DataError> {
+    pub fn sign(&self, signature: &[u8; 64]) -> Result<Object, DraftError> {
         let mut fields = self.fields()?;
         fields.push(("sig".to_owned(), Data::String(signature::write(signature))));
-        Object::new(fields)
+        Ok(Object::new(fields)?)
     }
 
-    fn fields(&self) -> Result<Vec<(String, Data)>, DataError> {
-        let keys = self.rotation_keys.iter();
-        let keys = keys.map(|key| Data::String(key.0.to_did_key())).collect();
+    fn fields(&self) -> Result<Vec<(String, Data)>, DraftError> {
+        let keys = &self.rotation_keys;
+        let repeated = (1..keys.len()).any(|index| keys[..index].contains(&keys[index]));
+        if repeated || !(1..=MAX_NEW_ROTATION_KEYS).contains(&keys.len()) {
+            return Err(DraftError::RotationKeys);
+        }
+        let keys = keys
+            .iter()
+            .map(|key| Data::String(key.0.to_did_key()))
+            .collect();
         let mut services = self.services.clone();
         if let Some(url) = &self.host {
             let service = [("type", "AtprotoPersonalDataServer"), ("endpoint", url)]

@@ -105,8 +105,10 @@ impl AccountStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Account {
     identity: Identity,
-    /// When the document was read. `None` after a sign that it changed.
-    read_at: Option<i64>,
+    /// When the lookup of the document started.
+    read_at: i64,
+    /// The last sign that the document changed.
+    changed_at: Option<i64>,
     /// The status of the account at this host.
     pub status: AccountStatus,
 }
@@ -145,12 +147,13 @@ impl fmt::Display for WriteRefusal {
 impl core::error::Error for WriteRefusal {}
 
 impl Account {
-    /// An account whose document was read at `now`.
+    /// An account from the document of a lookup that started at `started`.
     #[must_use]
-    pub const fn new(identity: Identity, status: AccountStatus, now: i64) -> Self {
+    pub const fn new(identity: Identity, status: AccountStatus, started: i64) -> Self {
         Self {
             identity,
-            read_at: Some(now),
+            read_at: started,
+            changed_at: None,
             status,
         }
     }
@@ -161,30 +164,39 @@ impl Account {
         &self.identity
     }
 
-    /// Take the document that was read at `now`. Return whether it is about
-    /// this account; one about another account changes nothing.
+    /// Take the document of a lookup that started at `started`. Return whether
+    /// it replaced the last one.
     ///
-    /// A lookup that fails is no reason to call this. The last document then
-    /// holds until its age ends the right to write.
+    /// It does not if it is about another account, or if the lookup started no
+    /// later than the last one or than a sign of a change. Such an answer can
+    /// come late and describe an earlier state. If the clock of the caller went
+    /// back, build a new account from a new lookup.
+    ///
+    /// A lookup without an answer is no reason to call this: the last document
+    /// holds until its age ends the right to write. An answer that the DID
+    /// ended or does not exist is a sign of a change.
     #[must_use]
-    pub fn refresh(&mut self, identity: Identity, now: i64) -> bool {
-        let same = identity.did() == self.identity.did();
-        if same {
+    pub fn refresh(&mut self, identity: Identity, started: i64) -> bool {
+        let newer = started > self.read_at && self.changed_at.is_none_or(|at| started > at);
+        let taken = newer && identity.did() == self.identity.did();
+        if taken {
             self.identity = identity;
-            self.read_at = Some(now);
+            self.read_at = started;
         }
-        same
+        taken
     }
 
-    /// Note a sign that the document changed, such as an `#identity` event. The
-    /// account is stale until the next [`refresh`](Self::refresh).
-    pub const fn expire(&mut self) {
-        self.read_at = None;
+    /// Note a sign at `now` that the document changed, such as an `#identity`
+    /// event. The account is stale until [`refresh`](Self::refresh) takes the
+    /// document of a later lookup.
+    pub fn expire(&mut self, now: i64) {
+        self.changed_at = self.changed_at.max(Some(now));
     }
 
     /// Check that `host`, which signs with `key`, may write at `now`.
     ///
-    /// The document must be at most `max_age` milliseconds old. One from the
+    /// The document must be at most `max_age` milliseconds old, counted from the
+    /// start of its lookup. One from the
     /// future is stale too, because the clock went back.
     ///
     /// # Errors
@@ -197,10 +209,11 @@ impl Account {
         now: i64,
         max_age: u64,
     ) -> Result<(), WriteRefusal> {
-        let age = self
-            .read_at
-            .and_then(|read_at| u64::try_from(now.checked_sub(read_at)?).ok());
-        if age.is_none_or(|age| age > max_age) {
+        let changed = self.changed_at.is_some_and(|at| at >= self.read_at);
+        let age = now
+            .checked_sub(self.read_at)
+            .and_then(|age| u64::try_from(age).ok());
+        if changed || age.is_none_or(|age| age > max_age) {
             return Err(WriteRefusal::Stale);
         }
         let current = self.identity.host().ok_or(WriteRefusal::NoHost)?;

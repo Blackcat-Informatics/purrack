@@ -12,8 +12,8 @@ use std::cell::Cell;
 
 use purrack_atproto::{Cid, Codec, Data, Did, Handle, Limits, Object};
 use purrack_identity::{
-    Draft, Endpoint, History, KemKey, Network, PlcError, PlcProblem, PublicKey, RotationKey,
-    RotationKeysError, SigningKey,
+    Draft, DraftError, Endpoint, History, KemKey, Network, PlcError, PlcProblem, PublicKey,
+    RotationKey, SigningKey,
 };
 
 const HOUR: i64 = 60 * 60 * 1000;
@@ -358,9 +358,7 @@ fn a_draft_changes_one_part_and_keeps_the_others() {
     let mut draft = Draft::after(history.current().expect("an operation")).expect("a draft");
     draft.set_handle(&Handle::new("Kit.cat.com").expect("a handle"));
     draft.set_signing_key(&SigningKey(key(STRANGER)));
-    let too_many = [RotationKey(key(STRONG)); 2];
-    assert_eq!(draft.set_rotation_keys(&too_many), Err(RotationKeysError));
-    assert_eq!(draft.set_rotation_keys(&[]), Err(RotationKeysError));
+    draft.set_kem_key(&KemKey::new(key(STRONG)).expect("a P-256 key"));
     let message = draft.message().expect("a message");
     let mut append = |signer, hours| {
         let operation = draft
@@ -382,6 +380,8 @@ fn a_draft_changes_one_part_and_keeps_the_others() {
         Some(&SigningKey(key(STRANGER)))
     );
     assert_eq!(state.identity.host(), Some(&endpoint("old.cat.com")));
+    let kem = state.identity.kem_key().map(KemKey::public_key);
+    assert_eq!(kem, Some(&key(STRONG)));
     assert_eq!(state.rotation_keys.len(), 2);
     let kept = now.signed.to_json();
     assert!(
@@ -395,27 +395,54 @@ fn a_draft_changes_one_part_and_keeps_the_others() {
 }
 
 #[test]
+fn a_draft_needs_a_permitted_list_of_rotation_keys() {
+    for inherited in [&[STRONG; 10][..], &[STRONG, WEAK, STRONG]] {
+        let mut log = Log::default();
+        log.push(&account("old.cat.com", inherited), None, STRONG, 0);
+        let history = log.replay().expect("a log");
+        let mut draft = Draft::after(&history.operations()[0]).expect("a draft");
+        draft.set_host(&endpoint("new.cat.com"));
+        assert_eq!(draft.message(), Err(DraftError::RotationKeys));
+        assert_eq!(draft.sign(&[0; 64]), Err(DraftError::RotationKeys));
+        draft.set_rotation_keys(&[STRONG, WEAK].map(|seed| RotationKey(key(seed))));
+        assert!(draft.message().is_ok());
+    }
+    assert_eq!(Draft::first(&[]).message(), Err(DraftError::RotationKeys));
+}
+
+#[test]
 fn a_draft_turns_the_old_form_into_the_current_one() {
-    let mut log = Log::default();
-    let members = format!(
-        r#""type":"create","handle":"tom.cat.com","service":"https://old.cat.com",
+    for (handle, service) in [
+        ("tom.cat.com", "https://old.cat.com"),
+        // The directory reads these in the same way.
+        ("at://tom.cat.com", "old.cat.com"),
+        ("https://tom.cat.com", "old.cat.com"),
+    ] {
+        let mut log = Log::default();
+        let members = format!(
+            r#""type":"create","handle":"{handle}","service":"{service}",
            "signingKey":"{}","recoveryKey":"{}""#,
-        key(SIGNING).to_did_key(),
-        key(STRONG).to_did_key(),
-    );
-    log.push(&members, None, STRONG, 0);
-    let mut history = log.replay().expect("a log");
-    let before = history.current().expect("an operation").clone();
-    let draft = Draft::after(&before).expect("a draft");
-    let message = draft.message().expect("a message");
-    let operation = draft
-        .sign(&sign(&key(STRONG), &message))
-        .expect("an operation");
-    let appended = history.append(operation, START + HOUR, Network::Public, &verify);
-    assert_eq!(appended, Ok(()));
-    let after = history.current().expect("an operation");
-    assert_eq!(after.signed.text("type"), Some("plc_operation"));
-    assert_eq!(after.state, before.state);
+            key(SIGNING).to_did_key(),
+            key(STRONG).to_did_key(),
+        );
+        log.push(&members, None, STRONG, 0);
+        let mut history = log.replay().expect("a log");
+        let before = history.current().expect("an operation").clone();
+        let draft = Draft::after(&before).expect("a draft");
+        let message = draft.message().expect("a message");
+        let operation = draft
+            .sign(&sign(&key(STRONG), &message))
+            .expect("an operation");
+        let appended = history.append(operation, START + HOUR, Network::Public, &verify);
+        assert_eq!(appended, Ok(()));
+        let after = history.current().expect("an operation");
+        assert_eq!(after.signed.text("type"), Some("plc_operation"));
+        assert_eq!(after.state, before.state);
+        let identity = &after.state.as_ref().expect("a state").identity;
+        let claimed = identity.claimed_handle().map(Handle::as_str);
+        assert_eq!(claimed, Some("tom.cat.com"));
+        assert_eq!(identity.host(), Some(&endpoint("old.cat.com")));
+    }
 }
 
 #[test]

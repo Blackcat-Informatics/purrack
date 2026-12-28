@@ -16,7 +16,7 @@ use crate::document::Identity;
 use crate::key::{KemKey, PublicKey, SigningKey};
 use crate::network::{Endpoint, Network};
 
-pub use draft::{Draft, RotationKeysError};
+pub use draft::{Draft, DraftError};
 
 /// The longest log that [`History::replay`] reads.
 pub const MAX_LOG_BYTES: usize = 1024 * 1024;
@@ -60,7 +60,8 @@ pub struct Operation {
     /// The content identifier of the signed operation.
     pub cid: Cid,
     /// When the directory accepted it, in milliseconds since the Unix epoch.
-    /// The directory states this time, and no signature covers it.
+    /// The directory states this time in a log, and the caller of
+    /// [`History::append`] states it otherwise. No signature covers it.
     pub accepted_at: i64,
     /// The operation as it was signed, the evidence for the rest.
     pub signed: Object,
@@ -283,8 +284,9 @@ impl History {
     /// Verify one more operation, which the directory accepted or is to accept
     /// at `now`, in milliseconds since the Unix epoch.
     ///
-    /// Do this before a new operation goes to the directory. The directory can
-    /// have further rules.
+    /// To check a new operation before it goes to the directory, append it to a
+    /// clone. The directory can have further rules and states its own time, so
+    /// [`replay`](Self::replay) its log afterwards.
     ///
     /// # Errors
     /// [`PlcProblem`] if the operation breaks a rule. The history then stays as
@@ -496,10 +498,10 @@ fn read_state(did: &Did, operation: &Object, network: Network) -> Option<Option<
             let handle = operation.text("handle")?;
             let identity = Identity::new(
                 did.clone(),
-                [format!("at://{handle}").as_str()].into_iter(),
+                [old_name(handle).as_str()].into_iter(),
                 Some(SigningKey(signing)),
                 None,
-                endpoint(operation.text("service")?),
+                endpoint(&old_service(operation.text("service")?)),
             );
             (identity, vec![RotationKey(recovery), RotationKey(signing)])
         }
@@ -510,6 +512,28 @@ fn read_state(did: &Did, operation: &Object, network: Network) -> Option<Option<
         identity,
         rotation_keys,
     }))
+}
+
+/// The name that the handle of the old form stands for, as the directory reads
+/// it.
+fn old_name(handle: &str) -> String {
+    if handle.starts_with("at://") {
+        return handle.to_owned();
+    }
+    let host = handle
+        .replacen("http://", "", 1)
+        .replacen("https://", "", 1);
+    format!("at://{host}")
+}
+
+/// The URL that the service of the old form stands for, as the directory reads
+/// it.
+fn old_service(service: &str) -> String {
+    if service.starts_with("http://") || service.starts_with("https://") {
+        service.to_owned()
+    } else {
+        format!("https://{service}")
+    }
 }
 
 fn object(value: &Data) -> Option<&Object> {

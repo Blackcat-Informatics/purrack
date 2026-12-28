@@ -67,9 +67,9 @@ assert!(account.check_writer(&former, &key, now, hour).is_err());
 | Handles | DNS wins over HTTPS. A handle is confirmed only if it names the DID whose document claims it. A reserved handle has no `Lookup` |
 | No answer | If neither way gives a DID and one gives no answer, the handle is unresolved, which is not the same as absent |
 | Operation logs | `History::replay` checks the DID, each content identifier, each signature and the recovery rules. The caller passes the check of a signature. An operation has at most 7500 bytes and ten rotation keys |
-| New operations | A `Draft` keeps what it does not change, also unknown keys and services. The caller signs its message, so no private key enters the crate. `History::append` checks the result before it goes to the directory |
+| New operations | A `Draft` keeps what it does not change, also unknown keys and services. The caller signs its message, so no private key enters the crate. `History::append` on a clone checks the result before it goes to the directory. An account with more than five rotation keys, or a repeated one, needs a new list first |
 | Status | The flag `active` decides, and the reason explains it. The status is a statement of one host without a signature |
-| Writing | A host may write if the document names it and its signing key, the document is recent, and the account is active. `Account::expire` ends that until the document is read again |
+| Writing | A host may write if the document names it and its signing key, the document is recent, and the account is active. `Account::expire` ends that until a later lookup gives the document. The late answer of an earlier lookup changes nothing |
 
 A single owner creates an account, moves it and recovers it:
 
@@ -86,7 +86,7 @@ let owner = RotationKey("zDnaembgSGUhZULN2Caob4HLJPaxBh92N7rtH21TErzqf8HQo".pars
 let server = RotationKey("zQ3shqwJEJyMBsBXCWyCBpUBMqxcon9oHB7mCvx4sSpMdLJwc".parse()?);
 let (network, now, hour) = (Network::Development, 1_800_000_000_000, 60 * 60 * 1000);
 
-let mut draft = Draft::first(&[owner, server])?;
+let mut draft = Draft::first(&[owner, server]);
 draft.set_handle(&Handle::new("tom.cat.test")?);
 draft.set_signing_key(&SigningKey(server.0));
 draft.set_host(&Endpoint::parse("https://old.test", network)?);
@@ -97,12 +97,12 @@ let did = history.did().clone();
 // The former server takes the account over. The key of the owner is stronger.
 let first = history.current().ok_or("no operation")?.clone();
 let mut theft = Draft::after(&first).ok_or("an ended DID")?;
-theft.set_rotation_keys(&[server])?;
+theft.set_rotation_keys(&[server]);
 let operation = theft.sign(&sign(&server, &theft.message()?))?;
 history.append(operation, now + hour, network, &verify)?;
 
 let mut rescue = Draft::after(&first).ok_or("an ended DID")?;
-rescue.set_rotation_keys(&[owner])?;
+rescue.set_rotation_keys(&[owner]);
 rescue.set_host(&Endpoint::parse("https://new.test", network)?);
 let operation = rescue.sign(&sign(&owner, &rescue.message()?))?;
 history.append(operation, now + 2 * hour, network, &verify)?;

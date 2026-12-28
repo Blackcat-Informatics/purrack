@@ -89,14 +89,42 @@ fn an_old_document_or_a_sign_of_change_ends_the_right_to_write() {
         assert_eq!(check(&account, now), Err(WriteRefusal::Stale), "{now}");
     }
 
-    account.expire();
+    account.expire(NOW);
     assert_eq!(check(&account, NOW), Err(WriteRefusal::Stale));
     // The document of another account does not make this one current.
-    assert!(!account.refresh(identity(OTHER, "old.cat.com", OLD_KEY), NOW));
+    assert!(!account.refresh(identity(OTHER, "old.cat.com", OLD_KEY), NOW + 1));
     assert_eq!(check(&account, NOW), Err(WriteRefusal::Stale));
     assert_eq!(account.identity().did(), &did(ACCOUNT));
-    assert!(account.refresh(identity(ACCOUNT, "old.cat.com", OLD_KEY), NOW));
-    assert_eq!(check(&account, NOW), Ok(()));
+    assert!(account.refresh(identity(ACCOUNT, "old.cat.com", OLD_KEY), NOW + 1));
+    assert_eq!(check(&account, NOW + 1), Ok(()));
+}
+
+#[test]
+fn a_late_answer_does_not_give_a_former_host_its_right_back() {
+    let (host, signing) = (endpoint("old.cat.com"), key(OLD_KEY));
+    let old = || identity(ACCOUNT, "old.cat.com", OLD_KEY);
+    let new = || identity(ACCOUNT, "new.cat.com", OLD_KEY);
+    let check = |account: &Account| account.check_writer(&host, &signing, NOW + 10, MAX_AGE);
+
+    // Two lookups cross.
+    let mut account = Account::new(old(), AccountStatus::ACTIVE, NOW);
+    assert!(account.refresh(new(), NOW + 5));
+    let moved = Err(WriteRefusal::OtherHost(endpoint("new.cat.com")));
+    for started in [NOW + 4, NOW + 5] {
+        assert!(!account.refresh(old(), started));
+        assert_eq!(check(&account), moved);
+    }
+
+    // The document changes during a lookup, and the signs of it cross too.
+    let mut account = Account::new(old(), AccountStatus::ACTIVE, NOW);
+    account.expire(NOW + 5);
+    account.expire(NOW + 2);
+    for started in [NOW + 3, NOW + 5] {
+        assert!(!account.refresh(old(), started));
+        assert_eq!(check(&account), Err(WriteRefusal::Stale));
+    }
+    assert!(account.refresh(new(), NOW + 6));
+    assert_eq!(check(&account), moved);
 }
 
 #[test]
