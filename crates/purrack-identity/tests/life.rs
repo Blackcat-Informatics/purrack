@@ -13,8 +13,8 @@ use std::fmt::Write as _;
 
 use purrack_atproto::{Cid, Codec, Did, Handle};
 use purrack_identity::{
-    Account, AccountStatus, Answer, Confirmation, Discovery, History, Identity, Network, PublicKey,
-    WriteRefusal,
+    Account, AccountStatus, Answer, Confirmation, Discovery, Endpoint, History, Identity, Network,
+    PublicKey, WriteRefusal,
 };
 use purrdf_lex::json::{self, Object, Value};
 
@@ -109,27 +109,33 @@ fn the_log_and_the_documents_tell_the_same_life() {
 }
 
 #[test]
-fn a_former_host_loses_the_right_to_write_at_each_change() {
+fn a_host_writes_until_the_account_leaves_it() {
     let record = record();
     let max_age = 1000;
     let mut account = Account::new(identity(&record, 0), AccountStatus::ACTIVE, 0);
-    for (now, index) in [(100, 1), (200, 2), (300, 3), (400, 4)] {
-        let before = account.identity().clone();
+    // The entry that a change adds, and the host of the account after it.
+    for (now, index, moved_to) in [
+        (100, 1, Some("https://new.test")),
+        // Only the handle changes.
+        (200, 2, None),
+        (300, 3, Some("https://bad.test")),
+        (400, 4, Some("https://safe.test")),
+    ] {
+        let before = identity(&record, index - 1);
         let host = before.host().expect("a host");
         let key = before.signing_key().expect("a key");
-        assert_eq!(account.check_writer(host, key, now, max_age), Ok(()));
+        let write = |account: &Account, now| account.check_writer(host, key, now, max_age);
+        assert_eq!(write(&account, now), Ok(()));
 
         // An event tells of the change, and the resolver is down at first.
         account.expire(now);
-        let write = |account: &Account, now| account.check_writer(host, key, now, max_age);
         assert_eq!(write(&account, now + 50), Err(WriteRefusal::Stale));
         assert!(account.refresh(identity(&record, index), now + 60));
-        let same_host = account.identity().host() == before.host();
-        assert_eq!(
-            write(&account, now + 60).is_ok(),
-            same_host,
-            "entry {index}"
-        );
+        let expected = moved_to.map_or(Ok(()), |host| {
+            let host = Endpoint::parse(host, NETWORK).expect("a host");
+            Err(WriteRefusal::OtherHost(host))
+        });
+        assert_eq!(write(&account, now + 60), expected, "entry {index}");
     }
     assert_eq!(account.identity().did(), &did(&record));
 }

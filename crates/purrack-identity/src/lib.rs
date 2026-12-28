@@ -14,9 +14,9 @@ mod plc;
 pub use account::{Account, AccountStatus, Reason, WriteRefusal};
 pub use document::{DocumentError, Identity, MAX_DOCUMENT_BYTES};
 pub use handle::{Answer, Confirmation, Discovery, INVALID_HANDLE, Lookup};
-pub use key::{Curve, KemKey, KeyError, PublicKey, SigningKey};
+pub use key::{Curve, KemKey, KeyError, PublicKey, SigningKey, VerifySignature};
 pub use network::{Endpoint, EndpointError, Method, MethodError, Network};
 pub use plc::{
     Draft, DraftError, History, MAX_LOG_BYTES, Operation, PlcError, PlcProblem, PlcState,
-    RotationKey, VerifySignature,
+    RotationKey,
 };

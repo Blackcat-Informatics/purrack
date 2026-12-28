@@ -49,9 +49,11 @@ def terms(path):
     return DOCUMENTS if document else CODE
 
 
-def header_value(line):
-    """Return a header line without its comment marks, or without the marks of a JSON string."""
-    return line.strip().removeprefix("<!--").removesuffix("-->").strip("#/*-\", ")
+def header_value(line, path):
+    """Return a header line without its comment marks, or without those of a string in JSON."""
+    if path.endswith(".json"):
+        return line.strip().strip("\", ")
+    return line.strip().removeprefix("<!--").removesuffix("-->").strip("#/*- ")
 
 
 def vendored(path):
@@ -92,7 +94,7 @@ def problems(root, paths):
             found.append(f"{path}: not UTF-8 text, so it cannot carry an SPDX header; "
                          "add a rule for this kind of file to tools/check.py")
             continue
-        lines = [header_value(line) for line in text.splitlines()[:DECLARATION_LINES]]
+        lines = [header_value(line, path) for line in text.splitlines()[:DECLARATION_LINES]]
         expected = f"{IDENTIFIER} {terms(path)}"
         for line in (COPYRIGHT, expected):
             if line not in lines[:HEADER_LINES]:

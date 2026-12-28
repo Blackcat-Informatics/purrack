@@ -17,6 +17,29 @@ pub enum Curve {
 }
 
 impl Curve {
+    /// Half the order of the curve, rounded down.
+    const fn half_order(self) -> [u8; 32] {
+        let (high, low): (u128, u128) = match self {
+            Self::P256 => (
+                0x7FFF_FFFF_8000_0000_7FFF_FFFF_FFFF_FFFF,
+                0xDE73_7D56_D38B_CF42_79DC_E561_7E31_92A8,
+            ),
+            Self::K256 => (
+                0x7FFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF,
+                0x5D57_6E73_57A4_501D_DFE9_2F46_681B_20A0,
+            ),
+        };
+        let (high, low) = (high.to_be_bytes(), low.to_be_bytes());
+        let mut bytes = [0; 32];
+        let mut at = 0;
+        while at < 16 {
+            bytes[at] = high[at];
+            bytes[at + 16] = low[at];
+            at += 1;
+        }
+        bytes
+    }
+
     /// The multicodec prefix of a compressed public key.
     const fn codec(self) -> [u8; 2] {
         match self {
@@ -49,7 +72,28 @@ impl fmt::Display for KeyError {
 
 impl core::error::Error for KeyError {}
 
+/// A check of an ECDSA signature: the key, the message and the 64 bytes of `r`
+/// and `s`.
+///
+/// It hashes the message with SHA-256 and refuses a point that is not on the
+/// curve of the key.
+pub type VerifySignature<'a> = &'a dyn Fn(&PublicKey, &[u8], &[u8; 64]) -> bool;
+
 impl PublicKey {
+    /// Whether `signature` is one of this key over `message`.
+    ///
+    /// Of the two values of `s` that fit a signature, the protocol permits the
+    /// lower. This refuses the other one and leaves the rest to `verify`.
+    #[must_use]
+    pub fn verifies(
+        &self,
+        message: &[u8],
+        signature: &[u8; 64],
+        verify: VerifySignature<'_>,
+    ) -> bool {
+        signature[32..] <= self.curve.half_order()[..] && verify(self, message, signature)
+    }
+
     /// Read the multikey form, such as `zDnae…`.
     ///
     /// # Errors

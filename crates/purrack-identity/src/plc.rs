@@ -13,7 +13,7 @@ use purrdf_lex::json::{self, Value};
 use purrdf_xsd::rfc3339::{self, LeapSecond, Separator};
 
 use crate::document::Identity;
-use crate::key::{KemKey, PublicKey, SigningKey};
+use crate::key::{KemKey, PublicKey, SigningKey, VerifySignature};
 use crate::network::{Endpoint, Network};
 
 pub use draft::{Draft, DraftError};
@@ -30,13 +30,6 @@ const MAX_OPERATION_BYTES: usize = 7500;
 
 /// How long a stronger key can undo an operation, in milliseconds.
 const RECOVERY_WINDOW: i64 = 72 * 60 * 60 * 1000;
-
-/// A check of an ECDSA signature: the key, the message and the 64 bytes of `r`
-/// and `s`.
-///
-/// It hashes the message with SHA-256. It must refuse a point that is not on
-/// the curve of the key and a value of `s` in the upper half of its range.
-pub type VerifySignature<'a> = &'a dyn Fn(&PublicKey, &[u8], &[u8; 64]) -> bool;
 
 /// A key that controls a DID: it signs operations and recovers the account.
 ///
@@ -432,7 +425,7 @@ impl Signed {
     /// The first of `keys` that made the signature.
     fn signer(&self, keys: &[RotationKey], verify: VerifySignature<'_>) -> Option<RotationKey> {
         keys.iter()
-            .find(|key| verify(&key.0, &self.message, &self.signature))
+            .find(|key| key.0.verifies(&self.message, &self.signature, verify))
             .copied()
     }
 }

@@ -87,6 +87,32 @@ fn legacy_and_multikey_forms_name_the_same_key() {
 }
 
 #[test]
+fn a_signature_with_the_upper_s_is_refused() {
+    // Half the order of each curve, and the next number.
+    for (text, half) in [
+        (
+            P256,
+            "7fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8",
+        ),
+        (
+            K256,
+            "7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0",
+        ),
+    ] {
+        let key = PublicKey::from_multikey(text).expect("a key");
+        let mut signature = [0; 64];
+        for (byte, digits) in signature[32..].iter_mut().zip(half.as_bytes().chunks(2)) {
+            let digits = std::str::from_utf8(digits).expect("two digits");
+            *byte = u8::from_str_radix(digits, 16).expect("a byte");
+        }
+        assert!(key.verifies(b"", &signature, &|_, _, _| true));
+        assert!(!key.verifies(b"", &signature, &|_, _, _| false));
+        signature[63] += 1;
+        assert!(!key.verifies(b"", &signature, &|_, _, _| true));
+    }
+}
+
+#[test]
 fn other_texts_are_no_keys() {
     let digits = P256.trim_start_matches('z');
     let long = "z".repeat(100_000);

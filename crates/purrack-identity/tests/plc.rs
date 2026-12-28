@@ -45,6 +45,7 @@ fn sign(key: &PublicKey, message: &[u8]) -> [u8; 64] {
     let mut signature = [0; 64];
     signature[..32].copy_from_slice(&digest);
     signature[32..].copy_from_slice(&digest);
+    signature[32] &= 0x7F;
     signature
 }
 

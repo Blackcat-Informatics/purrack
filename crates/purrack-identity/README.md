@@ -66,7 +66,7 @@ assert!(account.check_writer(&former, &key, now, hour).is_err());
 | Keys | P-256 and secp256k1. The signing key, the Spaces key and the keys that control a DID have types of their own. The Spaces key is on P-256 |
 | Handles | DNS wins over HTTPS. A handle is confirmed only if it names the DID whose document claims it. A reserved handle has no `Lookup` |
 | No answer | If neither way gives a DID and one gives no answer, the handle is unresolved, which is not the same as absent |
-| Operation logs | `History::replay` checks the DID, each content identifier, each signature and the recovery rules. The caller passes the check of a signature. An operation has at most 7500 bytes and ten rotation keys |
+| Operation logs | `History::replay` checks the DID, each content identifier, each signature and the recovery rules. The caller passes the check of a signature, and the crate itself refuses the upper of its two values of `s`. An operation has at most 7500 bytes and ten rotation keys |
 | New operations | A `Draft` keeps what it does not change, also unknown keys and services. The caller signs its message, so no private key enters the crate. `History::append` on a clone checks the result before it goes to the directory. An account with more than five rotation keys, or a repeated one, needs a new list first |
 | Status | The flag `active` decides, and the reason explains it. The status is a statement of one host without a signature |
 | Writing | A host may write if the document names it and its signing key, the document is recent, and the account is active. `Account::expire` ends that until a later lookup gives the document. The late answer of an earlier lookup changes nothing |
@@ -78,7 +78,7 @@ use purrack_atproto::Handle;
 use purrack_identity::{Draft, Endpoint, History, Network, PublicKey, RotationKey, SigningKey};
 
 // These stand in for the key store of a host and its check of a signature.
-let sign = |key: &RotationKey, _: &[u8]| [key.0.point()[1]; 64];
+let sign = |key: &RotationKey, _: &[u8]| [key.0.point()[1] / 2; 64];
 let verify = |key: &PublicKey, message: &[u8], signature: &[u8; 64]| {
     sign(&RotationKey(*key), message) == *signature
 };

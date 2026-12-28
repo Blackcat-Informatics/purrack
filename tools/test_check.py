@@ -53,6 +53,10 @@ class Problems(unittest.TestCase):
         self.assertEqual(self.found(), [])
         (self.root / "data.json").write_text("[]\n", encoding="utf-8")
         self.assertEqual(len(self.found()), 2)
+        # Strings are no header where the file can carry a comment.
+        (self.root / "data.json").unlink()
+        (self.root / "tool.py").write_text(f"[\n{header}]\n", encoding="utf-8")
+        self.assertEqual({line.split(":")[0] for line in self.found()}, {"tool.py"})
 
     def test_refuses_a_second_license_below_the_header(self):
         with (self.root / "tool.py").open("a", encoding="utf-8") as text:
