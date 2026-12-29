@@ -432,7 +432,7 @@ fn a_quote_of_a_version_that_is_gone_stays_unresolved() {
     let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
     let changed = r#"{"$type": "test.cat.note", "text": "Purr, again."}"#;
     let old = repository(&[("test.cat.note/1", note)]);
-    let old_cid = old.records().expect("records")[0].record.clone();
+    let old_cid = old.records().expect("records")[0].record;
     let quoting = format!(
         r#"{{"$type": "test.cat.post", "text": "Purr.", "quote": {{"uri": "at://did:web:cat.test/test.cat.note/1", "cid": "{old_cid}"}}}}"#
     );
