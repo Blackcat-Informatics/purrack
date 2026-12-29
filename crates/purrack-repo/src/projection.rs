@@ -68,6 +68,8 @@ pub enum ProjectionError {
     Vocabulary(&'static str),
     /// The dataset refused a term or a line.
     Dataset(FoldError),
+    /// The labels give no decision, so no record can be shown or hidden.
+    Labels(LabelError),
 }
 
 impl fmt::Display for ProjectionError {
@@ -76,9 +78,20 @@ impl fmt::Display for ProjectionError {
             Self::Repository(_) => f.write_str("the records cannot be read"),
             Self::Vocabulary(name) => write!(f, "the vocabulary has no usable IRI for \"{name}\""),
             Self::Dataset(_) => f.write_str("the dataset refused a term or a line"),
+            Self::Labels(_) => f.write_str("the labels give no decision"),
         }
     }
 }
+
+impl fmt::Display for LabelError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Tie => f.write_str("two current labels of one subject and value tie"),
+        }
+    }
+}
+
+impl core::error::Error for LabelError {}
 
 impl core::error::Error for ProjectionError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
@@ -86,6 +99,7 @@ impl core::error::Error for ProjectionError {
             Self::Repository(error) => Some(error),
             Self::Vocabulary(_) => None,
             Self::Dataset(error) => Some(error),
+            Self::Labels(error) => Some(error),
         }
     }
 }
@@ -152,6 +166,25 @@ impl Repository {
     /// As [`project_selected`](Self::project_selected).
     pub fn project(&self, vocabulary: &Vocabulary<'_>) -> Result<RdfFold, ProjectionError> {
         self.project_selected(vocabulary, |_| true)
+    }
+
+    /// The records that the labels leave visible at `observed`, as an RDF dataset.
+    ///
+    /// The labels decide with [`hidden_by_labels`]. A record whose path a current label
+    /// hides is left out, and every other record is in the dataset, as it is for
+    /// [`project`](Self::project). The caller keeps every token, so the history stays.
+    ///
+    /// # Errors
+    /// [`ProjectionError::Labels`] if two current tokens tie, and otherwise as
+    /// [`project_selected`](Self::project_selected).
+    pub fn project_visible(
+        &self,
+        vocabulary: &Vocabulary<'_>,
+        labels: &[LabelToken<'_>],
+        observed: i64,
+    ) -> Result<RdfFold, ProjectionError> {
+        let hidden = hidden_by_labels(labels, observed).map_err(ProjectionError::Labels)?;
+        self.project_selected(vocabulary, |view| !hidden.contains(view.path.as_str()))
     }
 
     /// The records that `audience` accepts as an RDF dataset, in the terms of `vocabulary`.

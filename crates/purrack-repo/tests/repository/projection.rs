@@ -331,6 +331,45 @@ fn triples(fold: &RdfFold) -> BTreeSet<Triple> {
 }
 
 #[test]
+fn a_label_that_hides_a_record_leaves_it_out_of_the_visible_projection() {
+    let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
+    let repo = repository(&[("test.cat.note/1", note), ("test.cat.post/1", POST)]);
+    let label = LabelToken {
+        source: "moderator",
+        subject: "test.cat.note/1",
+        value: "spam",
+        created: 1,
+        negated: false,
+        expires: Some(10),
+    };
+    let hidden = repo
+        .project_visible(&TERMS, &[label], 5)
+        .expect("a projection");
+    let audience = repo
+        .project_selected(&TERMS, |view| view.path != "test.cat.note/1")
+        .expect("a projection");
+    assert_eq!(triples(&hidden), triples(&audience));
+    // The label expires at 10, so at 10 the record is visible again.
+    let expired = repo
+        .project_visible(&TERMS, &[label], 10)
+        .expect("a projection");
+    assert_eq!(
+        triples(&expired),
+        triples(&repo.project(&TERMS).expect("whole"))
+    );
+    // Two current tokens that tie give no decision.
+    let tie = LabelToken {
+        source: "other",
+        ..label
+    };
+    let tied = repo.project_visible(&TERMS, &[label, tie, LabelToken { created: 1, ..tie }], 5);
+    assert!(
+        matches!(tied, Err(purrack_repo::ProjectionError::Labels(_))),
+        "{tied:?}"
+    );
+}
+
+#[test]
 fn an_audience_names_only_its_records() {
     let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
     let repo = repository(&[("test.cat.note/1", note), ("test.cat.post/1", POST)]);
