@@ -37,7 +37,7 @@ assert_eq!(names, ["https://pod.test/cat/notes/", "https://pod.test/cat/photo"])
 | Subject | Rule |
 | --- | --- |
 | Requests | `GET` only, without credentials. A profile, a listing and a type index ask for Turtle or JSON-LD. The host enforces the time limit and bounds the size of a body |
-| Redirects | The client follows none. A host that follows one reports the URL that answered, and relative references resolve against that URL. A redirect that the host returns is a status with its location. A redirect that the host hides as opaque is refused as an exchange without outcome |
+| Redirects | The client follows none. A host that follows one reports the URL that answered, and relative references resolve against that URL. A redirect that the host returns is a status with its location. A redirect that the host hides as opaque gives `ReadError::NoResponse`, since its status and location are unknown |
 | Media types | `Client::get` gives the bytes of any resource. Where RDF is needed, another media type is an error that names it. A JSON-LD document must carry its context inline, since no remote context is loaded. Relative references resolve against the URL that answered, with its query, as RFC 3986 requires. A listing names its container with or without the query |
 | Storage | `Resource::is_storage` reads the `Link` field of one response. `Client::storage_of` walks up the path. `Profile::storages` holds what a profile claims |
 | Unknown storage | The walk goes on past a refusal, since storages do not overlap. If it finds none, a refusal on the way is an error and not the answer that there is no storage |
