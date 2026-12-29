@@ -16,6 +16,7 @@
     reason = "a failed step fails its test"
 )]
 
+mod projection;
 mod reference;
 mod store;
 

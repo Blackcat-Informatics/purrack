@@ -6,6 +6,7 @@
 mod blocks;
 pub mod car;
 mod commit;
+mod projection;
 mod repository;
 pub mod store;
 pub mod tree;
@@ -13,6 +14,7 @@ mod view;
 
 pub use blocks::{BlockMap, Blocks};
 pub use commit::{Commit, CommitError, Draft};
+pub use projection::{ProjectionError, Vocabulary};
 pub use repository::{
     Proof, Repository, RepositoryError, Slice, read_path, write_proof, write_repository,
     write_slice,

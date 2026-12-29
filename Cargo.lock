@@ -51,7 +51,9 @@ version = "0.1.0"
 dependencies = [
  "purrack-atproto",
  "purrack-identity",
+ "purrdf-core",
  "purrdf-gts",
+ "purrdf-iri",
  "purrdf-lex",
 ]
 
