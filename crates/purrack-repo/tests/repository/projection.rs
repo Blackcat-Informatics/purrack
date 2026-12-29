@@ -12,6 +12,8 @@ use purrack_repo::{
 use purrdf_core::canonical_labelling::{LabellingCapacity, Limit};
 use purrdf_gts::v2::snapshot::ProjectionVariant;
 use purrdf_gts::v2::{Line, RdfFold, SegmentWriter, Term, TermId};
+use purrdf_lex::json::{Kind, Limits as JsonLimits, occurrences};
+use purrdf_lex::json_escape::unescape;
 
 use super::store::graph;
 use super::{LIMITS, blocks_of, car, steps, unhex};
@@ -430,4 +432,153 @@ fn two_json_spellings_of_one_record_give_one_projection_and_no_source_claim() {
             .iter()
             .any(|t| t.contains("\\u00e9") || t.contains('\n'))
     }));
+}
+
+/// A JSON text that was kept beside the content version it was read into. The digest
+/// covers its bytes, because two texts of one record cannot be told apart by content.
+struct Retained<'a> {
+    content: Cid,
+    octets: Cid,
+    text: &'a str,
+}
+
+impl<'a> Retained<'a> {
+    fn new(content: Cid, text: &'a str) -> Self {
+        let octets = Cid::of(Codec::Raw, text.as_bytes());
+        Self {
+            content,
+            octets,
+            text,
+        }
+    }
+}
+
+/// Why a kept text is not the source of a content version.
+#[derive(Debug, PartialEq, Eq)]
+enum Mismatch {
+    Octets,
+    Version,
+    Json,
+    Value(String),
+}
+
+/// The place of each value among its siblings, and its token as written. The key is the
+/// path of the value. A container has no token.
+type Source = BTreeMap<String, (usize, Option<String>)>;
+
+/// Compare a kept text with the value that a dataset holds for `version`. This reads the
+/// text itself and does not use the crate's own JSON reader. It reads no `$link` or `$bytes`.
+fn compare(kept: &Retained<'_>, version: &Cid, native: &Data) -> Result<Source, Mismatch> {
+    let text = kept.text;
+    if Cid::of(Codec::Raw, text.as_bytes()) != kept.octets {
+        return Err(Mismatch::Octets);
+    }
+    if kept.content != *version {
+        return Err(Mismatch::Version);
+    }
+    let mut nodes: Vec<(String, &Data)> = Vec::new();
+    let mut source = Source::new();
+    let Ok(all) = occurrences(text, JsonLimits::DEFAULT) else {
+        return Err(Mismatch::Json);
+    };
+    let written = |span| text.get(span).ok_or(Mismatch::Json);
+    for found in all {
+        let (path, value) = match found.parent.map(|parent| &nodes[parent]) {
+            None => (String::new(), Some(native)),
+            Some((path, Data::Object(object))) => {
+                let Some(Ok(name)) = found.key.map(written).transpose()?.map(unescape) else {
+                    return Err(Mismatch::Json);
+                };
+                (format!("{path}/{name}"), object.get(&name))
+            }
+            Some((path, Data::Array(items))) => (
+                format!("{path}/{}", found.ordinal),
+                items.get(found.ordinal),
+            ),
+            Some((path, _)) => panic!("a scalar with members: {path}"),
+        };
+        let token = written(found.span)?;
+        let same = match (found.kind, value) {
+            (Kind::Object, Some(Data::Object(object))) => object.entries().len() == found.size,
+            (Kind::Array, Some(Data::Array(items))) => items.len() == found.size,
+            (Kind::String, Some(Data::String(native))) => {
+                unescape(token).is_ok_and(|text| text == native.as_str())
+            }
+            (Kind::Number, Some(Data::Integer(native))) => token.parse() == Ok(*native),
+            (Kind::True, Some(Data::Bool(native))) => *native,
+            (Kind::False, Some(Data::Bool(native))) => !native,
+            (Kind::Null, Some(Data::Null)) => true,
+            _ => false,
+        };
+        let token = match found.kind {
+            Kind::Object | Kind::Array => None,
+            Kind::String => Some(format!("\"{token}\"")),
+            _ => Some(token.to_owned()),
+        };
+        // A repeated name would hide a missing one from the count of members.
+        let again = source
+            .insert(path.clone(), (found.ordinal, token))
+            .is_some();
+        match value {
+            Some(value) if same && !again => nodes.push((path, value)),
+            _ => return Err(Mismatch::Value(path)),
+        }
+    }
+    Ok(source)
+}
+
+#[test]
+fn a_kept_json_text_gives_the_tokens_and_places_that_the_dataset_lacks() {
+    let first =
+        r#"{"$type": "test.cat.note", "text": "caf\u00e9 #x", "langs": ["fr", "fr"], "lives": 9}"#;
+    let second = r#"{"lives":9,"langs":["fr","\u0066r"],"text":"café #x","$type":"test.cat.note"}"#;
+    let changed = first.replace("#x", "#y");
+    let recounted = first.replace(": 9", ": 8");
+    let repeated = first.replace(r#""lives": 9"#, r#""text": "café #x""#);
+    let dropped = first.replace(r#", "lives": 9"#, "");
+    let repo = repository(&[
+        ("test.cat.note/1", first),
+        (
+            "test.cat.note/2",
+            r#"{"$type": "test.cat.note", "text": "Purr."}"#,
+        ),
+    ]);
+    let views = repo.records().expect("records");
+    let [version, other] = [&views[0].record, &views[1].record];
+    stored(&repo.project(&TERMS).expect("a projection"), |fold| {
+        let reader = Reader::new(fold);
+        let value = |cid: &Cid| {
+            let node = name(cid);
+            let node = reader.lines.keys().find(|(subject, _)| *subject == node);
+            reader.value(node.expect("a version").0)
+        };
+        let native = value(version);
+        let read = |text| compare(&Retained::new(*version, text), version, &native);
+
+        // Both texts hold the record, and only the text says how it was written.
+        let [one, two] = [first, second].map(|text| read(text).expect("a source"));
+        let at = |place, token: &str| (place, Some(token.to_owned()));
+        assert_eq!(one["/text"], at(1, r#""caf\u00e9 #x""#));
+        assert_eq!(two["/text"], at(2, r#""café #x""#));
+        assert_eq!(one["/langs/1"], at(1, r#""fr""#));
+        assert_eq!(two["/langs/1"], at(1, r#""\u0066r""#));
+        assert_eq!((one["/langs"].0, two["/langs"].0), (2, 1));
+        assert!(one.keys().eq(two.keys()));
+
+        let value_at = |path: &str| Err(Mismatch::Value(path.to_owned()));
+        assert_eq!(read(first.trim_end_matches('}')), Err(Mismatch::Json));
+        assert_eq!(read(&changed), value_at("/text"));
+        assert_eq!(read(&recounted), value_at("/lives"));
+        assert_eq!(read(&repeated), value_at("/text"));
+        assert_eq!(read(&dropped), value_at(""));
+        // The text of one record is not the source of another, whatever it was kept with.
+        let kept = Retained::new(*version, first);
+        assert_eq!(compare(&kept, other, &value(other)), Err(Mismatch::Version));
+        let kept = Retained::new(*other, first);
+        assert_eq!(compare(&kept, other, &value(other)), value_at(""));
+        // An equal record in another spelling is not the text that was kept.
+        let mut kept = Retained::new(*version, first);
+        kept.text = second;
+        assert_eq!(compare(&kept, version, &native), Err(Mismatch::Octets));
+    });
 }
