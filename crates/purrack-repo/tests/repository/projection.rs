@@ -424,6 +424,48 @@ fn a_quote_keeps_its_target_as_text_apart_from_the_record_version() {
     );
 }
 
+/// A quote names a version of a record that the repository no longer holds. No record has
+/// that version, so the quote stays text: its target is a literal, and no node names it. The
+/// current version of the quoted record is a different node.
+#[test]
+fn a_quote_of_a_version_that_is_gone_stays_unresolved() {
+    let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
+    let changed = r#"{"$type": "test.cat.note", "text": "Purr, again."}"#;
+    let old = repository(&[("test.cat.note/1", note)]);
+    let old_cid = old.records().expect("records")[0].record.clone();
+    let quoting = format!(
+        r#"{{"$type": "test.cat.post", "text": "Purr.", "quote": {{"uri": "at://did:web:cat.test/test.cat.note/1", "cid": "{old_cid}"}}}}"#
+    );
+    let now = repository(&[("test.cat.note/1", changed), ("test.cat.post/1", &quoting)]);
+    let views = now.records().expect("records");
+    assert!(
+        views.iter().all(|view| view.record != old_cid),
+        "no current record has the quoted version"
+    );
+    let post = views
+        .iter()
+        .find(|view| view.path == "test.cat.post/1")
+        .expect("the quoting post");
+    let Some(Data::Object(quote)) = post.value.get("quote") else {
+        panic!("a quote object");
+    };
+    let reference = StrongRef::try_from(quote).expect("a strong reference");
+    assert_eq!(reference.cid, old_cid);
+    let lines = triples(&now.project(&TERMS).expect("a projection"));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.2 == format!("{old_cid}^^{STRING}")),
+        "the gone version is kept as a literal"
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.0 == name(&old_cid) || line.2 == name(&old_cid)),
+        "no node names the gone version"
+    );
+}
+
 #[test]
 fn a_stray_percent_sign_in_a_did_gives_valid_names() {
     let [first, _] = steps();
