@@ -729,7 +729,7 @@ fn at_revision(repo: &Repository, micros: u64) -> Repository {
     Repository::read(file.as_slice(), LIMITS).expect("a repository")
 }
 
-/// The same repository without one block, which reads as an ordinary repository would not.
+/// The same repository without one block. `Repository::read` never gives such a value.
 fn without(repo: &Repository, cid: Cid) -> Repository {
     let mut blocks = BlockMap::default();
     for (kept, bytes) in repo.blocks.iter() {
@@ -819,8 +819,8 @@ fn an_incremental_update_matches_a_clean_rebuild() {
     assert_eq!(mirror.shown(&[]), before);
     assert_eq!(mirror.lag(3), 1);
 
-    // A revision that reads, but lacks the withheld block, fails inside the reader, because
-    // the head projection reads every record. The reader keeps its state.
+    // A revision that was read, and then lost the withheld block, fails inside the reader,
+    // because the head projection reads every record. The reader keeps its state.
     let cut = without(&second.read(), withheld_cid);
     let error = mirror.advance(3, Ok(cut)).expect_err("a refused update");
     assert!(
@@ -912,8 +912,9 @@ fn a_fresh_reader_reopens_the_persisted_bytes() {
 
 /// The writer of the external qualification. The shell runs it with
 /// `PURRACK_QUALIFY_DIR` set to an empty directory, before the reader runs as a separate
-/// process. It writes the last revision, a revision that omits one applicable record, and
-/// the digest and paths that the reader checks.
+/// process. It writes the last revision, a revision that omits one applicable record, the
+/// digest and paths that the reader checks, and the lines that a reader holds after it
+/// applied the three revisions in turn.
 #[test]
 #[ignore = "run by the shell, as the writer of the clean-process qualification"]
 fn qualification_writer() {
@@ -936,6 +937,12 @@ fn qualification_writer() {
         expected.push('\n');
     }
     std::fs::write(dir.join("expected.txt"), expected).expect("a write");
+    let mut mirror = Mirror::default();
+    for (index, repo) in revisions.iter().enumerate() {
+        mirror.advance(index, Ok(repo.clone())).expect("an update");
+    }
+    let lines = spelled(&mirror.shown(&[]));
+    std::fs::write(dir.join("incremental.txt"), lines).expect("a write");
 }
 
 /// The reader of the external qualification. The shell runs it as its own process, with
@@ -967,6 +974,18 @@ fn qualification_reader() {
         digest,
         "the digest of the clean rebuild"
     );
+    let incremental = std::fs::read_to_string(dir.join("incremental.txt")).expect("a read");
+    assert_eq!(
+        spelled(&clean(&repo, &[])),
+        incremental,
+        "the lines of the incremental reader"
+    );
+}
+
+/// The lines of a view as text, one to a line, in the order of the set.
+fn spelled(view: &BTreeSet<Triple>) -> String {
+    let lines: Vec<String> = view.iter().map(|line| format!("{line:?}")).collect();
+    lines.join("\n")
 }
 
 /// The lowercase hexadecimal spelling of a digest.
