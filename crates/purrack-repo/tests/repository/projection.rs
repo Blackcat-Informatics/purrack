@@ -888,9 +888,9 @@ fn a_label_hides_a_record_until_every_source_withdraws() {
     assert!(has(&mirror.shown(&all_withdrawn), &shown));
 }
 
-/// The bytes of each revision, as a host would persist them, are read again by a reader
-/// with no state from the first. Each reopened reader agrees with a clean rebuild. The
-/// reopen stays in one process: no shipped program reads these files.
+/// The bytes of each revision, as a host would persist them, are read again, each by a
+/// reader with no earlier state. Each agrees with a clean rebuild. The reopen stays in one
+/// process: no shipped program reads these files.
 #[test]
 fn a_fresh_reader_reopens_the_persisted_bytes() {
     let revisions = three_revisions();
@@ -898,8 +898,8 @@ fn a_fresh_reader_reopens_the_persisted_bytes() {
         .iter()
         .map(|repo| write_repository(&repo.commit, &repo.blocks, Vec::new()).expect("a file"))
         .collect();
-    let mut fresh = Mirror::default();
     for (index, bytes) in persisted.iter().enumerate() {
+        let mut fresh = Mirror::default();
         let read = Repository::read(bytes.as_slice(), LIMITS);
         fresh.advance(index, read).expect("a reopened revision");
         assert_eq!(
@@ -910,13 +910,58 @@ fn a_fresh_reader_reopens_the_persisted_bytes() {
     }
 }
 
+/// Decisions of a host on the last revision, and the paths that stay visible under them.
+struct Case {
+    name: &'static str,
+    labels: &'static [Label<'static>],
+    visible: &'static [&'static str],
+}
+
+/// A selection, its withdrawal, and two sources that hide one record.
+const CASES: [Case; 4] = [
+    Case {
+        name: "hidden",
+        labels: &[("test.cat.note/1", "host", true)],
+        visible: &["test.cat.post/1"],
+    },
+    Case {
+        name: "withdrawn",
+        labels: &[
+            ("test.cat.note/1", "host", true),
+            ("test.cat.note/1", "host", false),
+        ],
+        visible: &["test.cat.note/1", "test.cat.post/1"],
+    },
+    Case {
+        name: "one-source-left",
+        labels: &[
+            ("test.cat.note/1", "moderation", true),
+            ("test.cat.note/1", "policy", true),
+            ("test.cat.note/1", "moderation", false),
+        ],
+        visible: &["test.cat.post/1"],
+    },
+    Case {
+        name: "all-withdrawn",
+        labels: &[
+            ("test.cat.note/1", "moderation", true),
+            ("test.cat.note/1", "policy", true),
+            ("test.cat.note/1", "moderation", false),
+            ("test.cat.note/1", "policy", false),
+        ],
+        visible: &["test.cat.note/1", "test.cat.post/1"],
+    },
+];
+
 /// The writer of the external qualification. The shell runs it with
 /// `PURRACK_QUALIFY_DIR` set to an empty directory, before the reader runs as a separate
-/// process. It writes the last revision, a revision that omits one applicable record, the
-/// digest and paths that the reader checks, and the lines that a reader holds after it
-/// applied the three revisions in turn.
+/// process. It writes the last revision, a smaller repository that lacks one applicable
+/// record, and the last revision without the block of one record. For the reader to check,
+/// it also writes the digest and paths, the identifier of the withheld block, and the lines
+/// that a reader holds after it applied the three revisions in turn, for no decisions and
+/// for each case.
 #[test]
-#[ignore = "run by the shell, as the writer of the clean-process qualification"]
+#[ignore = "needs PURRACK_QUALIFY_DIR; the clean-process writer"]
 fn qualification_writer() {
     let dir = std::path::PathBuf::from(std::env::var_os("PURRACK_QUALIFY_DIR").expect("a dir"));
     let revisions = three_revisions();
@@ -943,13 +988,25 @@ fn qualification_writer() {
     }
     let lines = spelled(&mirror.shown(&[]));
     std::fs::write(dir.join("incremental.txt"), lines).expect("a write");
+    for case in &CASES {
+        let lines = spelled(&mirror.shown(case.labels));
+        std::fs::write(dir.join(format!("{}.txt", case.name)), lines).expect("a write");
+    }
+    let withheld = last.records().expect("records")[0].record;
+    let whole = write_repository(&last.commit, &last.blocks, Vec::new()).expect("a file");
+    let mut blocks = blocks_of(&whole);
+    blocks.retain(|(cid, _)| *cid != withheld);
+    let file = car(*last.commit.cid(), &blocks);
+    std::fs::write(dir.join("withheld.car"), file).expect("a write");
+    std::fs::write(dir.join("withheld.txt"), format!("{withheld:?}")).expect("a write");
 }
 
 /// The reader of the external qualification. The shell runs it as its own process, with
-/// `PURRACK_QUALIFY_DIR` and `PURRACK_QUALIFY_FILE` naming the writer's output. It reads
-/// nothing else, so no state of the writer crosses to it.
+/// `PURRACK_QUALIFY_DIR` and `PURRACK_QUALIFY_FILE` naming the writer's output. Only the
+/// files of that directory cross from the writer. The rebuild is the reader's own, and the
+/// expected paths, digest, lines and identifier are the writer's.
 #[test]
-#[ignore = "run by the shell, as the reader of the clean-process qualification"]
+#[ignore = "needs PURRACK_QUALIFY_DIR and PURRACK_QUALIFY_FILE; the clean-process reader"]
 fn qualification_reader() {
     let dir = std::path::PathBuf::from(std::env::var_os("PURRACK_QUALIFY_DIR").expect("a dir"));
     let name = std::env::var("PURRACK_QUALIFY_FILE").expect("a file");
@@ -979,6 +1036,35 @@ fn qualification_reader() {
         spelled(&clean(&repo, &[])),
         incremental,
         "the lines of the incremental reader"
+    );
+    qualify_decisions(&repo, &dir);
+    qualify_withheld(&dir);
+}
+
+/// Each case gives the visible paths that it states, and the writer's incremental lines.
+fn qualify_decisions(repo: &Repository, dir: &std::path::Path) {
+    for case in &CASES {
+        let view = clean(repo, case.labels);
+        let visible: Vec<&str> = view
+            .iter()
+            .filter(|line| line.1 == TERMS.path)
+            .map(|line| line.2.trim_end_matches(&format!("^^{STRING}")))
+            .collect();
+        assert_eq!(visible, case.visible, "{}", case.name);
+        let file = dir.join(format!("{}.txt", case.name));
+        let incremental = std::fs::read_to_string(file).expect("a read");
+        assert_eq!(spelled(&view), incremental, "{}", case.name);
+    }
+}
+
+/// A file that lacks the block of one record is refused, and the refusal names that block.
+fn qualify_withheld(dir: &std::path::Path) {
+    let bytes = std::fs::read(dir.join("withheld.car")).expect("a read");
+    let named = std::fs::read_to_string(dir.join("withheld.txt")).expect("a read");
+    let read = Repository::read(bytes.as_slice(), LIMITS);
+    assert!(
+        matches!(&read, Err(RepositoryError::Missing(cid)) if format!("{cid:?}") == named),
+        "a withheld record is refused"
     );
 }
 
