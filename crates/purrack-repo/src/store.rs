@@ -304,6 +304,8 @@ pub struct Store<S> {
 #[must_use = "the new blocks stay in memory until the segment is durable"]
 pub struct Checkpoint {
     head: Commit,
+    /// The head that the store had when the checkpoint was made.
+    after: Option<Cid>,
     pins: Vec<(Cid, ValueName)>,
     nodes: BTreeSet<Cid>,
     /// Every new block of that time, whether the head reaches it or not.
@@ -390,6 +392,7 @@ impl<S: Pinned> Store<S> {
         }
         Ok(Checkpoint {
             head: head.clone(),
+            after: self.index.head().map(|last| *last.cid()),
             pins,
             nodes: parts.nodes,
             seen: self.new.iter().map(|(cid, _)| *cid).collect(),
@@ -398,6 +401,8 @@ impl<S: Pinned> Store<S> {
 
     /// Check that `head` is a later commit of this account.
     fn follows(&self, head: &Commit) -> Result<(), StoreError> {
+        // A head that `Index::rebuild` cannot read would make the whole file unreadable.
+        Commit::from_bytes(head.bytes()).map_err(StoreError::Commit)?;
         let content = head.content();
         if content.did != self.index.did {
             return Err(StoreError::OtherAccount);
@@ -434,6 +439,10 @@ impl<S: Pinned> Store<S> {
     /// the last commit. The store then stays as it was.
     pub fn published(&mut self, checkpoint: Checkpoint, source: S) -> Result<(), StoreError> {
         self.follows(&checkpoint.head)?;
+        // Only the store that made the checkpoint knows every block below its head.
+        if checkpoint.after != self.index.head().map(|last| *last.cid()) {
+            return Err(StoreError::Revision);
+        }
         self.source = source;
         self.index.pins.extend(checkpoint.pins);
         self.index.nodes.extend(checkpoint.nodes);

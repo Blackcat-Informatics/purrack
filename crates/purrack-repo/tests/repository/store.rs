@@ -376,6 +376,65 @@ fn a_checkpoint_needs_room_a_later_revision_and_its_tree() {
 }
 
 #[test]
+fn a_head_that_does_not_read_back_is_not_written() {
+    let [first, _] = steps();
+    let read = first.read();
+    let mut store = empty(&first);
+    store.add(&read.blocks).expect("room");
+    // The signer may name a prev that is not DRISL. Reading it would fail.
+    let mut draft = read.commit.content().clone();
+    draft.rev = "3mzzzzzzzzzz2".parse().expect("a TID");
+    draft.prev = Some(Cid::of(Codec::Raw, b"x"));
+    let head = draft.sign(first.signature).expect("a commit");
+    let mut writer = SegmentWriter::new(Vec::new()).expect("a segment");
+    assert!(matches!(
+        store.checkpoint(&head, &mut writer),
+        Err(StoreError::Commit(_))
+    ));
+    assert_eq!(
+        writer.into_inner(),
+        SegmentWriter::new(Vec::new())
+            .expect("a segment")
+            .into_inner()
+    );
+}
+
+#[test]
+fn a_checkpoint_publishes_only_into_the_store_that_made_it() {
+    let [first, _] = steps();
+    let read = first.read();
+    let mut store = empty(&first);
+    store.add(&read.blocks).expect("room");
+    let mut checkpoint = None;
+    let file = segment(|writer| {
+        checkpoint = store.checkpoint(&read.commit, writer).ok();
+    });
+    let read_back = graph(&file).expect("a file");
+    let blobs = Blobs::of(&read_back).expect("blobs");
+    store
+        .published(checkpoint.expect("a checkpoint"), blobs)
+        .expect("the store that made it");
+
+    let mut next = read.commit.content().clone();
+    next.rev = "3mzzzzzzzzzz2".parse().expect("a TID");
+    let next = next.sign(first.signature).expect("a commit");
+    let mut later = None;
+    let file = segment(|writer| {
+        later = store.checkpoint(&next, writer).ok();
+    });
+    let later = later.expect("a checkpoint");
+    // A store that never published the first checkpoint must not take the second.
+    let mut fresh = empty(&first);
+    let read_back = graph(&file).expect("a file");
+    let blobs = Blobs::of(&read_back).expect("blobs");
+    assert!(matches!(
+        fresh.published(later.clone(), blobs.clone()),
+        Err(StoreError::Revision)
+    ));
+    assert!(store.published(later, blobs).is_ok());
+}
+
+#[test]
 fn bytes_that_do_not_have_both_names_are_absent() {
     struct Wrong(BTreeMap<[u8; 32], Vec<u8>>);
     impl Pinned for Wrong {
