@@ -13,8 +13,9 @@ use purrack_repo::{
     BlockMap, Blocks as _, Commit, Proof, Repository, Tree, TreeError, write_proof,
     write_repository,
 };
-use purrdf_gts::v2::{RdfGraph, ReadGraph, ReadLimits, SegmentWriter, ValueName, read_with_limits};
+use purrdf_gts::v2::{SegmentWriter, ValueName};
 
+use super::host::graph;
 use super::{LIMITS, Step, blocks_of, car, steps};
 
 pub(super) const ROOM: usize = 1 << 20;
@@ -25,14 +26,6 @@ pub(super) fn segment(write: impl FnOnce(&mut SegmentWriter<Vec<u8>>)) -> Vec<u8
     write(&mut writer);
     writer.add_commit().expect("a commit");
     writer.into_inner()
-}
-
-pub(super) fn graph(file: &[u8]) -> Result<RdfGraph<'_>, String> {
-    match read_with_limits(file, ReadLimits::default()) {
-        Ok(ReadGraph::Second(graph)) => Ok(graph),
-        Ok(_) => Err("a file of another generation".to_owned()),
-        Err(error) => Err(error.to_string()),
-    }
 }
 
 fn empty(step: &Step) -> Store<Blobs<'static>> {

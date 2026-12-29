@@ -10,7 +10,8 @@ use purrack_repo::RecordView;
 use purrack_repo::store::{Blobs, Index, Store};
 use purrack_repo::{BlockMap, Change, Repository, Slice, Tree, write_repository, write_slice};
 
-use super::store::{ROOM, graph, key_at, raw_node, rebuilt, segment};
+use super::host::graph;
+use super::store::{ROOM, key_at, raw_node, rebuilt, segment};
 use super::{LIMITS, Step, blocks_of, read_steps};
 
 fn steps() -> Vec<Step> {

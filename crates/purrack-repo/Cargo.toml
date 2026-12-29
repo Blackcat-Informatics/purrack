@@ -22,5 +22,14 @@ purrdf-iri.workspace = true
 purrdf-core.workspace = true
 purrdf-lex.workspace = true
 
+[features]
+# Enables the example that rebuilds a projection in a second process. It is off by default,
+# so no gate builds it.
+qualification = []
+
+[[example]]
+name = "qualify_projection"
+required-features = ["qualification"]
+
 [lints]
 workspace = true
