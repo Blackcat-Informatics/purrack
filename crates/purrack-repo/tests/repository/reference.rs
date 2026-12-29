@@ -99,7 +99,8 @@ const ABSENT: &str = "test.purrack.note/zzz-absent";
 
 /// The writer of the independent reader's check, after a GTS reopen. The file grows by
 /// one commit at a time. Before each export the file is read again with empty indexes, and
-/// the repository, the slice and the proofs are written from that reopened store only.
+/// the repository, the slice and the proofs are written from that reopened store. The
+/// changes that a slice states come from the write of the same commit in memory.
 /// `PURRACK_QUALIFY_DIR` names an empty directory, and the output goes to its `out/`.
 ///
 /// `N.proofs` holds all proofs of commit `N`. Before the bytes of each proof stands a line
@@ -188,9 +189,17 @@ fn a_damaged_or_incomplete_slice_gives_no_wrong_commit() {
             continue;
         }
         let read = |bytes: &[u8]| {
-            Slice::read(bytes, LIMITS, &before, &changes).map(|slice| *slice.commit.cid())
+            Slice::read(bytes, LIMITS, &before, &changes).map(|slice| {
+                let blocks: BTreeMap<Cid, Vec<u8>> = slice
+                    .blocks
+                    .iter()
+                    .map(|(cid, bytes)| (*cid, bytes.to_vec()))
+                    .collect();
+                (*slice.commit.cid(), blocks)
+            })
         };
-        assert_eq!(read(&step.slice).ok(), Some(step.cid));
+        let (commit, held) = read(&step.slice).expect("the slice");
+        assert_eq!(commit, step.cid);
         let parts = blocks_of(&step.slice);
         for left_out in 0..parts.len() {
             let mut part = parts.clone();
@@ -200,8 +209,11 @@ fn a_damaged_or_incomplete_slice_gives_no_wrong_commit() {
         for place in (0..step.slice.len()).step_by(37) {
             let mut damaged = step.slice.clone();
             damaged[place] ^= 1;
-            let result = read(&damaged);
-            assert!(result.is_err() || result.ok() == Some(step.cid), "{place}");
+            // A damaged slice is refused, or it gives this commit with these blocks.
+            if let Ok((commit, blocks)) = read(&damaged) {
+                assert_eq!(commit, step.cid, "{place}");
+                assert_eq!(blocks, held, "{place}");
+            }
         }
     }
 }
