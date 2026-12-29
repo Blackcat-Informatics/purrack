@@ -17,6 +17,7 @@ pub struct Container {
     pub members: Vec<Member>,
     /// Resources that the listing names as contained and whose URLs do not lie
     /// directly below that of the container. Solid permits none.
+    /// They are in the spelling of the client, as the members are.
     pub misplaced: Vec<String>,
 }
 
@@ -99,10 +100,10 @@ impl Container {
     }
 }
 
-/// The spelling in which the client compares a URL, or the text itself if it is
-/// not one of HTTP.
+/// The spelling in which the client compares a URL. A fragment is part of the
+/// name of a resource in RDF, so it is kept.
 fn spelled(text: &str) -> String {
-    crate::client::canonical(text).unwrap_or_else(|| text.to_owned())
+    crate::profile::identity(text)
 }
 
 fn is_directly_below(member: &str, container: &str) -> bool {

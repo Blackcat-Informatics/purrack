@@ -200,6 +200,20 @@ fn a_server_may_write_its_members_in_another_spelling() {
 }
 
 #[test]
+fn a_fragment_names_another_resource_in_a_listing() {
+    with(include_str!("pod/container-fragments.json"), |client| {
+        let listing = client
+            .container("https://pod.test/cat/frag/")
+            .expect("a listing");
+        let urls: Vec<_> = listing.members.iter().map(|m| m.url.as_str()).collect();
+        assert_eq!(urls, ["https://pod.test/cat/frag/a"]);
+        // The size of `a#part` is not the size of `a`.
+        assert_eq!(listing.members[0].size, None);
+        assert_eq!(listing.misplaced, ["https://pod.test/cat/frag/d#e"]);
+    });
+}
+
+#[test]
 fn a_type_index_gives_the_places_registered_for_a_class() {
     with(include_str!("pod/type-index.json"), |client| {
         let index = client.type_index(&at("settings/public")).expect("an index");

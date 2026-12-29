@@ -1,0 +1,30 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/frag/",
+        "headers": [
+          [
+            "accept",
+            "text/turtle, application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle"
+          ]
+        ],
+        "body": "<> <http://www.w3.org/ns/ldp#contains> <d#e>, <a> . <a#part> <http://www.w3.org/ns/posix/stat#size> 99 ."
+      }
+    }
+  ]
+}

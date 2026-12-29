@@ -68,7 +68,7 @@ impl Profile {
 
 /// The spelling in which a WebID or subject is compared: the document is in the
 /// spelling of the client, and the fragment is kept as written.
-fn identity(text: &str) -> String {
+pub(crate) fn identity(text: &str) -> String {
     let (document, fragment) = match text.split_once('#') {
         Some((document, fragment)) => (document, Some(fragment)),
         None => (text, None),
