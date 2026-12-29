@@ -115,7 +115,7 @@ impl<'a> Reader<'a> {
     fn iri(&self, id: TermId) -> &'a str {
         match self.fold.term(id) {
             Some(Term::Iri(iri)) => iri,
-            other => panic!("not an IRI: {other:?}"),
+            other => panic!("a term that is not an IRI: {other:?}"),
         }
     }
 
@@ -129,14 +129,14 @@ impl<'a> Reader<'a> {
         match self.all(node, predicate) {
             [] => None,
             [one] => Some(*one),
-            more => panic!("{} objects of {node} {predicate}", more.len()),
+            more => panic!("{} objects of one predicate", more.len()),
         }
     }
 
     fn literal(&self, node: &'a str, predicate: &'a str) -> Option<Data> {
         let Some(Term::Typed { lexical, datatype }) = self.fold.term(self.one(node, predicate)?)
         else {
-            panic!("not a literal of {node}");
+            panic!("a node that is not a literal");
         };
         let datatype = self.iri(*datatype);
         Some(match datatype.rsplit('#').next() {
@@ -144,7 +144,7 @@ impl<'a> Reader<'a> {
             Some("integer") => Data::Integer(lexical.parse().expect("an integer")),
             Some("boolean") => Data::Bool(lexical == "true"),
             Some("hexBinary") => Data::Bytes(unhex(lexical)),
-            _ => panic!("the datatype {datatype}"),
+            _ => panic!("a datatype that the test does not read"),
         })
     }
 
@@ -164,14 +164,14 @@ impl<'a> Reader<'a> {
         } else if kind == TERMS.object {
             let fields = members.map(|field| match self.literal(field, TERMS.name) {
                 Some(Data::String(name)) => (name, self.value(field)),
-                other => panic!("the name {other:?}"),
+                other => panic!("a field without a name: {other:?}"),
             });
             Data::Object(Object::new(fields.collect()).expect("an object"))
         } else {
             assert_eq!(kind, TERMS.array);
             let items = members.map(|item| match self.literal(item, TERMS.index) {
                 Some(Data::Integer(index)) => (index, self.value(item)),
-                other => panic!("the index {other:?}"),
+                other => panic!("an item without an index: {other:?}"),
             });
             let items: BTreeMap<_, _> = items.collect();
             Data::Array(items.into_values().collect())
@@ -302,4 +302,79 @@ fn a_vocabulary_that_loses_a_difference_is_refused() {
             other => panic!("{entry}: {other:?}"),
         }
     }
+}
+
+/// A line as its three texts: IRIs as they are, literals with their datatype.
+type Triple = (String, String, String);
+
+fn text(fold: &RdfFold, id: TermId) -> String {
+    match fold.term(id) {
+        Some(Term::Iri(iri)) => iri.to_string(),
+        Some(Term::Typed { lexical, datatype }) => format!("{lexical}^^{}", text(fold, *datatype)),
+        other => panic!("not an IRI or a literal: {other:?}"),
+    }
+}
+
+fn triples(fold: &RdfFold) -> BTreeSet<Triple> {
+    fold.lines()
+        .map(|line| match line {
+            Line::Quad([subject, predicate, object], None) => (
+                text(fold, subject),
+                text(fold, predicate),
+                text(fold, object),
+            ),
+            other => panic!("not a line of the default graph: {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_dataset_that_omits_a_record_fails_coverage_though_each_included_line_verifies() {
+    let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
+    let full = repository(&[("test.cat.note/1", note), ("test.cat.post/1", POST)]);
+    let partial = repository(&[("test.cat.note/1", note)]);
+    let did = full.commit.content().did.as_str().to_owned();
+    let record = |path: &str| format!("{}{did}/{path}", TERMS.base);
+    let commit = |repo: &Repository| format!("{}{}", TERMS.base, repo.commit.cid());
+    let full_lines = triples(&full.project(&TERMS).expect("a projection"));
+    let partial_lines = triples(&partial.project(&TERMS).expect("a projection"));
+
+    // Coverage: the commit reaches two records in the full repository, and one in the partial.
+    let reached = |lines: &BTreeSet<Triple>, commit: &str| -> BTreeSet<String> {
+        lines
+            .iter()
+            .filter(|(s, p, _)| s == commit && p == TERMS.record)
+            .map(|(_, _, o)| o.clone())
+            .collect()
+    };
+    assert_eq!(
+        reached(&full_lines, &commit(&full)),
+        BTreeSet::from([record("test.cat.note/1"), record("test.cat.post/1")])
+    );
+    assert_eq!(
+        reached(&partial_lines, &commit(&partial)),
+        BTreeSet::from([record("test.cat.note/1")])
+    );
+
+    // Each line about a record that the partial holds is one that the full holds, so each
+    // included triple verifies. The omission shows only in the coverage above.
+    let about_records = |lines: &BTreeSet<Triple>, commit: &str| -> BTreeSet<Triple> {
+        lines.iter().filter(|t| t.0 != commit).cloned().collect()
+    };
+    let included = about_records(&partial_lines, &commit(&partial));
+    assert!(included.is_subset(&about_records(&full_lines, &commit(&full))));
+    assert!(
+        full_lines
+            .iter()
+            .any(|(s, _, _)| s.starts_with(&record("test.cat.post/1"))),
+        "the omitted record has lines in the full dataset"
+    );
+    assert!(
+        !partial_lines
+            .iter()
+            .any(|(s, _, _)| s.starts_with(&record("test.cat.post/1"))),
+    );
+
+    // The public content comparison sees the omission as a different dataset.
+    assert_ne!(stored(&full, |_| ()).1, stored(&partial, |_| ()).1);
 }
