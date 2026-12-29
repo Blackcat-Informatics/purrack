@@ -174,6 +174,10 @@ impl Repository {
     /// hides is left out, and every other record is in the dataset, as it is for
     /// [`project`](Self::project). The caller keeps every token, so the history stays.
     ///
+    /// A current label of any value hides its record, so the caller passes only the
+    /// labels that are to hide. A label names a path and no content version, so it hides
+    /// each version at that path. A subject that is no path of a record hides nothing.
+    ///
     /// # Errors
     /// [`ProjectionError::Labels`] if two current tokens tie, and otherwise as
     /// [`project_selected`](Self::project_selected).

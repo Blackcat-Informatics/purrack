@@ -95,12 +95,12 @@ pub(crate) fn stored<T>(fold: &RdfFold, read: impl FnOnce(&RdfFold) -> T) -> (T,
     (read(snapshot.import()), *snapshot.dataset_digest())
 }
 
-/// A line as its three texts: IRIs as they are, literals with their datatype.
 /// The IRI of a commit, a tree root or a content version.
 pub(crate) fn name(cid: &Cid) -> String {
     format!("{}{cid}", TERMS.base)
 }
 
+/// A line as its three texts: IRIs as they are, literals with their datatype.
 pub(crate) type Triple = (String, String, String);
 
 pub(crate) const STRING: &str = "http://www.w3.org/2001/XMLSchema#string";

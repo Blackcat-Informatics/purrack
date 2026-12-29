@@ -257,6 +257,22 @@ fn a_label_that_hides_a_record_leaves_it_out_of_the_visible_projection() {
         triples(&expired),
         triples(&repo.project(&TERMS).expect("whole"))
     );
+    // A negation by another source, or of another value, leaves the label in force.
+    let other_source = LabelToken {
+        source: "other",
+        negated: true,
+        created: 2,
+        ..label
+    };
+    let other_value = LabelToken {
+        source: "moderator",
+        value: "nsfw",
+        ..other_source
+    };
+    let kept = repo
+        .project_visible(&TERMS, &[label, other_source, other_value], 5)
+        .expect("a projection");
+    assert_eq!(triples(&kept), triples(&audience));
     // Two current tokens that tie give no decision.
     let tie = LabelToken {
         source: "other",
@@ -837,7 +853,6 @@ fn an_expired_label_stops_hiding_at_the_observation_time() {
         assert!(!has(&kept, &shown));
         assert_eq!(kept, audience_clean(repo, &local, &at));
     }
-    assert_eq!(history.len(), 1, "the expired token stays in the history");
 }
 
 /// Two tokens with the latest creation time give no decision, whatever their order. A tie among

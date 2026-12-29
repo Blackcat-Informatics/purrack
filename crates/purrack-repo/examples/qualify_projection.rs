@@ -13,8 +13,10 @@
 //! cargo run --locked -p purrack-repo --features qualification --example qualify_projection -- read DIR rev.car
 //! ```
 //!
-//! `DIR` must be empty for `write`, and it is created if it is missing. The run writes less
-//! than 1 MiB, from synthetic records, and checks the last revision only. No gate runs it.
+//! `DIR` must be empty for `write`, and it is created if it is missing. Use a new directory
+//! below a directory that Git ignores, such as `.stage/qualify`, and remove it after the
+//! last `read`. The run writes less than 1 MiB of synthetic records, checks the last
+//! revision only, and takes seconds after the build. No gate runs it.
 
 #![expect(
     clippy::expect_used,
