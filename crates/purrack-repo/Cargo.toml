@@ -23,9 +23,16 @@ purrdf-core.workspace = true
 purrdf-lex.workspace = true
 
 [features]
+# Enables the example that writes the inputs of the independent reader. It is off by default,
+# so no gate builds it.
+reader-inputs = []
 # Enables the example that rebuilds a projection in a second process. It is off by default,
 # so no gate builds it.
 qualification = []
+
+[[example]]
+name = "reader_inputs"
+required-features = ["reader-inputs"]
 
 [[example]]
 name = "qualify_projection"

@@ -12,7 +12,7 @@ use purrack_repo::{BlockMap, Change, Repository, Slice, Tree, write_repository, 
 
 use super::host::graph;
 use super::store::{ROOM, key_at, raw_node, rebuilt, segment};
-use super::{LIMITS, Step, blocks_of, read_steps};
+use super::{LIMITS, Step, blocks_of, car, read_steps};
 
 fn steps() -> Vec<Step> {
     read_steps(include_str!("../fixture/reference.json"))
@@ -217,4 +217,83 @@ fn records_keep_their_identity_apart_from_their_commit() {
         ]
     );
     assert_eq!(*target.links, []);
+}
+
+/// A slice that lacks one of its blocks is refused, and a changed byte gives either a refusal or
+/// the same commit. No slice gives a different commit.
+#[test]
+fn a_damaged_or_incomplete_slice_gives_no_wrong_commit() {
+    let steps = steps();
+    let mut blocks = BlockMap::default();
+    let mut tree = Tree::default();
+    for step in &steps {
+        let before = tree.save(&mut blocks).expect("a tree");
+        let (changes, _) = step.commit(&mut tree, &mut blocks);
+        if step.slice.is_empty() {
+            continue;
+        }
+        let read = |bytes: &[u8]| {
+            Slice::read(bytes, LIMITS, &before, &changes).map(|slice| {
+                let blocks: BTreeMap<Cid, Vec<u8>> = slice
+                    .blocks
+                    .iter()
+                    .map(|(cid, bytes)| (*cid, bytes.to_vec()))
+                    .collect();
+                (*slice.commit.cid(), blocks)
+            })
+        };
+        let (commit, held) = read(&step.slice).expect("the slice");
+        assert_eq!(commit, step.cid);
+        let parts = blocks_of(&step.slice);
+        for left_out in 0..parts.len() {
+            let mut part = parts.clone();
+            part.remove(left_out);
+            assert!(read(&car(step.cid, &part)).is_err(), "{left_out}");
+        }
+        for place in (0..step.slice.len()).step_by(37) {
+            let mut damaged = step.slice.clone();
+            damaged[place] ^= 1;
+            // A damaged slice is refused, or it gives this commit with these blocks.
+            if let Ok((commit, blocks)) = read(&damaged) {
+                assert_eq!(commit, step.cid, "{place}");
+                assert_eq!(blocks, held, "{place}");
+            }
+        }
+    }
+}
+
+/// A commit whose signature has one changed bit still reads, because reading checks no
+/// signature, and the check of the signature refuses it. The commit of the fixture is the
+/// one that the record signs.
+#[test]
+fn a_commit_with_one_changed_signature_bit_is_refused() {
+    let steps = steps();
+    let first = &steps[0];
+    let blocks = blocks_of(&first.car);
+    let mut changed = Vec::with_capacity(blocks.len());
+    let mut root = None;
+    for (cid, bytes) in blocks {
+        if cid != first.cid {
+            changed.push((cid, bytes));
+            continue;
+        }
+        let found: Vec<usize> = bytes
+            .windows(64)
+            .enumerate()
+            .filter(|(_, window)| *window == first.signature)
+            .map(|(at, _)| at)
+            .collect();
+        let [at] = found[..] else {
+            panic!("the signature is not in the commit once");
+        };
+        let mut bytes = bytes;
+        bytes[at] ^= 1;
+        let cid = Cid::of(Codec::Drisl, &bytes);
+        root = Some(cid);
+        changed.push((cid, bytes));
+    }
+    let root = root.expect("the commit is in the file");
+    let read = Repository::read(car(root, &changed).as_slice(), LIMITS).expect("a repository");
+    assert_eq!(read.commit.cid(), &root);
+    assert!(first.check(&read.commit, &first.identity).is_err());
 }
