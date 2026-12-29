@@ -37,6 +37,9 @@ VENDORED = {
         "0aff256af571bc7a85df64f09ff4247d87b74f74f01358b57f41c5ea01175023",
 }
 
+# The images, which cannot carry a header. PROVENANCE.md states their terms.
+IMAGES = {"docs/social-preview.png", "docs/social-preview-square.png"}
+
 # Cargo writes this file and drops comments that it did not write.
 GENERATED = {"Cargo.lock"}
 
@@ -85,8 +88,7 @@ def problems(root, paths):
             continue
         if path in GENERATED:
             continue
-        # PROVENANCE.md states the terms of the images, which cannot carry a header.
-        if path.endswith(".png"):
+        if path in IMAGES:
             if not data.startswith(PNG_SIGNATURE):
                 found.append(f"{path}: not a PNG image")
             continue

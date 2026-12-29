@@ -14,8 +14,8 @@ material (© 2026). Two separate things are true about its licensing.
 ## Code
 
 Choose any one of these licenses for the code, which includes tools, tests,
-build files, workflows and the brand artwork. A PNG file carries no notice of
-its own. [Provenance](PROVENANCE.md#brand-artwork) states its terms.
+build files, workflows and the brand artwork. The PNG sharing cards carry no notice
+of their own. [Provenance](PROVENANCE.md#brand-artwork) states their terms.
 
 | License | Text |
 | --- | --- |

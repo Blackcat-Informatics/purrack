@@ -39,11 +39,12 @@ This section states planned behavior. The crate table above lists what the
 repository contains.
 
 The goal is one personal server that starts from one file. A GTS archive holds
-the owner's sites, applications and data, and the `purrdf serve` command of
-PurRDF is to open it.
+the owner's sites, applications and data, and the
+[`purrdf serve`](https://github.com/Blackcat-Informatics/purrdf/blob/main/crates/cli/README.md#serve)
+command of PurRDF is to open all of it, under a policy that the host supplies.
 
 ```sh
-purrdf serve yoursocial.gts
+purrdf serve yoursocial.gts --policy host.json
 ```
 
 The owner keeps the keys. Independent clients reach the same account through
@@ -61,13 +62,13 @@ is replaced or removed.
 
 ### The order of the work
 
-Items lower in a list build on the items above them. The programs can advance
-side by side.
+An item can build on the items above it. The programs can advance side by side.
 
 **Shared base**
 
 1. One host exchange for HTTP, clock and entropy, with recorded exchanges for tests
-2. The AT Protocol data model, identifiers and Lexicon validation
+2. The AT Protocol data model, identifiers and Lexicon validation, which
+   `purrack-atproto` provides
 
 **Personal server**
 
@@ -98,7 +99,8 @@ side by side.
 3. Native SD-JWT VC and ISO mdoc credentials, with trust, device and status checks
 4. Issuance, approval, and remote and nearby presentation
 5. Wallet history, erasure, safe migration and qualified signatures
-6. Tests of a complete wallet host against the EU cases
+6. Catalogue, authentic-source and scheme-specific behavior, where it applies
+7. Tests of a complete wallet host against the EU cases
 
 A separate line of research aims to prove a bounded SPARQL answer over private
 RDF without disclosing the records behind it.
@@ -124,7 +126,7 @@ Install Git, GNU Make, Python 3.11 or later, Node.js 24 or later and
 
 | Command | Scope |
 | --- | --- |
-| `make policy` | Compare the license texts and the third-party files with their reviewed digests, check that the SPDX header of every other file declares the expected license and no other, check that each PNG file is a PNG image, and test the checker |
+| `make policy` | Compare the license texts and the third-party files with their reviewed digests, check that the two sharing card images are PNG images and that the SPDX header of every other file declares the expected license and no other, and test the checker |
 | `make rust` | Check the format, run Clippy and run the tests |
 | `make wasm` | Check that the libraries build without a host, and run the same tests as WebAssembly |
 | `make check` | Run the three above |
@@ -139,8 +141,8 @@ git config core.hooksPath .githooks
 The prose checks need `text-check` and `prose-check`, which are internal
 tools of Blackcat Informatics®. Without them, leave the hook off and run
 `make check`. The [checks workflow](.github/workflows/checks.yml) runs the
-same commands on every pull request, and skips the build if only documents
-change.
+same commands on every pull request, and skips the build if a change
+touches only Markdown at the root, the issue forms or the citation record.
 
 ## Glossary
 
