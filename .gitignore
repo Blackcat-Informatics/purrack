@@ -6,3 +6,7 @@
 __pycache__/
 
 /target/
+
+# Generated RAF skill copies, materialized by trusted setup from raf-skills.ttl.
+/.agents/skills/
+/.claude/skills/
