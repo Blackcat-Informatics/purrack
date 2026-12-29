@@ -887,3 +887,25 @@ fn a_label_hides_a_record_until_every_source_withdraws() {
     );
     assert!(has(&mirror.shown(&all_withdrawn), &shown));
 }
+
+/// The bytes of each revision, as a host would persist them, are read again by a reader
+/// with no state from the first. Each reopened reader agrees with a clean rebuild. The
+/// reopen stays in one process: no shipped program reads these files.
+#[test]
+fn a_fresh_reader_reopens_the_persisted_bytes() {
+    let revisions = three_revisions();
+    let persisted: Vec<Vec<u8>> = revisions
+        .iter()
+        .map(|repo| write_repository(&repo.commit, &repo.blocks, Vec::new()).expect("a file"))
+        .collect();
+    let mut fresh = Mirror::default();
+    for (index, bytes) in persisted.iter().enumerate() {
+        let read = Repository::read(bytes.as_slice(), LIMITS);
+        fresh.advance(index, read).expect("a reopened revision");
+        assert_eq!(
+            fresh.shown(&[]),
+            clean(&revisions[index], &[]),
+            "revision {index}"
+        );
+    }
+}
