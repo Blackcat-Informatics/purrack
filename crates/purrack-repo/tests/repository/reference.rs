@@ -3,10 +3,12 @@
 
 //! A repository that the reference implementation wrote.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use purrack_repo::store::{Blobs, Index, Store};
-use purrack_repo::{BlockMap, Change, Repository, Slice, Tree, write_repository, write_slice};
+use purrack_repo::{
+    BlockMap, Change, Repository, Slice, Tree, write_proof, write_repository, write_slice,
+};
 
 use super::store::{ROOM, graph, rebuilt, segment};
 use super::{LIMITS, Step, blocks_of, read_steps};
@@ -87,6 +89,81 @@ fn a_wrong_statement_about_its_slices_shows() {
             let mut fewer = changes.clone();
             fewer.remove(left_out);
             assert!(read(&fewer).is_err(), "{left_out}");
+        }
+    }
+}
+
+/// A key that no commit of the fixture holds, so each commit also gives one absent proof.
+const ABSENT: &str = "test.purrack.note/zzz-absent";
+
+/// The writer of the independent reader's check of #18, after a GTS reopen. The file grows by
+/// one commit at a time. Before each export the file is read again with empty indexes, and
+/// the repository, the slice and the proofs are written from that reopened store only.
+/// `PURRACK_QUALIFY_DIR` names an empty directory, and the output goes to its `out/`.
+#[test]
+#[ignore = "needs PURRACK_QUALIFY_DIR; writes the inputs of the independent reader for #18"]
+fn qualification_writer_after_a_gts_reopen() {
+    let root = std::path::PathBuf::from(std::env::var_os("PURRACK_QUALIFY_DIR").expect("a dir"));
+    let dir = root.join("out");
+    std::fs::create_dir_all(&dir).expect("a dir");
+    let steps = steps();
+    let first = &steps[0];
+    let read = Repository::read(first.car.as_slice(), LIMITS).expect("a repository");
+    let mut store = Store::new(Index::new(first.did.clone()), Blobs::default(), ROOM);
+    store.add(&read.blocks).expect("room");
+    let mut file = segment(|writer| {
+        let _ = store.checkpoint(&read.commit, writer).expect("a segment");
+    });
+    let mut keys = BTreeSet::new();
+    for (index, step) in steps.iter().enumerate() {
+        let mut changes = Vec::new();
+        let mut extra = Vec::new();
+        if index > 0 {
+            let read = graph(&file).expect("a file");
+            let blobs = Blobs::of(&read).expect("blobs");
+            let found = rebuilt(&blobs, &steps).expect("an index");
+            let head = found.head().expect("a commit").clone();
+            let mut store = Store::new(found, blobs, ROOM);
+            let mut tree = Tree::open(&head.content().data, &store).expect("a tree");
+            let mut new = BlockMap::default();
+            let (made, commit) = step.write(&mut tree, &store, &mut new);
+            assert_eq!(*commit.cid(), step.cid);
+            changes = made;
+            store.add(&new).expect("room");
+            extra = segment(|writer| {
+                let _ = store.checkpoint(&commit, writer).expect("a segment");
+            });
+        }
+        file.extend(extra);
+        // The export reads the file again with empty indexes.
+        let read = graph(&file).expect("a file");
+        let blobs = Blobs::of(&read).expect("blobs");
+        let found = rebuilt(&blobs, &steps).expect("an index");
+        let head = found.head().expect("a commit").clone();
+        assert_eq!(*head.cid(), step.cid);
+        let store = Store::new(found, blobs, ROOM);
+        let car = write_repository(&head, &store, Vec::new()).expect("a repository");
+        std::fs::write(dir.join(format!("{index}.car")), car).expect("a write");
+        if index > 0 {
+            let slice = write_slice(&head, &changes, &store, Vec::new()).expect("a slice");
+            std::fs::write(dir.join(format!("{index}.slice.car")), slice).expect("a write");
+        }
+        keys.extend(step.writes.iter().map(|(path, _)| path.clone()));
+        for key in keys
+            .iter()
+            .map(String::as_str)
+            .chain(std::iter::once(ABSENT))
+        {
+            let tree = Tree::open(&head.content().data, &store).expect("a tree");
+            let present = tree
+                .get(key.as_bytes(), &store)
+                .expect("a lookup")
+                .is_some();
+            let kind = if present { "present" } else { "absent" };
+            let rkey = key.rsplit('/').next().expect("a record key");
+            let proof = write_proof(&head, key.as_bytes(), &store, Vec::new()).expect("a proof");
+            std::fs::write(dir.join(format!("{index}.{rkey}.{kind}.proof")), proof)
+                .expect("a write");
         }
     }
 }
