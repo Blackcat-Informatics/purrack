@@ -42,17 +42,24 @@ impl Member {
 
 impl Container {
     /// Read the listing of the container `url` from the default graph of `dataset`.
+    ///
+    /// The subject of the listing is the URL with or without its query, since
+    /// a relative reference `<>` resolves to the URL with it. The result names
+    /// the URL without the query.
     #[must_use]
     pub fn read(dataset: &RdfDataset, url: &str) -> Self {
+        let bare = url.split_once('?').map_or(url, |(bare, _)| bare);
+        let is_container = |subject: &str| subject == url || subject == bare;
         let quads = || dataset.quad_refs().filter(|quad| quad.g.is_none());
         let mut members = BTreeMap::new();
         let mut misplaced = Vec::new();
         for quad in quads() {
-            if quad.s == TermRef::Iri(url)
-                && quad.p == TermRef::Iri(vocab::CONTAINS)
-                && let TermRef::Iri(member) = quad.o
+            if let (TermRef::Iri(subject), TermRef::Iri(predicate), TermRef::Iri(member)) =
+                (quad.s, quad.p, quad.o)
+                && is_container(subject)
+                && predicate == vocab::CONTAINS
             {
-                if is_directly_below(member, url) {
+                if is_directly_below(member, bare) {
                     members.insert(member, (None, None));
                 } else {
                     misplaced.push(member.to_owned());
@@ -79,7 +86,7 @@ impl Container {
             modified,
         });
         Self {
-            url: url.to_owned(),
+            url: bare.to_owned(),
             members: members.collect(),
             misplaced,
         }

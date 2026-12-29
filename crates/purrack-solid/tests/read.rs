@@ -61,6 +61,32 @@ fn the_walk_up_passes_a_refusal_and_finds_the_storage() {
 }
 
 #[test]
+fn a_webid_with_a_query_document_keeps_its_relative_subject() {
+    with(include_str!("pod/profile-query.json"), |client| {
+        let profile = client.profile(&format!("{POD}profile/card?user=1#me"));
+        assert_eq!(profile.expect("a profile").storages, [POD]);
+    });
+}
+
+#[test]
+fn a_webid_in_another_spelling_finds_its_subject() {
+    with(include_str!("pod/profile-spelling.json"), |client| {
+        let profile = client.profile("https://POD.test:443/cat/profile/card#me");
+        assert_eq!(profile.expect("a profile").storages, [POD]);
+    });
+}
+
+#[test]
+fn userinfo_keeps_its_case_in_the_request() {
+    with(include_str!("pod/userinfo.json"), |client| {
+        let resource = client
+            .get("https://User:PassWord@P.test/x")
+            .expect("a resource");
+        assert_eq!(resource.url(), "https://User:PassWord@p.test/x");
+    });
+}
+
+#[test]
 fn a_bare_origin_is_asked_as_its_root_in_one_spelling() {
     with(include_str!("pod/storage-origin.json"), |client| {
         let storage = client.storage_of("https://ROOT.test");

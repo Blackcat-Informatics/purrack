@@ -117,7 +117,7 @@ impl<E: HttpExchange> Client<E> {
         if !url.ends_with('/') {
             return Err(ReadError::NotContainer { url });
         }
-        Ok(Container::read(&*resource.dataset()?, &url))
+        Ok(Container::read(&*resource.dataset()?, resource.url()))
     }
 
     /// Read a type index, whose URL the [`Profile`] gives.
@@ -182,15 +182,21 @@ fn http_url(url: &str) -> Result<Iri, ReadError> {
 /// scheme and host, no default port, escaped dots read as dots, dot segments
 /// removed, a root path for an origin, and no fragment. `None` if the text is
 /// not an absolute URL of HTTP or HTTPS.
-fn canonical(url: &str) -> Option<String> {
+pub(crate) fn canonical(url: &str) -> Option<String> {
     let iri = parse_uri(url).ok()?;
     let scheme = iri.scheme()?.to_ascii_lowercase();
     if scheme != "http" && scheme != "https" {
         return None;
     }
-    let authority = iri.authority()?.to_ascii_lowercase();
+    let authority = iri.authority()?;
+    // Only the host is case-insensitive; the userinfo is kept as written.
+    let (userinfo, host) = match authority.rsplit_once('@') {
+        Some((user, host)) => (format!("{user}@"), host),
+        None => (String::new(), authority),
+    };
+    let host = host.to_ascii_lowercase();
     let default_port = if scheme == "https" { ":443" } else { ":80" };
-    let host = authority.strip_suffix(default_port).unwrap_or(&authority);
+    let host = host.strip_suffix(default_port).unwrap_or(&host);
     if host.is_empty() {
         return None;
     }
@@ -199,7 +205,7 @@ fn canonical(url: &str) -> Option<String> {
         .query()
         .map_or_else(String::new, |query| format!("?{query}"));
     Some(format!(
-        "{scheme}://{host}{}{query}",
+        "{scheme}://{userinfo}{host}{}{query}",
         remove_dot_segments(&path)
     ))
 }

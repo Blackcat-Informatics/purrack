@@ -38,6 +38,7 @@ impl Profile {
     /// Read what the default graph of `dataset` says about `webid`.
     #[must_use]
     pub fn read(dataset: &RdfDataset, webid: &str) -> Self {
+        let webid = identity(webid);
         let mut profile = Self::default();
         for quad in dataset.quad_refs().filter(|quad| quad.g.is_none()) {
             let (TermRef::Iri(subject), TermRef::Iri(predicate), TermRef::Iri(object)) =
@@ -45,7 +46,7 @@ impl Profile {
             else {
                 continue;
             };
-            if subject != webid {
+            if identity(subject) != webid {
                 continue;
             }
             let list = match predicate {
@@ -62,5 +63,19 @@ impl Profile {
             list.push(object.to_owned());
         }
         profile
+    }
+}
+
+/// The spelling in which a WebID or subject is compared: the document is in the
+/// spelling of the client, and the fragment is kept as written.
+fn identity(text: &str) -> String {
+    let (document, fragment) = match text.split_once('#') {
+        Some((document, fragment)) => (document, Some(fragment)),
+        None => (text, None),
+    };
+    let document = crate::client::canonical(document).unwrap_or_else(|| document.to_owned());
+    match fragment {
+        Some(fragment) => format!("{document}#{fragment}"),
+        None => document,
     }
 }
