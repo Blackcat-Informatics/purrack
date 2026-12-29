@@ -6,8 +6,9 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use purrack_atproto::{Cid, Codec, Did};
+use purrack_atproto::{Cid, Codec, Data, Did, Object};
 use purrack_repo::store::{Blobs, Index, Pinned, Store, StoreError};
+use purrack_repo::tree::depth;
 use purrack_repo::{
     BlockMap, Blocks as _, Commit, Proof, Repository, Tree, TreeError, write_proof,
     write_repository,
@@ -459,4 +460,82 @@ fn bytes_that_do_not_have_both_names_are_absent() {
     assert!(store(&bytes).block(&top).is_some());
     bytes[5] ^= 1;
     assert!(store(&bytes).block(&top).is_none());
+}
+
+/// A key with the given layer, which begins with the letter.
+fn key_at(layer: u8, letter: char) -> Vec<u8> {
+    (0..1_000_000)
+        .map(|number| format!("test.cat.note/{letter}{number}").into_bytes())
+        .find(|key| depth(key) == layer)
+        .expect("a key")
+}
+
+/// A node with the given left subtree and entries, each with its record and subtree.
+fn raw_node(
+    blocks: &mut BlockMap,
+    left: Option<Cid>,
+    entries: &[(&[u8], Cid, Option<Cid>)],
+) -> Cid {
+    let link = |cid: Option<Cid>| cid.map_or(Data::Null, Data::Link);
+    let items = entries.iter().map(|(key, record, right)| {
+        let fields = [
+            ("p", Data::Integer(0)),
+            ("k", Data::Bytes(key.to_vec())),
+            ("v", Data::Link(*record)),
+            ("t", link(*right)),
+        ];
+        let fields = fields.map(|(name, value)| (name.to_owned(), value));
+        Data::Object(Object::new(fields.into()).expect("an entry"))
+    });
+    let fields = vec![
+        ("l".to_owned(), link(left)),
+        ("e".to_owned(), Data::Array(items.collect())),
+    ];
+    let bytes = Object::new(fields).expect("a node").to_drisl();
+    blocks.insert(Codec::Drisl, bytes)
+}
+
+#[test]
+fn a_known_subtree_that_leaves_its_bounds_is_refused() {
+    let [first, _] = steps();
+    let mut blocks = BlockMap::default();
+    let record = blocks.insert(Codec::Drisl, vec![0xA0]);
+    let (low, middle, high) = (key_at(0, 'a'), key_at(1, 'm'), key_at(2, 'c'));
+    // The node `middle` has a left subtree of `low`, which is below `high`.
+    let inner = raw_node(&mut blocks, None, &[(&low, record, None)]);
+    let known = raw_node(&mut blocks, Some(inner), &[(&middle, record, None)]);
+    let mut store = Store::new(Index::new(first.did.clone()), Blobs::default(), ROOM);
+    store.add(&blocks).expect("room");
+    let mut first_commit = first.read().commit.content().clone();
+    first_commit.data = known;
+    let first_commit = first_commit.sign(first.signature).expect("a commit");
+    let mut checkpoint = None;
+    let file = segment(|writer| {
+        checkpoint = store.checkpoint(&first_commit, writer).ok();
+    });
+    let read_back = graph(&file).expect("a file");
+    let blobs = Blobs::of(&read_back).expect("blobs");
+    store
+        .published(checkpoint.expect("a checkpoint"), blobs)
+        .expect("the store that made it");
+
+    // A new root with `high` above the known node moves `low` to the right of `high`.
+    let mut next_blocks = BlockMap::default();
+    let root = raw_node(&mut next_blocks, None, &[(&high, record, Some(known))]);
+    let mut next = first.read().commit.content().clone();
+    next.data = root;
+    next.rev = "3mzzzzzzzzzz2".parse().expect("a TID");
+    let next = next.sign(first.signature).expect("a commit");
+    store.add(&next_blocks).expect("room");
+    let mut writer = SegmentWriter::new(Vec::new()).expect("a segment");
+    assert!(matches!(
+        store.checkpoint(&next, &mut writer),
+        Err(StoreError::Tree(TreeError::Invalid(cid))) if cid == inner
+    ));
+    assert_eq!(
+        writer.into_inner(),
+        SegmentWriter::new(Vec::new())
+            .expect("a segment")
+            .into_inner()
+    );
 }

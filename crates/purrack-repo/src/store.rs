@@ -93,7 +93,7 @@ pub enum StoreError {
     Incomplete,
     /// The file has frames after its last commit.
     Uncommitted,
-    /// A blob with the label of a head is no commit.
+    /// The bytes of a head do not read back as a commit.
     Commit(CommitError),
     /// The account did not sign its newest commit.
     Refused,
@@ -119,7 +119,7 @@ impl fmt::Display for StoreError {
         match self {
             Self::Incomplete => f.write_str("the GTS file was not read as a whole"),
             Self::Uncommitted => f.write_str("the GTS file has frames after its last commit"),
-            Self::Commit(_) => f.write_str("the file names a head that is no commit"),
+            Self::Commit(_) => f.write_str("the bytes of a head are no valid commit"),
             Self::Refused => f.write_str("the account did not sign its newest commit"),
             Self::Fork => f.write_str("the account has two commits of one revision"),
             Self::Tree(_) => f.write_str("the tree of the commit is not valid"),
@@ -367,9 +367,10 @@ impl<S: Pinned> Store<S> {
     /// commit.
     ///
     /// # Errors
-    /// [`StoreError`] if `head` belongs to another account or does not follow the
-    /// last commit, if this store lacks a node or a record that `head` reaches, or if
-    /// the writer fails. A record whose identifier has another codec than DRISL counts
+    /// [`StoreError`] if the bytes of `head` do not read back as a commit, if it belongs
+    /// to another account or does not follow the last commit, if its tree is not valid,
+    /// if this store lacks a node or a record that `head` reaches, or if the writer
+    /// fails. A record whose identifier has another codec than DRISL counts
     /// as lacking. Only a failure of the writer comes after the first block.
     pub fn checkpoint<W: Write>(
         &self,
@@ -434,12 +435,16 @@ impl<S: Pinned> Store<S> {
     /// commit does not reach, such as a node of an intermediate tree. Blocks that were
     /// added later stay.
     ///
+    /// Give a checkpoint only to the store that made it. Another store with the same
+    /// head is not told apart, and it can lack the pins of blocks that this one kept.
+    ///
     /// # Errors
-    /// [`StoreError`] if the checkpoint belongs to another account or does not follow
-    /// the last commit. The store then stays as it was.
+    /// [`StoreError`] if the checkpoint belongs to another account, does not follow the
+    /// last commit, or was made when the store had another head. The store then stays
+    /// as it was.
     pub fn published(&mut self, checkpoint: Checkpoint, source: S) -> Result<(), StoreError> {
         self.follows(&checkpoint.head)?;
-        // Only the store that made the checkpoint knows every block below its head.
+        // The checkpoint left out the blocks that were known below that head.
         if checkpoint.after != self.index.head().map(|last| *last.cid()) {
             return Err(StoreError::Revision);
         }

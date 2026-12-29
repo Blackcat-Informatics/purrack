@@ -10,7 +10,7 @@ use std::sync::Arc;
 use purrack_atproto::Cid;
 
 use super::node::{Bounds, Child};
-use super::{Tree, TreeError};
+use super::{Edit, Tree, TreeError};
 use crate::blocks::Blocks;
 
 type Key = Arc<[u8]>;
@@ -207,20 +207,43 @@ impl Tree {
         let mut parts = Parts::default();
         let mut rest = Entries::new(self, &[], blocks);
         loop {
-            if let Some((_, cid)) = rest.subtree() {
-                let cid = cid.ok_or(TreeError::Unsaved)?;
-                let after = rest.items.len().saturating_sub(1);
-                rest.open()?;
-                if known(&cid) {
-                    rest.items.truncate(after);
-                } else {
-                    parts.nodes.insert(cid);
+            match rest.items.last() {
+                Some(Item::Subtree {
+                    child,
+                    layer,
+                    low,
+                    high,
+                }) => {
+                    let cid = child.cid().ok_or(TreeError::Unsaved)?;
+                    if known(&cid) {
+                        // Its records are held already. Its keys must still lie
+                        // within the bounds that this tree gives it, which only the
+                        // two edges of the subtree can show.
+                        let bounds = Bounds {
+                            low: low.as_deref(),
+                            high: high.as_deref(),
+                        };
+                        // The parent of a subtree is one layer above it.
+                        let parent = layer.saturating_add(1);
+                        let edit = Edit {
+                            blocks,
+                            key: &[],
+                            layer: 0,
+                        };
+                        edit.check_edge(parent, child, bounds, false)?;
+                        edit.check_edge(parent, child, bounds, true)?;
+                        rest.items.pop();
+                    } else {
+                        rest.open()?;
+                        parts.nodes.insert(cid);
+                    }
                 }
-            } else if let Some((_, record)) = rest.record() {
-                rest.items.pop();
-                parts.records.insert(record);
-            } else {
-                return Ok(parts);
+                Some(Item::Record(..)) => {
+                    if let Some(Item::Record(_, record)) = rest.items.pop() {
+                        parts.records.insert(record);
+                    }
+                }
+                None => return Ok(parts),
             }
         }
     }
