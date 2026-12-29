@@ -407,11 +407,12 @@ impl Edit<'_> {
         }
     }
 
-    /// Check that a subtree of a node at `layer` keeps to its side of the key.
+    /// Check that one edge of a subtree of a node at `layer` keeps to `bounds`: the
+    /// `last` slots of its nodes against the upper bound, or else the first ones
+    /// against the lower bound.
     ///
-    /// Without the key, nothing would show that a tree had put it on the wrong
-    /// side. Only the nodes next to the key can tell: at the `last` slots if the
-    /// subtree is before the key, or else at the first ones.
+    /// Only the nodes on an edge can show that a subtree leaves that bound. No key
+    /// or layer of `self` is read.
     fn check_edge(
         &self,
         mut layer: u8,

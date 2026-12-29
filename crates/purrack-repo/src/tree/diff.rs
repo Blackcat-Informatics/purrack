@@ -197,8 +197,8 @@ impl Tree {
     }
 
     /// The nodes and the records of this tree apart, without the subtrees whose top
-    /// node `known` accepts. The top node of such a subtree is still checked at its
-    /// place. No record is read.
+    /// node `known` accepts. The nodes on both edges of such a subtree are still
+    /// checked against the bounds of its place. No record is read.
     pub(crate) fn parts(
         &self,
         blocks: &dyn Blocks,

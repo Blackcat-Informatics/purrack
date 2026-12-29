@@ -498,44 +498,57 @@ fn raw_node(
 #[test]
 fn a_known_subtree_that_leaves_its_bounds_is_refused() {
     let [first, _] = steps();
-    let mut blocks = BlockMap::default();
-    let record = blocks.insert(Codec::Drisl, vec![0xA0]);
-    let (low, middle, high) = (key_at(0, 'a'), key_at(1, 'm'), key_at(2, 'c'));
-    // The node `middle` has a left subtree of `low`, which is below `high`.
-    let inner = raw_node(&mut blocks, None, &[(&low, record, None)]);
-    let known = raw_node(&mut blocks, Some(inner), &[(&middle, record, None)]);
-    let mut store = Store::new(Index::new(first.did.clone()), Blobs::default(), ROOM);
-    store.add(&blocks).expect("room");
-    let mut first_commit = first.read().commit.content().clone();
-    first_commit.data = known;
-    let first_commit = first_commit.sign(first.signature).expect("a commit");
-    let mut checkpoint = None;
-    let file = segment(|writer| {
-        checkpoint = store.checkpoint(&first_commit, writer).ok();
-    });
-    let read_back = graph(&file).expect("a file");
-    let blobs = Blobs::of(&read_back).expect("blobs");
-    store
-        .published(checkpoint.expect("a checkpoint"), blobs)
-        .expect("the store that made it");
+    // The subtree of `middle` that holds `deep` is before it, and then after it. In a
+    // new place under `high`, the top node still fits and `deep` does not.
+    for (deep, middle, high, before) in [('a', 'm', 'c', true), ('x', 'c', 'm', false)] {
+        let mut blocks = BlockMap::default();
+        let record = blocks.insert(Codec::Drisl, vec![0xA0]);
+        let (deep, middle, high) = (key_at(0, deep), key_at(1, middle), key_at(2, high));
+        let inner = raw_node(&mut blocks, None, &[(&deep, record, None)]);
+        let (left, right) = if before {
+            (Some(inner), None)
+        } else {
+            (None, Some(inner))
+        };
+        let known = raw_node(&mut blocks, left, &[(&middle, record, right)]);
+        let mut store = Store::new(Index::new(first.did.clone()), Blobs::default(), ROOM);
+        store.add(&blocks).expect("room");
+        let mut first_commit = first.read().commit.content().clone();
+        first_commit.data = known;
+        let first_commit = first_commit.sign(first.signature).expect("a commit");
+        let mut checkpoint = None;
+        let file = segment(|writer| {
+            checkpoint = store.checkpoint(&first_commit, writer).ok();
+        });
+        let read_back = graph(&file).expect("a file");
+        let blobs = Blobs::of(&read_back).expect("blobs");
+        store
+            .published(checkpoint.expect("a checkpoint"), blobs)
+            .expect("the store that made it");
 
-    // A new root with `high` above the known node moves `low` to the right of `high`.
-    let mut next_blocks = BlockMap::default();
-    let root = raw_node(&mut next_blocks, None, &[(&high, record, Some(known))]);
-    let mut next = first.read().commit.content().clone();
-    next.data = root;
-    next.rev = "3mzzzzzzzzzz2".parse().expect("a TID");
-    let next = next.sign(first.signature).expect("a commit");
-    store.add(&next_blocks).expect("room");
-    let mut writer = SegmentWriter::new(Vec::new()).expect("a segment");
-    assert!(matches!(
-        store.checkpoint(&next, &mut writer),
-        Err(StoreError::Tree(TreeError::Invalid(cid))) if cid == inner
-    ));
-    assert_eq!(
-        writer.into_inner(),
-        SegmentWriter::new(Vec::new())
-            .expect("a segment")
-            .into_inner()
-    );
+        // The known node goes to the other side of `high` from `deep`.
+        let mut next_blocks = BlockMap::default();
+        let (left, right) = if before {
+            (None, Some(known))
+        } else {
+            (Some(known), None)
+        };
+        let root = raw_node(&mut next_blocks, left, &[(&high, record, right)]);
+        let mut next = first.read().commit.content().clone();
+        next.data = root;
+        next.rev = "3mzzzzzzzzzz2".parse().expect("a TID");
+        let next = next.sign(first.signature).expect("a commit");
+        store.add(&next_blocks).expect("room");
+        let mut writer = SegmentWriter::new(Vec::new()).expect("a segment");
+        assert!(matches!(
+            store.checkpoint(&next, &mut writer),
+            Err(StoreError::Tree(TreeError::Invalid(cid))) if cid == inner
+        ));
+        assert_eq!(
+            writer.into_inner(),
+            SegmentWriter::new(Vec::new())
+                .expect("a segment")
+                .into_inner()
+        );
+    }
 }
