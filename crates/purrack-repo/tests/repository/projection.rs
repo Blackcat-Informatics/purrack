@@ -909,3 +909,72 @@ fn a_fresh_reader_reopens_the_persisted_bytes() {
         );
     }
 }
+
+/// The writer of the external qualification. The shell runs it with
+/// `PURRACK_QUALIFY_DIR` set to an empty directory, before the reader runs as a separate
+/// process. It writes the last revision, a revision that omits one applicable record, and
+/// the digest and paths that the reader checks.
+#[test]
+#[ignore = "run by the shell, as the writer of the clean-process qualification"]
+fn qualification_writer() {
+    let dir = std::path::PathBuf::from(std::env::var_os("PURRACK_QUALIFY_DIR").expect("a dir"));
+    let revisions = three_revisions();
+    let last = &revisions[2];
+    let file = write_repository(&last.commit, &last.blocks, Vec::new()).expect("a file");
+    std::fs::write(dir.join("rev.car"), file).expect("a write");
+    let omitted = repository(&[(
+        "test.cat.note/1",
+        r#"{"$type": "test.cat.note", "text": "Purr, again."}"#,
+    )]);
+    let file = write_repository(&omitted.commit, &omitted.blocks, Vec::new()).expect("a file");
+    std::fs::write(dir.join("omitted.car"), file).expect("a write");
+    let digest = hex(stored(&last.project(&TERMS).expect("a projection"), |_| ()).1);
+    let mut expected = digest;
+    expected.push('\n');
+    for view in last.records().expect("records") {
+        expected.push_str(&view.path);
+        expected.push('\n');
+    }
+    std::fs::write(dir.join("expected.txt"), expected).expect("a write");
+}
+
+/// The reader of the external qualification. The shell runs it as its own process, with
+/// `PURRACK_QUALIFY_DIR` and `PURRACK_QUALIFY_FILE` naming the writer's output. It reads
+/// nothing else, so no state of the writer crosses to it.
+#[test]
+#[ignore = "run by the shell, as the reader of the clean-process qualification"]
+fn qualification_reader() {
+    let dir = std::path::PathBuf::from(std::env::var_os("PURRACK_QUALIFY_DIR").expect("a dir"));
+    let name = std::env::var("PURRACK_QUALIFY_FILE").expect("a file");
+    let bytes = std::fs::read(dir.join(name)).expect("a read");
+    let expected = std::fs::read_to_string(dir.join("expected.txt")).expect("a read");
+    let mut lines = expected.lines();
+    let digest = lines.next().expect("a digest");
+    let paths: BTreeSet<&str> = lines.collect();
+    let repo = Repository::read(bytes.as_slice(), LIMITS).expect("a repository");
+    let fold = repo.project(&TERMS).expect("a projection");
+    // Coverage first: every applicable record of the expected set is in the dataset, and no
+    // other. An omitted record is reported here, before the digest is compared.
+    let held: BTreeSet<String> = triples(&fold)
+        .into_iter()
+        .filter(|line| line.1 == TERMS.path)
+        .map(|line| line.2.trim_end_matches(&format!("^^{STRING}")).to_owned())
+        .collect();
+    let held: BTreeSet<&str> = held.iter().map(String::as_str).collect();
+    assert_eq!(held, paths, "every applicable record is covered");
+    assert_eq!(
+        hex(stored(&fold, |_| ()).1),
+        digest,
+        "the digest of the clean rebuild"
+    );
+}
+
+/// The lowercase hexadecimal spelling of a digest.
+fn hex(digest: [u8; 32]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for byte in digest {
+        write!(out, "{byte:02x}").expect("a digit");
+    }
+    out
+}
