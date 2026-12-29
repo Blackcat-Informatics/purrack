@@ -87,6 +87,25 @@ fn userinfo_keeps_its_case_in_the_request() {
 }
 
 #[test]
+fn a_storage_named_only_in_a_named_graph_is_not_a_claim_of_the_profile() {
+    with(include_str!("pod/named-graph.json"), |client| {
+        let profile = client.profile(&format!("{POD}profile/named#me"));
+        assert_eq!(profile.expect("a profile").storages, Vec::<String>::new());
+    });
+}
+
+#[test]
+fn a_walk_gives_up_after_its_limit_of_requests() {
+    with(include_str!("pod/walk-limit.json"), |client| {
+        let url = "https://deep.test/s0/s1/s2/s3/s4/s5/s6/s7/s8/s9/s10/s11/s12/s13/s14/s15/s16/s17/s18/s19/s20/s21/s22/s23/s24/s25/s26/s27/s28/s29/s30/s31/s32/s33/s34/s35/s36/s37/s38/s39/x";
+        assert!(matches!(
+            client.storage_of(url),
+            Err(ReadError::WalkLimit { limit: 32, .. })
+        ));
+    });
+}
+
+#[test]
 fn a_bare_origin_is_asked_as_its_root_in_one_spelling() {
     with(include_str!("pod/storage-origin.json"), |client| {
         let storage = client.storage_of("https://ROOT.test");

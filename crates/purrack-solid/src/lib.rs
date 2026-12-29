@@ -13,7 +13,7 @@ mod type_index;
 mod vocab;
 
 pub use access::{AccessMode, WacAllow, wac_allow};
-pub use client::Client;
+pub use client::{Client, MAX_WALK_REQUESTS};
 pub use container::{Container, Member};
 pub use error::ReadError;
 pub use profile::Profile;

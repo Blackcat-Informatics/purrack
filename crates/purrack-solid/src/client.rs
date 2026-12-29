@@ -16,6 +16,10 @@ use crate::type_index::TypeIndex;
 const RDF: &str = "text/turtle, application/ld+json";
 const ANY: &str = "*/*";
 
+/// The most requests that [`Client::storage_of`] sends for one URL. A storage is
+/// found within the depth of the path, so a longer path gives up.
+pub const MAX_WALK_REQUESTS: usize = 32;
+
 /// Reads pods through the HTTP exchange of the host. Each request is a `GET`
 /// without credentials.
 #[derive(Clone, Debug)]
@@ -82,13 +86,15 @@ impl<E: HttpExchange> Client<E> {
     /// # Errors
     /// [`ReadError::Status`] if no storage was found and a resource on the way
     /// refused to answer, because that one may be the storage. Any other
-    /// [`ReadError`] if the host gave no outcome.
+    /// [`ReadError`] if the host gave no outcome, and [`ReadError::WalkLimit`] if
+    /// the walk would send more than [`MAX_WALK_REQUESTS`] requests.
     pub fn storage_of(&self, url: &str) -> Result<Option<String>, ReadError> {
         let first = self.send(&http_url(url)?, ANY)?;
         let start = without_query(first.iri());
         let mut refusal = None;
         let mut resource = first;
         let mut path = start.clone();
+        let mut requests = 1;
         loop {
             let here = without_query(resource.iri());
             // A redirect can lead to a storage that does not hold the resource.
@@ -101,6 +107,13 @@ impl<E: HttpExchange> Client<E> {
             let Some(parent) = parent(&path) else {
                 return refusal.map_or(Ok(None), Err);
             };
+            if requests == MAX_WALK_REQUESTS {
+                return Err(ReadError::WalkLimit {
+                    url: start,
+                    limit: MAX_WALK_REQUESTS,
+                });
+            }
+            requests += 1;
             path.truncate(parent);
             resource = self.send(&http_url(&path)?, ANY)?;
         }

@@ -62,6 +62,13 @@ pub enum ReadError {
         /// The fault in it.
         error: IriError,
     },
+    /// The walk to the storage would take more requests than the limit allows.
+    WalkLimit {
+        /// The URL whose storage was sought.
+        url: String,
+        /// The limit, in requests.
+        limit: usize,
+    },
     /// The path of the URL does not end in a slash, so it names no container.
     NotContainer {
         /// The URL that answered.
@@ -107,6 +114,9 @@ impl fmt::Display for ReadError {
                 write!(f, "the link target {target:?} does not resolve: {error}")
             }
             Self::NotContainer { url } => write!(f, "<{url}> does not end in a slash"),
+            Self::WalkLimit { url, limit } => {
+                write!(f, "no storage of <{url}> within {limit} requests")
+            }
         }
     }
 }
