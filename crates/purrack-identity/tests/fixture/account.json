@@ -1,0 +1,431 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "note": "Synthetic data. The keys follow from public seeds and protect nothing.",
+  "did": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+  "start": 1767225600000,
+  "entries": [
+    {
+      "event": "The owner creates the account at the old host.",
+      "signer": "did:key:zDnaeqri9Cinz35kDY5WRnAUPd459HJ4ng7wn7ommF8xB1EuZ",
+      "signature": "05db645bb5a94edcf94115c8e4e348b8454fe94eacbed2d1d67f7bcb638c56476b1dbc82ae4938c452af7c7268392fdad71e4d94419a6e34feebee8f53da4ed8",
+      "messageSha256": "ffb2c84a5443e3be77c8874eabfe5f58ccfb10abeca1fefd93a6203cd2cf0cdd",
+      "document": {
+        "@context": [
+          "https://www.w3.org/ns/did/v1",
+          "https://w3id.org/security/multikey/v1"
+        ],
+        "id": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+        "alsoKnownAs": [
+          "at://tom.test"
+        ],
+        "verificationMethod": [
+          {
+            "id": "did:plc:ytmrz5w4znqbleynrxtusa2o#atproto",
+            "type": "Multikey",
+            "controller": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+            "publicKeyMultibase": "zQ3shNo9Emas5hRy3RnSXtryFMs1KtGboVphSBqBcsokcoFZF"
+          },
+          {
+            "id": "did:plc:ytmrz5w4znqbleynrxtusa2o#atproto_kem",
+            "type": "Multikey",
+            "controller": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+            "publicKeyMultibase": "zDnaeewQ76ghVLE9tsMNYVSt29zgXv66SyBaBgmZpaUHaLHJG"
+          }
+        ],
+        "service": [
+          {
+            "id": "#atproto_pds",
+            "type": "AtprotoPersonalDataServer",
+            "serviceEndpoint": "https://old.test"
+          }
+        ]
+      },
+      "log": {
+        "did": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+        "operation": {
+          "type": "plc_operation",
+          "rotationKeys": [
+            "did:key:zDnaeqri9Cinz35kDY5WRnAUPd459HJ4ng7wn7ommF8xB1EuZ",
+            "did:key:zQ3shXFzsLb1F3bUxpJDTniKzad9E4ZP5nNLvmeXvpjtVGncR"
+          ],
+          "verificationMethods": {
+            "atproto": "did:key:zQ3shNo9Emas5hRy3RnSXtryFMs1KtGboVphSBqBcsokcoFZF",
+            "atproto_kem": "did:key:zDnaeewQ76ghVLE9tsMNYVSt29zgXv66SyBaBgmZpaUHaLHJG"
+          },
+          "alsoKnownAs": [
+            "at://tom.test"
+          ],
+          "services": {
+            "atproto_pds": {
+              "type": "AtprotoPersonalDataServer",
+              "endpoint": "https://old.test"
+            }
+          },
+          "prev": null,
+          "sig": "BdtkW7WpTtz5QRXI5ONIuEVP6U6svtLR1n97y2OMVkdrHbyCrkk4xFKvfHJoOS_a1x5NlEGabjT-6-6PU9pO2A"
+        },
+        "cid": "bafyreige3eopnxglmakzgdmn45eqgtv3auqjxgtzzwxickvvzbcey3gq7i",
+        "nullified": false,
+        "createdAt": "2026-01-01T00:00:00.000Z"
+      }
+    },
+    {
+      "event": "The owner moves the account to the new host.",
+      "signer": "did:key:zDnaeqri9Cinz35kDY5WRnAUPd459HJ4ng7wn7ommF8xB1EuZ",
+      "signature": "ef2ff36841ed333b805bc70850ad74de55da34b93da930efea8d54112971366038db64c6afeae0f8accbd531d252f2b210368d8d39ba5e2e4ae476a9b789d229",
+      "messageSha256": "94a2a3364220d1ef31b634ca15d96a04e0c6f21677dee94f48090f59e35326d1",
+      "document": {
+        "@context": [
+          "https://www.w3.org/ns/did/v1",
+          "https://w3id.org/security/multikey/v1"
+        ],
+        "id": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+        "alsoKnownAs": [
+          "at://tom.test"
+        ],
+        "verificationMethod": [
+          {
+            "id": "did:plc:ytmrz5w4znqbleynrxtusa2o#atproto",
+            "type": "Multikey",
+            "controller": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+            "publicKeyMultibase": "zDnaekRmPeDK24YPk3XEDb8Zqz55n9XgDsvxhfbsyeoNXSTgG"
+          },
+          {
+            "id": "did:plc:ytmrz5w4znqbleynrxtusa2o#atproto_kem",
+            "type": "Multikey",
+            "controller": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+            "publicKeyMultibase": "zDnaeewQ76ghVLE9tsMNYVSt29zgXv66SyBaBgmZpaUHaLHJG"
+          }
+        ],
+        "service": [
+          {
+            "id": "#atproto_pds",
+            "type": "AtprotoPersonalDataServer",
+            "serviceEndpoint": "https://new.test"
+          }
+        ]
+      },
+      "log": {
+        "did": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+        "operation": {
+          "type": "plc_operation",
+          "rotationKeys": [
+            "did:key:zDnaeqri9Cinz35kDY5WRnAUPd459HJ4ng7wn7ommF8xB1EuZ",
+            "did:key:zQ3shpoApX7nosELNfddCAnMzoWFqWjo82czQU8PZa6SE8bAu"
+          ],
+          "verificationMethods": {
+            "atproto": "did:key:zDnaekRmPeDK24YPk3XEDb8Zqz55n9XgDsvxhfbsyeoNXSTgG",
+            "atproto_kem": "did:key:zDnaeewQ76ghVLE9tsMNYVSt29zgXv66SyBaBgmZpaUHaLHJG"
+          },
+          "alsoKnownAs": [
+            "at://tom.test"
+          ],
+          "services": {
+            "atproto_pds": {
+              "type": "AtprotoPersonalDataServer",
+              "endpoint": "https://new.test"
+            }
+          },
+          "prev": "bafyreige3eopnxglmakzgdmn45eqgtv3auqjxgtzzwxickvvzbcey3gq7i",
+          "sig": "7y_zaEHtMzuAW8cIUK103lXaNLk9qTDv6o1UESlxNmA422TGr-rg-KzL1THSUvKyEDaNjTm6Xi5K5Hapt4nSKQ"
+        },
+        "cid": "bafyreifx7rxzbxg2n5eximw4cpsgfkbhvl45a63fxwcgpokerdszobptre",
+        "nullified": false,
+        "createdAt": "2026-01-05T04:00:00.000Z"
+      }
+    },
+    {
+      "event": "The new host changes the handle on request.",
+      "signer": "did:key:zQ3shpoApX7nosELNfddCAnMzoWFqWjo82czQU8PZa6SE8bAu",
+      "signature": "be64bd42fe24c5e2a05ebdeb8082cb8c54e9f12406efa5619dd58081c1335268124ca0c92380973c69eebb761c036d039c49339660c31e96c3fdbea4b7422fcc",
+      "messageSha256": "ba2f8425effa7ef8f887274aa39b56a4213b2e6f64c7dab1f7182bdb98006fe7",
+      "document": {
+        "@context": [
+          "https://www.w3.org/ns/did/v1",
+          "https://w3id.org/security/multikey/v1"
+        ],
+        "id": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+        "alsoKnownAs": [
+          "at://kit.test"
+        ],
+        "verificationMethod": [
+          {
+            "id": "did:plc:ytmrz5w4znqbleynrxtusa2o#atproto",
+            "type": "Multikey",
+            "controller": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+            "publicKeyMultibase": "zDnaekRmPeDK24YPk3XEDb8Zqz55n9XgDsvxhfbsyeoNXSTgG"
+          },
+          {
+            "id": "did:plc:ytmrz5w4znqbleynrxtusa2o#atproto_kem",
+            "type": "Multikey",
+            "controller": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+            "publicKeyMultibase": "zDnaeewQ76ghVLE9tsMNYVSt29zgXv66SyBaBgmZpaUHaLHJG"
+          }
+        ],
+        "service": [
+          {
+            "id": "#atproto_pds",
+            "type": "AtprotoPersonalDataServer",
+            "serviceEndpoint": "https://new.test"
+          }
+        ]
+      },
+      "log": {
+        "did": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+        "operation": {
+          "type": "plc_operation",
+          "rotationKeys": [
+            "did:key:zDnaeqri9Cinz35kDY5WRnAUPd459HJ4ng7wn7ommF8xB1EuZ",
+            "did:key:zQ3shpoApX7nosELNfddCAnMzoWFqWjo82czQU8PZa6SE8bAu"
+          ],
+          "verificationMethods": {
+            "atproto": "did:key:zDnaekRmPeDK24YPk3XEDb8Zqz55n9XgDsvxhfbsyeoNXSTgG",
+            "atproto_kem": "did:key:zDnaeewQ76ghVLE9tsMNYVSt29zgXv66SyBaBgmZpaUHaLHJG"
+          },
+          "alsoKnownAs": [
+            "at://kit.test"
+          ],
+          "services": {
+            "atproto_pds": {
+              "type": "AtprotoPersonalDataServer",
+              "endpoint": "https://new.test"
+            }
+          },
+          "prev": "bafyreifx7rxzbxg2n5eximw4cpsgfkbhvl45a63fxwcgpokerdszobptre",
+          "sig": "vmS9Qv4kxeKgXr3rgILLjFTp8SQG76VhndWAgcEzUmgSTKDJI4CXPGnuu3YcA20DnEkzlmDDHpbD_b6kt0IvzA"
+        },
+        "cid": "bafyreianqhlzh7v6fcikv36nnzc5emlok6ccqf2foeviwn3eidmswfkv3u",
+        "nullified": false,
+        "createdAt": "2026-01-09T08:00:00.000Z"
+      }
+    },
+    {
+      "event": "The new host shuts the owner out.",
+      "signer": "did:key:zQ3shpoApX7nosELNfddCAnMzoWFqWjo82czQU8PZa6SE8bAu",
+      "signature": "e9ba933cfbbafee6cc7d2ae8a9dd579ef9613e1f6afe66471e50ebef677ec34205b25e0c33734a688080f67f1a7f5b8b70ea02c2d5f8ac006bd0ef35406f960a",
+      "messageSha256": "4f317b9a1e94ff212d3ea2bc19af73f61724617e82713ee7cf151ad6751a704e",
+      "document": {
+        "@context": [
+          "https://www.w3.org/ns/did/v1",
+          "https://w3id.org/security/multikey/v1"
+        ],
+        "id": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+        "alsoKnownAs": [
+          "at://kit.test"
+        ],
+        "verificationMethod": [
+          {
+            "id": "did:plc:ytmrz5w4znqbleynrxtusa2o#atproto",
+            "type": "Multikey",
+            "controller": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+            "publicKeyMultibase": "zDnaekRmPeDK24YPk3XEDb8Zqz55n9XgDsvxhfbsyeoNXSTgG"
+          },
+          {
+            "id": "did:plc:ytmrz5w4znqbleynrxtusa2o#atproto_kem",
+            "type": "Multikey",
+            "controller": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+            "publicKeyMultibase": "zDnaeewQ76ghVLE9tsMNYVSt29zgXv66SyBaBgmZpaUHaLHJG"
+          }
+        ],
+        "service": [
+          {
+            "id": "#atproto_pds",
+            "type": "AtprotoPersonalDataServer",
+            "serviceEndpoint": "https://bad.test"
+          }
+        ]
+      },
+      "log": {
+        "did": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+        "operation": {
+          "type": "plc_operation",
+          "rotationKeys": [
+            "did:key:zQ3shpoApX7nosELNfddCAnMzoWFqWjo82czQU8PZa6SE8bAu"
+          ],
+          "verificationMethods": {
+            "atproto": "did:key:zDnaekRmPeDK24YPk3XEDb8Zqz55n9XgDsvxhfbsyeoNXSTgG",
+            "atproto_kem": "did:key:zDnaeewQ76ghVLE9tsMNYVSt29zgXv66SyBaBgmZpaUHaLHJG"
+          },
+          "alsoKnownAs": [
+            "at://kit.test"
+          ],
+          "services": {
+            "atproto_pds": {
+              "type": "AtprotoPersonalDataServer",
+              "endpoint": "https://bad.test"
+            }
+          },
+          "prev": "bafyreianqhlzh7v6fcikv36nnzc5emlok6ccqf2foeviwn3eidmswfkv3u",
+          "sig": "6bqTPPu6_ubMfSroqd1XnvlhPh9q_mZHHlDr72d-w0IFsl4MM3NKaICA9n8af1uLcOoCwtX4rABr0O81QG-WCg"
+        },
+        "cid": "bafyreiagsphf5zremouqyo3n5cigwdtmidi52fz7ksgjflq5ud7egscubu",
+        "nullified": true,
+        "createdAt": "2026-01-13T12:00:00.000Z"
+      }
+    },
+    {
+      "event": "The owner recovers the account at a safe host.",
+      "signer": "did:key:zDnaeqri9Cinz35kDY5WRnAUPd459HJ4ng7wn7ommF8xB1EuZ",
+      "signature": "bbb824bd8fef3beb8d3bf95050c219375a948732b85971f38e8ac7fdbf2768370b44268f6212094cb2fa0fa2426eb5ba4350a00c29f910eb98d5fcc99aa7f114",
+      "messageSha256": "d4b86a20358b843ec8ecde81fea4dfc4a9891999714880668d0b7efbd0420104",
+      "document": {
+        "@context": [
+          "https://www.w3.org/ns/did/v1",
+          "https://w3id.org/security/multikey/v1"
+        ],
+        "id": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+        "alsoKnownAs": [
+          "at://kit.test"
+        ],
+        "verificationMethod": [
+          {
+            "id": "did:plc:ytmrz5w4znqbleynrxtusa2o#atproto",
+            "type": "Multikey",
+            "controller": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+            "publicKeyMultibase": "zQ3shSyBxVo9z5NLS1QzGDphpGseD8QZwiwF5YstRtCqG7Bxb"
+          },
+          {
+            "id": "did:plc:ytmrz5w4znqbleynrxtusa2o#atproto_kem",
+            "type": "Multikey",
+            "controller": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+            "publicKeyMultibase": "zDnaeewQ76ghVLE9tsMNYVSt29zgXv66SyBaBgmZpaUHaLHJG"
+          }
+        ],
+        "service": [
+          {
+            "id": "#atproto_pds",
+            "type": "AtprotoPersonalDataServer",
+            "serviceEndpoint": "https://safe.test"
+          }
+        ]
+      },
+      "log": {
+        "did": "did:plc:ytmrz5w4znqbleynrxtusa2o",
+        "operation": {
+          "type": "plc_operation",
+          "rotationKeys": [
+            "did:key:zDnaeqri9Cinz35kDY5WRnAUPd459HJ4ng7wn7ommF8xB1EuZ"
+          ],
+          "verificationMethods": {
+            "atproto": "did:key:zQ3shSyBxVo9z5NLS1QzGDphpGseD8QZwiwF5YstRtCqG7Bxb",
+            "atproto_kem": "did:key:zDnaeewQ76ghVLE9tsMNYVSt29zgXv66SyBaBgmZpaUHaLHJG"
+          },
+          "alsoKnownAs": [
+            "at://kit.test"
+          ],
+          "services": {
+            "atproto_pds": {
+              "type": "AtprotoPersonalDataServer",
+              "endpoint": "https://safe.test"
+            }
+          },
+          "prev": "bafyreianqhlzh7v6fcikv36nnzc5emlok6ccqf2foeviwn3eidmswfkv3u",
+          "sig": "u7gkvY_vO-uNO_lQUMIZN1qUhzK4WXHzjorH_b8naDcLRCaPYhIJTLL6D6JCbrW6Q1CgDCn5EOuY1fzJmqfxFA"
+        },
+        "cid": "bafyreidtgn26od3qdgysrs5d77cq34azsl4forvt6vyw4daj35u5cjuijq",
+        "nullified": false,
+        "createdAt": "2026-01-15T04:00:00.000Z"
+      }
+    }
+  ],
+  "lookups": [
+    {
+      "event": "DNS names the account.",
+      "claimedBy": 0,
+      "handle": "tom.test",
+      "txt": [
+        "v=spf1 -all",
+        "did=did:plc:ytmrz5w4znqbleynrxtusa2o"
+      ],
+      "https": {
+        "status": 404,
+        "body": ""
+      },
+      "result": "confirmed"
+    },
+    {
+      "event": "HTTPS names the account, and DNS names none.",
+      "claimedBy": 1,
+      "handle": "tom.test",
+      "txt": [],
+      "https": {
+        "status": 200,
+        "body": "did:plc:ytmrz5w4znqbleynrxtusa2o\n"
+      },
+      "result": "confirmed"
+    },
+    {
+      "event": "The two ways contradict each other, and DNS wins.",
+      "claimedBy": 2,
+      "handle": "kit.test",
+      "txt": [
+        "did=did:plc:ytmrz5w4znqbleynrxtusa2o"
+      ],
+      "https": {
+        "status": 200,
+        "body": "did:web:stranger.test"
+      },
+      "result": "confirmed"
+    },
+    {
+      "event": "The handle belongs to another account now.",
+      "claimedBy": 2,
+      "handle": "kit.test",
+      "txt": [
+        "did=did:web:stranger.test"
+      ],
+      "https": {
+        "status": 200,
+        "body": "did:web:stranger.test"
+      },
+      "result": "reassigned"
+    },
+    {
+      "event": "DNS names two accounts.",
+      "claimedBy": 2,
+      "handle": "kit.test",
+      "txt": [
+        "did=did:plc:ytmrz5w4znqbleynrxtusa2o",
+        "did=did:web:stranger.test"
+      ],
+      "https": {
+        "status": 200,
+        "body": "did:plc:ytmrz5w4znqbleynrxtusa2o"
+      },
+      "result": "ambiguous"
+    },
+    {
+      "event": "Neither way names an account.",
+      "claimedBy": 2,
+      "handle": "kit.test",
+      "txt": [],
+      "https": {
+        "status": 404,
+        "body": ""
+      },
+      "result": "absent"
+    },
+    {
+      "event": "The resolver is down, and the web server fails.",
+      "claimedBy": 2,
+      "handle": "kit.test",
+      "txt": null,
+      "https": {
+        "status": 503,
+        "body": ""
+      },
+      "result": "unresolved"
+    },
+    {
+      "event": "No server answers.",
+      "claimedBy": 2,
+      "handle": "kit.test",
+      "txt": null,
+      "https": null,
+      "result": "unresolved"
+    }
+  ]
+}

@@ -37,6 +37,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "purrack-identity"
+version = "0.1.0"
+dependencies = [
+ "purrack-atproto",
+ "purrdf-lex",
+ "purrdf-xsd",
+]
+
+[[package]]
+name = "purrack-repo"
+version = "0.1.0"
+dependencies = [
+ "purrack-atproto",
+ "purrack-identity",
+ "purrdf-gts",
+ "purrdf-lex",
+]
+
+[[package]]
+name = "purrdf-aes"
+version = "5.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63f0133f4f07c6750b36a1dee369ccda29980a810800f451b044291952333b82"
+dependencies = [
+ "purrdf-ed25519",
+ "purrdf-hash",
+]
+
+[[package]]
 name = "purrdf-cdt"
 version = "5.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -76,6 +105,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "purrdf-ed25519"
+version = "5.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2a5bfc9754ea8cff1aa6cca9e49c7181f3876ad4bcb9bf3a2fe7ebf1c8baf60"
+dependencies = [
+ "purrdf-hash",
+]
+
+[[package]]
 name = "purrdf-events"
 version = "5.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -95,6 +133,26 @@ dependencies = [
  "purrdf-iri",
  "purrdf-lex",
  "purrdf-xsd",
+]
+
+[[package]]
+name = "purrdf-gts"
+version = "5.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63201c86a3242e42fc32ccde0df411061646d5eaa9d831bca234bab8a235f5b1"
+dependencies = [
+ "purrdf-aes",
+ "purrdf-core",
+ "purrdf-deflate",
+ "purrdf-ed25519",
+ "purrdf-events",
+ "purrdf-hash",
+ "purrdf-iri",
+ "purrdf-lex",
+ "purrdf-model",
+ "purrdf-par",
+ "purrdf-xsd",
+ "purrdf-zstd",
 ]
 
 [[package]]
@@ -118,6 +176,27 @@ name = "purrdf-lex"
 version = "5.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "01b63e0cc15b2776c70379ce4a582a6b34c39a82ff3c55f3ff6d45215f8223c0"
+dependencies = [
+ "purrdf-hash",
+]
+
+[[package]]
+name = "purrdf-model"
+version = "5.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf04036331bb6625178e3bfc7dc8702a21acd5eef9a79abd2d43d4da94a0d465"
+dependencies = [
+ "purrdf-hash",
+ "purrdf-lex",
+ "purrdf-model-derive",
+ "purrdf-xsd",
+]
+
+[[package]]
+name = "purrdf-model-derive"
+version = "5.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d1803c86790f843174bcc02e502c845ff93cf3108269a0866c3145d866d1806"
 dependencies = [
  "purrdf-hash",
 ]
@@ -214,6 +293,16 @@ name = "purrdf-xsd"
 version = "5.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c1e915d83faff25793d4a6935805556a9ef9bef569319067a5a6dfb8190d420"
+dependencies = [
+ "purrdf-hash",
+ "purrdf-lex",
+]
+
+[[package]]
+name = "purrdf-zstd"
+version = "5.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ca310ff0b1d5d7696ed7bf72b3b33cee8a836c9cd8e09f319319072ea1322fa"
 dependencies = [
  "purrdf-hash",
  "purrdf-lex",
