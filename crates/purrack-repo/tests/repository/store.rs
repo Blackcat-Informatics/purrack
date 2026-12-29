@@ -463,7 +463,7 @@ fn bytes_that_do_not_have_both_names_are_absent() {
 }
 
 /// A key with the given layer, which begins with the letter.
-fn key_at(layer: u8, letter: char) -> Vec<u8> {
+pub(super) fn key_at(layer: u8, letter: char) -> Vec<u8> {
     (0..1_000_000)
         .map(|number| format!("test.cat.note/{letter}{number}").into_bytes())
         .find(|key| depth(key) == layer)
@@ -471,22 +471,38 @@ fn key_at(layer: u8, letter: char) -> Vec<u8> {
 }
 
 /// A node with the given left subtree and entries, each with its record and subtree.
-fn raw_node(
+pub(super) fn raw_node(
     blocks: &mut BlockMap,
     left: Option<Cid>,
     entries: &[(&[u8], Cid, Option<Cid>)],
 ) -> Cid {
     let link = |cid: Option<Cid>| cid.map_or(Data::Null, Data::Link);
-    let items = entries.iter().map(|(key, record, right)| {
-        let fields = [
-            ("p", Data::Integer(0)),
-            ("k", Data::Bytes(key.to_vec())),
-            ("v", Data::Link(*record)),
-            ("t", link(*right)),
-        ];
-        let fields = fields.map(|(name, value)| (name.to_owned(), value));
-        Data::Object(Object::new(fields.into()).expect("an entry"))
-    });
+    // An entry holds the length it shares with the key before it, and the rest of its key.
+    let shared = |index: usize| {
+        let (key, _, _) = &entries[index];
+        index.checked_sub(1).map_or(0, |before| {
+            let before: &[u8] = entries[before].0;
+            before
+                .iter()
+                .zip(key.iter())
+                .take_while(|(a, b)| a == b)
+                .count()
+        })
+    };
+    let items = entries
+        .iter()
+        .enumerate()
+        .map(|(index, (key, record, right))| {
+            let prefix = shared(index);
+            let fields = [
+                ("p", Data::Integer(i64::try_from(prefix).expect("a length"))),
+                ("k", Data::Bytes(key[prefix..].to_vec())),
+                ("v", Data::Link(*record)),
+                ("t", link(*right)),
+            ];
+            let fields = fields.map(|(name, value)| (name.to_owned(), value));
+            Data::Object(Object::new(fields.into()).expect("an entry"))
+        });
     let fields = vec![
         ("l".to_owned(), link(left)),
         ("e".to_owned(), Data::Array(items.collect())),
