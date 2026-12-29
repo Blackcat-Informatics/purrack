@@ -8,9 +8,7 @@ use std::collections::BTreeMap;
 use purrack_atproto::{Cid, Codec, Data, Object};
 use purrack_repo::RecordView;
 use purrack_repo::store::{Blobs, Index, Store};
-use purrack_repo::{
-    BlockMap, Blocks as _, Change, Repository, Slice, Tree, write_repository, write_slice,
-};
+use purrack_repo::{BlockMap, Change, Repository, Slice, Tree, write_repository, write_slice};
 
 use super::store::{ROOM, graph, key_at, raw_node, rebuilt, segment};
 use super::{LIMITS, Step, blocks_of, read_steps};
@@ -95,46 +93,51 @@ fn a_wrong_statement_about_its_slices_shows() {
     }
 }
 
-/// The checks that every view of a repository keeps, and the views themselves.
-fn checked_views(repo: &Repository) -> Vec<RecordView> {
+/// The views of `repo`, which must be those of `expected`: each path with its value.
+fn checked_views(repo: &Repository, expected: &BTreeMap<String, Object>) -> Vec<RecordView> {
     let views = repo.records().expect("records");
     let content = repo.commit.content();
-    for (index, view) in views.iter().enumerate() {
-        assert_eq!(
-            view.uri,
-            format!("at://{}/{}", content.did.as_str(), view.path)
-        );
+    let found: Vec<_> = views.iter().map(|view| (&view.path, &view.value)).collect();
+    assert_eq!(found, expected.iter().collect::<Vec<_>>());
+    for view in &views {
+        let uri = format!("at://{}/{}", content.did.as_str(), view.path);
+        assert_eq!(view.uri.to_string(), uri);
         assert_eq!(
             (view.commit, view.tree_root),
             (*repo.commit.cid(), content.data)
         );
         assert_eq!(view.revision, content.rev);
-        let bytes = repo.blocks.block(&view.record).expect("the record");
-        assert_eq!(Cid::of(Codec::Drisl, &bytes), view.record);
-        if let Some(next) = views.get(index + 1) {
-            assert!(view.path < next.path, "{} before {}", view.path, next.path);
-        }
+        assert_eq!(view.record, view.value.cid());
     }
     views
 }
 
 /// A repository of two records. The first has links at its top and nested inside
 /// objects and arrays, and also ordinary data that only looks like a link. The second
-/// is the target of the links.
-fn linked_repository(first: &Step) -> Repository {
+/// is the target of the links. With it come the path and value of each record.
+fn linked_repository(first: &Step) -> (Repository, BTreeMap<String, Object>) {
     let mut blocks = BlockMap::default();
     let target = Object::new(vec![(
         "$type".to_owned(),
         Data::String("app.test.target".to_owned()),
     )])
     .expect("an object");
+    let target_value = target.clone();
     let target = blocks.insert(Codec::Drisl, target.to_drisl());
-    let outside = Cid::of(Codec::Drisl, b"outside the repository");
+    let outside = link_to(b"outside the repository");
+    // Image embeds and facets put links in objects inside arrays.
+    let embed = Object::new(vec![("image".to_owned(), Data::Link(link_to(b"an image")))])
+        .expect("an object");
     let nested = Object::new(vec![
         ("ref".to_owned(), Data::Link(target)),
         (
             "items".to_owned(),
-            Data::Array(vec![Data::Link(target), Data::Link(outside)]),
+            Data::Array(vec![
+                Data::Link(target),
+                Data::Link(outside),
+                Data::Object(embed),
+                Data::Array(vec![Data::Link(link_to(b"a list in a list"))]),
+            ]),
         ),
     ])
     .expect("an object");
@@ -148,6 +151,7 @@ fn linked_repository(first: &Step) -> Repository {
         ("nested".to_owned(), Data::Object(nested)),
     ])
     .expect("an object");
+    let linked_value = linked.clone();
     let linked = blocks.insert(Codec::Drisl, linked.to_drisl());
     let low = key_at(0, 'a');
     let high = key_at(0, 'm');
@@ -160,34 +164,53 @@ fn linked_repository(first: &Step) -> Repository {
     content.data = root;
     let commit = content.sign(first.signature).expect("a commit");
     let export = write_repository(&commit, &blocks, Vec::new()).expect("a file");
-    Repository::read(export.as_slice(), LIMITS).expect("a repository")
+    let repo = Repository::read(export.as_slice(), LIMITS).expect("a repository");
+    let path = |key: Vec<u8>| String::from_utf8(key).expect("a path");
+    let records = [(path(low), linked_value), (path(high), target_value)];
+    (repo, records.into())
+}
+
+/// A link to the block of these bytes, which the repository need not hold.
+fn link_to(bytes: &[u8]) -> Cid {
+    Cid::of(Codec::Drisl, bytes)
 }
 
 #[test]
 fn records_keep_their_identity_apart_from_their_commit() {
-    // Only the first step is a whole repository; the others are slices.
+    // Each step writes to the one before it. Some carry the whole repository.
     let steps = steps();
-    let reference = checked_views(&steps[0].read());
-    assert_ne!(reference.len(), 0);
-    assert!(reference.iter().all(|view| view.links.is_empty()));
+    let mut expected = BTreeMap::new();
+    let mut whole = 0;
+    for step in &steps {
+        for (path, record) in &step.writes {
+            match record {
+                Some(record) => expected.insert(path.clone(), record.clone()),
+                None => expected.remove(path),
+            };
+        }
+        if !step.car.is_empty() {
+            let views = checked_views(&step.read(), &expected);
+            assert!(views.iter().all(|view| view.links.is_empty()));
+            whole += 1;
+        }
+    }
+    assert_eq!(whole, 2);
 
-    let views = checked_views(&linked_repository(&steps[0]));
+    let (repo, expected) = linked_repository(&steps[0]);
+    let views = checked_views(&repo, &expected);
     let [linked, target] = views.as_slice() else {
         panic!("two records, not {}", views.len());
     };
-    let outside = Cid::of(Codec::Drisl, b"outside the repository");
     // The links come in the order of the stored object, and ordinary data adds none.
-    assert_eq!(linked.links, [target.record, target.record, outside]);
+    assert_eq!(
+        linked.links,
+        [
+            target.record,
+            target.record,
+            link_to(b"outside the repository"),
+            link_to(b"an image"),
+            link_to(b"a list in a list"),
+        ]
+    );
     assert_eq!(target.links, []);
-    assert!(matches!(linked.value.get("text"), Some(Data::String(_))));
-    assert!(matches!(linked.value.get("raw"), Some(Data::Bytes(_))));
-    // The text of a link in an ordinary field stays text, and a plain object stays one.
-    assert!(matches!(
-        linked.value.get("text"),
-        Some(Data::String(text)) if *text == target.record.to_string()
-    ));
-    assert!(matches!(
-        linked.value.get("looksLikeLink"),
-        Some(Data::Object(object)) if matches!(object.get("link"), Some(Data::String(_)))
-    ));
 }

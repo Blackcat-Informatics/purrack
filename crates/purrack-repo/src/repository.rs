@@ -130,7 +130,7 @@ impl Repository {
             let cid = cid?;
             // One record can stand under many keys.
             if blocks.block(&cid).is_none() {
-                blocks.insert(Codec::Drisl, read_object(&cid, &all)?.into_owned());
+                blocks.insert(Codec::Drisl, read_record(&cid, &all)?.0.into_owned());
             }
         }
         Ok(Self {
@@ -258,7 +258,7 @@ impl Proof {
         let (commit, blocks) = read_blocks(source, limits)?;
         let tree = Tree::open(&commit.content().data, &blocks)?;
         let record = match tree.get(key, &blocks)? {
-            Some(cid) => Some((cid, read_object(&cid, &blocks)?.into_owned())),
+            Some(cid) => Some((cid, read_record(&cid, &blocks)?.0.into_owned())),
             None => None,
         };
         Ok(Self { commit, record })
@@ -301,7 +301,7 @@ impl Slice {
                 return Err(RepositoryError::Path(change.key.to_vec()));
             }
             if let Some(record) = change.after {
-                blocks.insert(Codec::Drisl, read_object(&record, &all)?.into_owned());
+                blocks.insert(Codec::Drisl, read_record(&record, &all)?.0.into_owned());
             }
         }
         let top = commit.content().data;
@@ -344,17 +344,17 @@ impl Blocks for Recorder<'_> {
     }
 }
 
-/// The bytes of a record, which must be one object of the data model.
-pub(crate) fn read_object<'a>(
+/// The bytes of a record and the one object of the data model that they are.
+pub(crate) fn read_record<'a>(
     cid: &Cid,
     blocks: &'a BlockMap,
-) -> Result<Cow<'a, [u8]>, RepositoryError> {
+) -> Result<(Cow<'a, [u8]>, Object), RepositoryError> {
     let bytes = blocks.block(cid).ok_or(RepositoryError::Missing(*cid))?;
-    if cid.codec() == Codec::Drisl && Object::from_drisl(&bytes, DataLimits::DEFAULT).is_ok() {
-        Ok(bytes)
-    } else {
-        Err(RepositoryError::Record(*cid))
-    }
+    let object = (cid.codec() == Codec::Drisl)
+        .then(|| Object::from_drisl(&bytes, DataLimits::DEFAULT).ok())
+        .flatten()
+        .ok_or(RepositoryError::Record(*cid))?;
+    Ok((bytes, object))
 }
 
 /// Read every block and the commit that the header names first.
