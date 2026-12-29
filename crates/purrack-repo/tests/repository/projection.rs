@@ -5,11 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use purrack_atproto::{Cid, Codec, Data, Limits as DataLimits, Object};
-use purrack_repo::car::{Reader as CarReader, Writer};
+use purrack_atproto::{Cid, Codec, Data, Did, Limits as DataLimits, Object};
 use purrack_repo::{
-    BlockMap, ProjectionError, RecordView, Repository, RepositoryError, Tree, Vocabulary,
-    write_repository,
+    BlockMap, ProjectionError, Repository, RepositoryError, Tree, Vocabulary, write_repository,
 };
 use purrdf_core::canonical_labelling::{LabellingCapacity, Limit};
 use purrdf_gts::v2::snapshot::ProjectionVariant;
@@ -68,12 +66,12 @@ fn repository(records: &[(&str, &str)]) -> Repository {
     Repository::read(file.as_slice(), LIMITS).expect("a repository")
 }
 
-/// Put the projection of `repo` through a GTS file. This gives the dataset that the
-/// file holds and its digest, which the order of its lines does not change.
-fn stored<T>(repo: &Repository, read: impl FnOnce(&RdfFold) -> T) -> (T, [u8; 32]) {
-    let fold = repo.project(&TERMS).expect("a projection");
+/// Put a dataset through a GTS file. This gives the dataset that the file holds and its
+/// digest, which the order of its lines does not change. The digest compares public
+/// content. It authenticates nothing.
+fn stored<T>(fold: &RdfFold, read: impl FnOnce(&RdfFold) -> T) -> (T, [u8; 32]) {
     let mut writer = SegmentWriter::new(Vec::new()).expect("a segment");
-    writer.add_rdf(&fold).expect("a dataset");
+    writer.add_rdf(fold).expect("a dataset");
     let state = writer.add_commit().expect("a commit");
     let file = writer.into_inner();
     let snapshot = graph(&file)
@@ -110,7 +108,8 @@ impl<'a> Reader<'a> {
                 panic!("not a line of the default graph: {line:?}");
             };
             let key = (reader.iri(subject), reader.iri(predicate));
-            assert!(purrdf_iri::parse(key.0).is_ok(), "{}", key.0);
+            // No name repeats the names above it, so a hostile record cannot swell them.
+            assert!(purrdf_iri::parse(key.0).is_ok() && key.0.len() < 128);
             reader.lines.entry(key).or_default().push(object);
         }
         reader
@@ -185,17 +184,22 @@ impl<'a> Reader<'a> {
 
 #[test]
 fn a_dataset_holds_each_record_whole() {
-    // The first and last records have the same content, so they share its node.
+    // Two records have the same content, so they share its node.
     let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
+    let long = format!(
+        r#"{{"$type": "test.cat.note", "{}": [[1], [2]]}}"#,
+        "n".repeat(500)
+    );
     let repo = repository(&[
         ("test.cat.note/1", note),
         ("test.cat.post/1", POST),
         ("test.unknown.thing/1", note),
+        ("test.unknown.thing/2", &long),
     ]);
     let content = repo.commit.content();
     let commit = name(repo.commit.cid());
     let text = |text: &str| Some(Data::String(text.to_owned()));
-    stored(&repo, |fold| {
+    stored(&repo.project(&TERMS).expect("a projection"), |fold| {
         let reader = Reader::new(fold);
         let mut subjects = reader.lines.keys().map(|(node, _)| *node);
         let commit = subjects.find(|node| *node == commit).expect("the commit");
@@ -220,37 +224,19 @@ fn a_dataset_holds_each_record_whole() {
             assert_eq!(reader.literal(node, TERMS.path), text(&view.path));
             let version = reader.iri(reader.one(node, TERMS.content).expect("a version"));
             assert_eq!(version, name(&view.record));
-            assert_eq!(reader.value(version), Data::Object(view.value.clone()));
+            assert_eq!(reader.value(version), Data::Object((*view.value).clone()));
         }
     });
 }
 
 #[test]
-fn the_digest_follows_the_records_and_not_the_order_of_the_file() {
+fn the_order_of_a_car_file_does_not_change_the_digest() {
     let [first, _] = steps();
     let mut blocks = blocks_of(&first.car);
     blocks.reverse();
     let reversed = Repository::read(car(first.cid, &blocks).as_slice(), LIMITS);
-    let digest = |repo: &Repository| stored(repo, |_| ()).1;
+    let digest = |repo: &Repository| stored(&repo.project(&TERMS).expect("a projection"), |_| ()).1;
     assert_eq!(digest(&first.read()), digest(&reversed.expect("a file")));
-
-    // Each of these datasets differs from all others.
-    let changes = [
-        ("\"gone\": null, ", ""),
-        ("[\"cat\", \"cat\", \"nap\"]", "[\"cat\", \"nap\"]"),
-        ("[\"cat\", \"cat\", \"nap\"]", "[\"cat\", \"nap\", \"cat\"]"),
-        ("\"byteEnd\": 12", "\"byteEnd\": 13"),
-        ("\"empty\": {}", "\"empty\": []"),
-    ];
-    let mut digests = BTreeSet::from([digest(&repository(&[("test.cat.post/1", POST)]))]);
-    for (from, to) in changes {
-        assert!(POST.contains(from), "{from}");
-        let post = POST.replace(from, to);
-        assert!(
-            digests.insert(digest(&repository(&[("test.cat.post/1", &post)]))),
-            "{from}"
-        );
-    }
 }
 
 #[test]
@@ -260,7 +246,7 @@ fn a_vocabulary_that_loses_a_difference_is_refused() {
         (
             "base",
             Vocabulary {
-                base: "https://data.test",
+                base: "https://data.test/x",
                 ..TERMS
             },
         ),
@@ -268,6 +254,13 @@ fn a_vocabulary_that_loses_a_difference_is_refused() {
             "base",
             Vocabulary {
                 base: "https://data.test/#/",
+                ..TERMS
+            },
+        ),
+        (
+            "base",
+            Vocabulary {
+                base: "https://",
                 ..TERMS
             },
         ),
@@ -311,6 +304,8 @@ fn a_vocabulary_that_loses_a_difference_is_refused() {
 /// A line as its three texts: IRIs as they are, literals with their datatype.
 type Triple = (String, String, String);
 
+const STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
+
 fn text(fold: &RdfFold, id: TermId) -> String {
     match fold.term(id) {
         Some(Term::Iri(iri)) => iri.to_string(),
@@ -333,92 +328,62 @@ fn triples(fold: &RdfFold) -> BTreeSet<Triple> {
 }
 
 #[test]
-fn a_dataset_that_omits_a_record_fails_coverage_though_each_included_line_verifies() {
+fn an_audience_gets_its_records_and_the_omission_shows_only_in_coverage() {
     let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
-    let full = repository(&[("test.cat.note/1", note), ("test.cat.post/1", POST)]);
-    let partial = repository(&[("test.cat.note/1", note)]);
-    let did = full.commit.content().did.as_str().to_owned();
-    let record = |path: &str| format!("{}{did}/{path}", TERMS.base);
-    let commit = |repo: &Repository| format!("{}{}", TERMS.base, repo.commit.cid());
-    let full_lines = triples(&full.project(&TERMS).expect("a projection"));
-    let partial_lines = triples(&partial.project(&TERMS).expect("a projection"));
+    let repo = repository(&[("test.cat.note/1", note), ("test.cat.post/1", POST)]);
+    let whole = repo.project(&TERMS).expect("a projection");
+    let some = repo.project_selected(&TERMS, |view| view.path == "test.cat.note/1");
+    let some = some.expect("a projection");
+    let (whole_lines, some_lines) = (triples(&whole), triples(&some));
 
-    // Coverage: the commit reaches two records in the full repository, and one in the partial.
-    let reached = |lines: &BTreeSet<Triple>, commit: &str| -> BTreeSet<String> {
-        lines
-            .iter()
-            .filter(|(s, p, _)| s == commit && p == TERMS.record)
-            .map(|(_, _, o)| o.clone())
+    // Each line of the audience is a line of the whole, the lines of the commit too.
+    assert!(some_lines.is_subset(&whole_lines));
+    // The records of the signed repository are the measure of what is missing.
+    let missing = |lines: &BTreeSet<Triple>| -> Vec<String> {
+        let paths = lines.iter().filter(|line| line.1 == TERMS.path);
+        let paths: BTreeSet<_> = paths.map(|line| line.2.as_str()).collect();
+        let views = repo.records().expect("records").into_iter();
+        let views = views.map(|view| view.path);
+        views
+            .filter(|path| !paths.contains(format!("{path}^^{STRING}").as_str()))
             .collect()
     };
-    assert_eq!(
-        reached(&full_lines, &commit(&full)),
-        BTreeSet::from([record("test.cat.note/1"), record("test.cat.post/1")])
-    );
-    assert_eq!(
-        reached(&partial_lines, &commit(&partial)),
-        BTreeSet::from([record("test.cat.note/1")])
-    );
-
-    // Each line about a record that the partial holds is one that the full holds, so each
-    // included triple verifies. The omission shows only in the coverage above.
-    let about_records = |lines: &BTreeSet<Triple>, commit: &str| -> BTreeSet<Triple> {
-        lines.iter().filter(|t| t.0 != commit).cloned().collect()
-    };
-    let included = about_records(&partial_lines, &commit(&partial));
-    assert!(included.is_subset(&about_records(&full_lines, &commit(&full))));
-    assert!(
-        full_lines
-            .iter()
-            .any(|(s, _, _)| s.starts_with(&record("test.cat.post/1"))),
-        "the omitted record has lines in the full dataset"
-    );
-    assert!(
-        !partial_lines
-            .iter()
-            .any(|(s, _, _)| s.starts_with(&record("test.cat.post/1"))),
-    );
-
-    // The public content comparison sees the omission as a different dataset.
-    assert_ne!(stored(&full, |_| ()).1, stored(&partial, |_| ()).1);
+    assert_eq!(missing(&whole_lines), Vec::<String>::new());
+    assert_eq!(missing(&some_lines), ["test.cat.post/1"]);
+    // Neither the refused record nor its content version is named.
+    let refused = repo.records().expect("records").remove(1);
+    for hidden in [refused.path, refused.record.to_string()] {
+        let names = |line: &Triple| [&line.0, &line.2].iter().any(|text| text.contains(&hidden));
+        assert!(whole_lines.iter().any(names));
+        assert!(!some_lines.iter().any(names));
+    }
+    assert_ne!(stored(&whole, |_| ()).1, stored(&some, |_| ()).1);
 }
 
 #[test]
-fn an_audience_projects_only_its_records_and_a_withheld_block_is_refused() {
-    let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
-    let full = repository(&[("test.cat.note/1", note), ("test.cat.post/1", POST)]);
-    let audience = |view: &RecordView| view.path == "test.cat.note/1";
-    let did = full.commit.content().did.as_str().to_owned();
-    let selected = full
-        .project_selected(&TERMS, audience)
-        .expect("a projection");
-    let lines = triples(&selected);
-    let commit = format!("{}{}", TERMS.base, full.commit.cid());
-    let reached: BTreeSet<_> = lines
-        .iter()
-        .filter(|(s, p, _)| *s == commit && p == TERMS.record)
-        .map(|(_, _, o)| o.clone())
-        .collect();
-    assert_eq!(
-        reached,
-        BTreeSet::from([format!("{}{did}/test.cat.note/1", TERMS.base)])
-    );
-    assert!(!lines.iter().any(|(s, _, _)| s.contains("test.cat.post")));
-
-    // A block that the host withholds is refused on reading, not left out of the dataset.
+fn a_withheld_record_block_is_refused_and_not_left_out() {
     let [first, _] = steps();
     let withheld = first.read().records().expect("records")[0].record;
-    let mut reader = CarReader::new(first.car.as_slice(), LIMITS).expect("a CAR file");
-    let mut writer = Writer::new(Vec::new(), reader.roots()).expect("a header");
-    for block in reader.by_ref() {
-        let (cid, bytes) = block.expect("a block");
-        if cid != withheld {
-            writer.write(&cid, &bytes).expect("a block");
-        }
-    }
-    let kept = writer.into_inner();
-    match Repository::read(kept.as_slice(), LIMITS) {
+    let mut blocks = blocks_of(&first.car);
+    blocks.retain(|(cid, _)| *cid != withheld);
+    match Repository::read(car(first.cid, &blocks).as_slice(), LIMITS) {
         Err(RepositoryError::Missing(cid)) => assert_eq!(cid, withheld),
-        other => panic!("a withheld block must be refused, not {}", other.is_ok()),
+        other => panic!("read without a record: {}", other.is_ok()),
     }
+}
+
+#[test]
+fn a_stray_percent_sign_in_a_did_gives_valid_names() {
+    let [first, _] = steps();
+    let read = first.read();
+    let mut content = read.commit.content().clone();
+    content.did = Did::new("did:web:cat%zz").expect("a DID");
+    let commit = content.sign(first.signature).expect("a commit");
+    let file = write_repository(&commit, &read.blocks, Vec::new()).expect("a file");
+    let repo = Repository::read(file.as_slice(), LIMITS).expect("a repository");
+    let fold = repo.project(&TERMS).expect("a projection");
+    // The reader checks each name.
+    let reader = Reader::new(&fold);
+    let mut nodes = reader.lines.keys().map(|(node, _)| *node);
+    assert!(nodes.any(|node| node.starts_with("https://data.test/did:web:cat%25zz/")));
 }

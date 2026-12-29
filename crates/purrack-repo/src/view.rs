@@ -3,6 +3,9 @@
 
 //! The structural view of the records of a repository.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use purrack_atproto::{AtIdentifier, AtUri, Cid, Data, Object, Tid};
 
 use crate::repository::{Repository, RepositoryError, read_path, read_record};
@@ -25,10 +28,10 @@ pub struct RecordView {
     pub commit: Cid,
     /// The root of the tree of that commit.
     pub tree_root: Cid,
-    /// The value as stored.
-    pub value: Object,
+    /// The value as stored. Records with the same content share one copy.
+    pub value: Arc<Object>,
     /// Every CID link in the value, in document order.
-    pub links: Vec<Cid>,
+    pub links: Arc<[Cid]>,
 }
 
 impl Repository {
@@ -51,14 +54,23 @@ impl Repository {
         let content = self.commit.content();
         let commit = *self.commit.cid();
         let mut views = Vec::new();
+        // One record can stand under many keys.
+        let mut contents: BTreeMap<Cid, (Arc<Object>, Arc<[Cid]>)> = BTreeMap::new();
         for entry in self.tree.entries(&[], &self.blocks) {
             let (path, record) = entry?;
             let (collection, key) =
                 read_path(&path).ok_or_else(|| RepositoryError::Path(path.to_vec()))?;
             let text = format!("{collection}/{key}");
-            let (_, value) = read_record(&record, &self.blocks)?;
-            let mut links = Vec::new();
-            collect_links(&value, &mut links);
+            let (value, links) = if let Some(content) = contents.get(&record) {
+                content.clone()
+            } else {
+                let (_, value) = read_record(&record, &self.blocks)?;
+                let mut links = Vec::new();
+                collect_links(&value, &mut links);
+                let content = (Arc::new(value), links.into());
+                contents.insert(record, content.clone());
+                content
+            };
             views.push(RecordView {
                 uri: AtUri::record(AtIdentifier::Did(content.did.clone()), collection, key),
                 path: text,

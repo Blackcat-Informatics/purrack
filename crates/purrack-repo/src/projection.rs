@@ -4,10 +4,10 @@
 //! The records of a repository as RDF, in the terms of the caller.
 
 use core::fmt;
+use std::collections::BTreeSet;
 
 use purrack_atproto::{Cid, Data, Object};
 use purrdf_gts::v2::{FoldError, Line, RdfFold, Term, TermId, TypedValue};
-use purrdf_iri::json_pointer::push_token;
 use purrdf_iri::percent;
 
 use crate::repository::{Repository, RepositoryError};
@@ -64,7 +64,7 @@ pub enum ProjectionError {
     /// The records cannot be read.
     Repository(RepositoryError),
     /// The entry of this name in the [`Vocabulary`] is no absolute IRI, repeats
-    /// another entry, or is a base without a slash at its end or with a fragment.
+    /// another entry, or is a base that the names of the nodes cannot follow.
     Vocabulary(&'static str),
     /// The dataset refused a term or a line.
     Dataset(FoldError),
@@ -105,7 +105,9 @@ impl From<FoldError> for ProjectionError {
 impl Vocabulary<'_> {
     fn check(&self) -> Result<(), ProjectionError> {
         let absolute = |iri| purrdf_iri::parse(iri).is_ok_and(|iri| iri.has_scheme());
-        if !absolute(self.base) || !self.base.ends_with('/') || self.base.contains('#') {
+        // The sample refuses a base that would make the DID of a record its host.
+        let sample = format!("{}did:web:cat.test/", self.base);
+        if !self.base.ends_with('/') || self.base.contains('#') || !absolute(&sample) {
             return Err(ProjectionError::Vocabulary("base"));
         }
         let predicates = [
@@ -143,40 +145,43 @@ impl Vocabulary<'_> {
 impl Repository {
     /// The records of this repository as an RDF dataset, in the terms of `vocabulary`.
     ///
-    /// The projection is structural: every field of every record is in it, unknown ones
-    /// too, and no field has a meaning. A record can be built again from its lines.
-    ///
-    /// - The base and a CID name a commit, a tree root or a content version. The base,
-    ///   the DID and the path name a record. A record thus stays the same node when its
-    ///   content changes, and equal contents are one node.
-    /// - The IRI of a content version and a JSON Pointer as its fragment name a field or
-    ///   an item. An item has its index, so order and repeats stay. The fields of an
-    ///   object are a set, because their names alone set their order.
-    /// - A null has a kind, and an absent field has no node. Bytes are `xsd:hexBinary`.
-    /// - An AT URI is text, because it is no IRI.
-    ///
-    /// The lines stand in the default graph, and there are no blank nodes. The dataset
-    /// depends on the commit and the vocabulary alone. It is derived data: the blocks
-    /// stay the authority, and it proves neither the signature nor that it is complete.
-    /// It holds every record, so the caller decides who may read it. As with
-    /// [`records`](Self::records), the signature is not checked.
+    /// This is [`project_selected`](Self::project_selected) with every record, so the
+    /// caller decides who may read the whole.
     ///
     /// # Errors
-    /// [`ProjectionError`] if the vocabulary is not usable, if a record cannot be read,
-    /// or if the dataset cannot grow.
+    /// As [`project_selected`](Self::project_selected).
     pub fn project(&self, vocabulary: &Vocabulary<'_>) -> Result<RdfFold, ProjectionError> {
         self.project_selected(vocabulary, |_| true)
     }
 
-    /// The records of this repository that `audience` selects, as RDF.
+    /// The records that `audience` accepts as an RDF dataset, in the terms of `vocabulary`.
     ///
-    /// The commit reaches only the selected records, so the dataset states its scope: a
-    /// record outside the audience is absent from it, and the commit does not name it.
-    /// Scope is judged by [`records`](Self::records) and the audience sees no other
-    /// record. A record whose block is missing fails the call, and is never left out.
+    /// The projection is structural: every field of an accepted record is in it, unknown
+    /// ones too, and no field has a meaning. The record can be built again from its lines.
+    ///
+    /// - The base and a CID name a commit, a tree root or a content version. The base,
+    ///   the DID and the path name a record, with each `%` of the DID as `%25`. A record
+    ///   stays the same node when its content changes, and equal contents are one node.
+    /// - The fields and items of a content version have numbers in document order, from
+    ///   one, as the fragment of its IRI. A number has no meaning of its own.
+    /// - An item has its index, so order and repeats stay. The fields of an object are a
+    ///   set, because their names alone set their order.
+    /// - A null has a kind, and an absent field has no node. Bytes are `xsd:hexBinary`.
+    /// - An AT URI is text, because it is no IRI.
+    ///
+    /// The lines stand in the default graph, and there are no blank nodes.
+    ///
+    /// The dataset names no record that `audience` refuses, but it does not say that any
+    /// is left out. It still names the commit and the root of the whole tree, and an
+    /// accepted record can name another by a link or in its text.
+    ///
+    /// The dataset is derived data: the blocks stay the authority, and it proves neither
+    /// the signature nor that it is complete. The records and the commit are those of
+    /// [`records`](Self::records), with the limits that it states.
     ///
     /// # Errors
-    /// As [`project`](Self::project).
+    /// [`ProjectionError`] if the vocabulary is not usable, if any record cannot be read,
+    /// also one that `audience` would refuse, or if the dataset cannot grow.
     pub fn project_selected(
         &self,
         vocabulary: &Vocabulary<'_>,
@@ -186,6 +191,7 @@ impl Repository {
         let mut out = Projection {
             fold: RdfFold::default(),
             vocabulary,
+            contents: BTreeSet::new(),
         };
         let content = self.commit.content();
         let commit = out.cid(self.commit.cid())?;
@@ -202,6 +208,8 @@ impl Repository {
 
 struct Projection<'a> {
     fold: RdfFold,
+    /// The content versions whose lines are in the dataset.
+    contents: BTreeSet<Cid>,
     vocabulary: &'a Vocabulary<'a>,
 }
 
@@ -240,13 +248,17 @@ impl Projection<'_> {
 
     fn record(&mut self, commit: TermId, did: &str, view: &RecordView) -> Result<(), FoldError> {
         let terms = self.vocabulary;
+        let did = percent::encode(did, percent::PATH);
         let node = self.iri(&format!("{}{did}/{}", terms.base, view.path))?;
         self.line(commit, terms.record, node)?;
         self.text(node, terms.uri, &view.uri.to_string())?;
         self.text(node, terms.path, &view.path)?;
         let content = self.cid(&view.record)?;
         self.line(node, terms.content, content)?;
-        self.object(content, &view.record, "", &view.value)
+        if self.contents.insert(view.record) {
+            self.object(content, &view.record, &mut 0, &view.value)?;
+        }
+        Ok(())
     }
 
     fn kind(&mut self, node: TermId, kind: &str) -> Result<(), FoldError> {
@@ -254,16 +266,18 @@ impl Projection<'_> {
         self.line(node, self.vocabulary.kind, kind)
     }
 
-    /// Add the member of `parent` at `pointer` and give its node.
+    /// Add the next member of `parent` in `content` and give its node.
+    ///
+    /// A number keeps the name short. A path would repeat a long field name in the name
+    /// of every value below it.
     fn member(
         &mut self,
         parent: TermId,
         content: &Cid,
-        pointer: &str,
+        count: &mut usize,
     ) -> Result<TermId, FoldError> {
-        let base = self.vocabulary.base;
-        let fragment = percent::encode(pointer, percent::FRAGMENT);
-        let node = self.iri(&format!("{base}{content}#{fragment}"))?;
+        *count += 1;
+        let node = self.iri(&format!("{}{content}#{count}", self.vocabulary.base))?;
         self.line(parent, self.vocabulary.member, node)?;
         Ok(node)
     }
@@ -272,16 +286,14 @@ impl Projection<'_> {
         &mut self,
         node: TermId,
         content: &Cid,
-        pointer: &str,
+        count: &mut usize,
         object: &Object,
     ) -> Result<(), FoldError> {
         self.kind(node, self.vocabulary.object)?;
         for (name, value) in object.entries() {
-            let mut pointer = pointer.to_owned();
-            push_token(&mut pointer, name);
-            let field = self.member(node, content, &pointer)?;
+            let field = self.member(node, content, count)?;
             self.text(field, self.vocabulary.name, name)?;
-            self.value(field, content, &pointer, value)?;
+            self.value(field, content, count, value)?;
         }
         Ok(())
     }
@@ -290,7 +302,7 @@ impl Projection<'_> {
         &mut self,
         node: TermId,
         content: &Cid,
-        pointer: &str,
+        count: &mut usize,
         value: &Data,
     ) -> Result<(), FoldError> {
         let terms = self.vocabulary;
@@ -309,14 +321,13 @@ impl Projection<'_> {
             Data::Array(items) => {
                 self.kind(node, terms.array)?;
                 for (index, item) in (0_i64..).zip(items) {
-                    let pointer = format!("{pointer}/{index}");
-                    let place = self.member(node, content, &pointer)?;
+                    let place = self.member(node, content, count)?;
                     self.typed(place, terms.index, TypedValue::Integer(index.into()))?;
-                    self.value(place, content, &pointer, item)?;
+                    self.value(place, content, count, item)?;
                 }
                 Ok(())
             }
-            Data::Object(object) => self.object(node, content, pointer, object),
+            Data::Object(object) => self.object(node, content, count, object),
         }
     }
 }

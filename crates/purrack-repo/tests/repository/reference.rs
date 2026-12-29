@@ -97,7 +97,10 @@ fn a_wrong_statement_about_its_slices_shows() {
 fn checked_views(repo: &Repository, expected: &BTreeMap<String, Object>) -> Vec<RecordView> {
     let views = repo.records().expect("records");
     let content = repo.commit.content();
-    let found: Vec<_> = views.iter().map(|view| (&view.path, &view.value)).collect();
+    let found: Vec<_> = views
+        .iter()
+        .map(|view| (&view.path, &*view.value))
+        .collect();
     assert_eq!(found, expected.iter().collect::<Vec<_>>());
     for view in &views {
         let uri = format!("at://{}/{}", content.did.as_str(), view.path);
@@ -203,7 +206,7 @@ fn records_keep_their_identity_apart_from_their_commit() {
     };
     // The links come in the order of the stored object, and ordinary data adds none.
     assert_eq!(
-        linked.links,
+        *linked.links,
         [
             target.record,
             target.record,
@@ -212,5 +215,5 @@ fn records_keep_their_identity_apart_from_their_commit() {
             link_to(b"a list in a list"),
         ]
     );
-    assert_eq!(target.links, []);
+    assert_eq!(*target.links, []);
 }
