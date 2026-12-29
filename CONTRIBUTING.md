@@ -34,6 +34,27 @@ Use what those projects have before you write a part of your own. The one CBOR
 codec is `purrdf_lex::cbor`, and the one JSON reader is `purrdf_lex::json`. A
 general part that neither project has belongs in one of them. Propose it there.
 
+## Install the dependency guidance
+
+Some crates ship guidance for coding agents. `raf-skills.ttl` lists the guidance
+that a review approved, and names the directories for its copies. It approves no
+crate, because no locked dependency ships any. The one skill that is installed
+comes from the tool itself.
+
+Install version 0.12.0 of
+[`cargo-raf-census`](https://crates.io/crates/cargo-raf-census/0.12.0), then run
+this at the root of the repository:
+
+```sh
+cargo fetch --locked
+cargo raf-census discovery-skills --sync
+```
+
+The second command reads the archives that the first one downloads. A repeated
+run changes nothing. Git ignores the copies, and no gate needs them. After a
+change of dependencies, run `cargo raf-census discovery-skills`, read what it
+offers, and record the result in `raf-skills.ttl`.
+
 ## Establish the origin
 
 Contributors are responsible for the provenance and licensing of everything
