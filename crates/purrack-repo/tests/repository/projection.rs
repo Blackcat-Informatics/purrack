@@ -931,6 +931,142 @@ fn a_label_hides_a_record_until_every_source_withdraws() {
     assert!(has(&mirror.shown(&all_withdrawn), &shown));
 }
 
+/// A label token of the AT Protocol: its source, subject, value, creation time, negation and
+/// expiry. Times are whole numbers, and every token of one (source, subject, value) has its
+/// own creation time.
+#[derive(Clone, Copy)]
+struct Token {
+    src: &'static str,
+    uri: &'static str,
+    val: &'static str,
+    cts: i64,
+    neg: bool,
+    exp: Option<i64>,
+}
+
+/// The host decisions that the tokens imply at the observation time `now`. Each group of
+/// (source, subject, value) has its current token, the one with the latest creation time, and
+/// arrival order does not matter. A negation retracts the group. An expired token does not
+/// hide at `now`, and an expiry at `now` already counts as expired.
+fn decisions(tokens: &[Token], now: i64) -> Vec<Label<'static>> {
+    let mut current: BTreeMap<(&str, &str, &str), Token> = BTreeMap::new();
+    for token in tokens {
+        let key = (token.src, token.uri, token.val);
+        if current.get(&key).is_none_or(|kept| token.cts > kept.cts) {
+            current.insert(key, *token);
+        }
+    }
+    current
+        .values()
+        .filter(|token| !token.neg && token.exp.is_none_or(|exp| exp > now))
+        .map(|token| (token.uri, token.src, true))
+        .collect()
+}
+
+/// A label from a later creation time retracts an earlier one, and arrival order does not
+/// change that. The retracted token stays in the history, and so does an expired one.
+#[test]
+fn a_later_negation_retracts_its_label_whatever_the_arrival_order() {
+    let revisions = three_revisions();
+    let mut mirror = Mirror::default();
+    for (index, repo) in revisions.iter().enumerate() {
+        mirror.advance(index, Ok(repo.clone())).expect("an update");
+    }
+    let shown = format!("{}^^{STRING}", "test.cat.note/1");
+    let has =
+        |view: &BTreeSet<Triple>, line: &str| view.iter().any(|t| t.1 == TERMS.path && t.2 == line);
+    let label = Token {
+        src: "moderation",
+        uri: "test.cat.note/1",
+        val: "spam",
+        cts: 1,
+        neg: false,
+        exp: None,
+    };
+    let retraction = Token {
+        neg: true,
+        cts: 2,
+        ..label
+    };
+    let history = [label, retraction];
+    for order in [history.to_vec(), history.iter().rev().copied().collect()] {
+        let hidden = decisions(&order, 5);
+        assert!(hidden.is_empty(), "a later negation leaves nothing hidden");
+        assert!(has(&mirror.shown(&hidden), &shown));
+        assert_eq!(mirror.shown(&hidden), clean(&revisions[2], &hidden));
+        // Both tokens are kept, and neither is removed by the decision.
+        assert_eq!(order.len(), 2);
+    }
+    // A negation with an earlier creation time than the label does not retract it.
+    let stale = Token {
+        cts: 0,
+        ..retraction
+    };
+    let hidden = decisions(&[label, stale], 5);
+    assert_eq!(hidden, vec![("test.cat.note/1", "moderation", true)]);
+    assert!(!has(&mirror.shown(&hidden), &shown));
+}
+
+/// A label is valid until its expiry, so at the observation time it hides the record before
+/// that instant and not from it. An expired label stays in the history.
+#[test]
+fn an_expired_label_stops_hiding_at_the_observation_time() {
+    let revisions = three_revisions();
+    let mut mirror = Mirror::default();
+    for (index, repo) in revisions.iter().enumerate() {
+        mirror.advance(index, Ok(repo.clone())).expect("an update");
+    }
+    let shown = format!("{}^^{STRING}", "test.cat.note/1");
+    let has =
+        |view: &BTreeSet<Triple>, line: &str| view.iter().any(|t| t.1 == TERMS.path && t.2 == line);
+    let token = Token {
+        src: "moderation",
+        uri: "test.cat.note/1",
+        val: "spam",
+        cts: 1,
+        neg: false,
+        exp: Some(10),
+    };
+    let history = [token];
+    let before = decisions(&history, 9);
+    assert!(!has(&mirror.shown(&before), &shown));
+    assert_eq!(mirror.shown(&before), clean(&revisions[2], &before));
+    let at = decisions(&history, 10);
+    assert!(
+        at.is_empty(),
+        "an expiry at the observation time is expired"
+    );
+    assert!(has(&mirror.shown(&at), &shown));
+    // The expired token is still the history of the label.
+    assert_eq!(history.len(), 1);
+}
+
+/// A local hide decision is not a label, so an expired label does not show a record that the
+/// host still hides.
+#[test]
+fn a_local_hide_decision_is_not_undone_by_an_expired_label() {
+    let revisions = three_revisions();
+    let mut mirror = Mirror::default();
+    for (index, repo) in revisions.iter().enumerate() {
+        mirror.advance(index, Ok(repo.clone())).expect("an update");
+    }
+    let shown = format!("{}^^{STRING}", "test.cat.note/1");
+    let has =
+        |view: &BTreeSet<Triple>, line: &str| view.iter().any(|t| t.1 == TERMS.path && t.2 == line);
+    let expired = [Token {
+        src: "moderation",
+        uri: "test.cat.note/1",
+        val: "spam",
+        cts: 1,
+        neg: false,
+        exp: Some(3),
+    }];
+    let mut labels = decisions(&expired, 9);
+    assert_eq!(labels, Vec::new());
+    labels.push(("test.cat.note/1", "host", true));
+    assert!(!has(&mirror.shown(&labels), &shown));
+}
+
 /// The bytes of each revision, as a host would persist them, are read again, each by a
 /// reader with no earlier state. Each agrees with a clean rebuild. The reopen stays in one
 /// process: no shipped program reads these files.
