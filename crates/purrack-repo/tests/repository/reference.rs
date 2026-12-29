@@ -101,6 +101,9 @@ const ABSENT: &str = "test.purrack.note/zzz-absent";
 /// one commit at a time. Before each export the file is read again with empty indexes, and
 /// the repository, the slice and the proofs are written from that reopened store only.
 /// `PURRACK_QUALIFY_DIR` names an empty directory, and the output goes to its `out/`.
+///
+/// `N.proofs` holds all proofs of commit `N`. Before the bytes of each proof stands a line
+/// with the record key, `present` or `absent`, and the number of those bytes.
 #[test]
 #[ignore = "needs PURRACK_QUALIFY_DIR; writes the inputs of the independent reader"]
 fn qualification_writer_after_a_gts_reopen() {
@@ -150,6 +153,7 @@ fn qualification_writer_after_a_gts_reopen() {
             std::fs::write(dir.join(format!("{index}.slice.car")), slice).expect("a write");
         }
         keys.extend(step.writes.iter().map(|(path, _)| path.clone()));
+        let mut proofs = Vec::new();
         for key in keys
             .iter()
             .map(String::as_str)
@@ -163,9 +167,10 @@ fn qualification_writer_after_a_gts_reopen() {
             let kind = if present { "present" } else { "absent" };
             let rkey = key.rsplit('/').next().expect("a record key");
             let proof = write_proof(&head, key.as_bytes(), &store, Vec::new()).expect("a proof");
-            std::fs::write(dir.join(format!("{index}.{rkey}.{kind}.proof")), proof)
-                .expect("a write");
+            proofs.extend(format!("{rkey} {kind} {}\n", proof.len()).into_bytes());
+            proofs.extend(proof);
         }
+        std::fs::write(dir.join(format!("{index}.proofs")), proofs).expect("a write");
     }
 }
 
