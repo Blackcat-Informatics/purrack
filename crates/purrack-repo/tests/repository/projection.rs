@@ -729,6 +729,19 @@ fn at_revision(repo: &Repository, micros: u64) -> Repository {
     Repository::read(file.as_slice(), LIMITS).expect("a repository")
 }
 
+/// The same repository without one block, which reads as an ordinary repository would not.
+fn without(repo: &Repository, cid: Cid) -> Repository {
+    let mut blocks = BlockMap::default();
+    for (kept, bytes) in repo.blocks.iter() {
+        if *kept != cid {
+            blocks.insert(kept.codec(), bytes.to_vec());
+        }
+    }
+    let mut cut = repo.clone();
+    cut.blocks = blocks;
+    cut
+}
+
 /// Three revisions of one account: a first, a change to one record, and a deletion.
 fn three_revisions() -> [Repository; 3] {
     let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
@@ -806,9 +819,25 @@ fn an_incremental_update_matches_a_clean_rebuild() {
     assert_eq!(mirror.shown(&[]), before);
     assert_eq!(mirror.lag(3), 1);
 
+    // A revision that reads, but lacks the withheld block, fails inside the reader, because
+    // the head projection reads every record. The reader keeps its state.
+    let cut = without(&second.read(), withheld_cid);
+    let error = mirror.advance(3, Ok(cut)).expect_err("a refused update");
+    assert!(
+        error.contains(&format!("Missing({withheld_cid:?})")),
+        "{error}"
+    );
+    assert_eq!(mirror.applied, Some(2));
+    assert_eq!(mirror.shown(&[]), before);
+
     // Before any revision is applied there is no view, and every revision is pending.
     let mut fresh = Mirror::default();
     assert!(fresh.advance(0, withheld()).is_err());
+    assert!(
+        fresh
+            .advance(0, Ok(without(&second.read(), withheld_cid)))
+            .is_err()
+    );
     assert_eq!(fresh.view(&[]), None);
     assert_eq!(fresh.lag(0), 1);
 }
