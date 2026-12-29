@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use purrack_atproto::{Cid, Codec, Data, Did, Limits as DataLimits, Object};
 use purrack_repo::{
-    BlockMap, ProjectionError, Repository, RepositoryError, Tree, Vocabulary, write_repository,
+    BlockMap, ProjectionError, RecordView, Repository, RepositoryError, Tree, Vocabulary,
+    write_repository,
 };
 use purrdf_core::canonical_labelling::{LabellingCapacity, Limit};
 use purrdf_gts::v2::snapshot::ProjectionVariant;
@@ -340,18 +341,23 @@ fn an_audience_names_only_its_records() {
 
     // Each line of the audience is a line of the whole, the lines of the commit too.
     assert!(some_lines.is_subset(&whole_lines));
-    // The records of the signed repository are the measure of what is missing.
-    let missing = |lines: &BTreeSet<Triple>| -> Vec<String> {
+    // The applicable records of the signed repository, by the audience's own rule, are
+    // exactly the records the audience dataset holds, and no other.
+    let projected = |lines: &BTreeSet<Triple>| -> BTreeSet<String> {
         let paths = lines.iter().filter(|line| line.1 == TERMS.path);
-        let paths: BTreeSet<_> = paths.map(|line| line.2.as_str()).collect();
-        let views = repo.records().expect("records").into_iter();
-        let views = views.map(|view| view.path);
-        views
-            .filter(|path| !paths.contains(format!("{path}^^{STRING}").as_str()))
+        paths.map(|line| line.2.clone()).collect()
+    };
+    let all = repo.records().expect("records");
+    let applicable = |keep: fn(&RecordView) -> bool| -> BTreeSet<String> {
+        all.iter()
+            .filter(|view| keep(view))
+            .map(|view| format!("{}^^{STRING}", view.path))
             .collect()
     };
-    assert_eq!(missing(&whole_lines), Vec::<String>::new());
-    assert_eq!(missing(&some_lines), ["test.cat.post/1"]);
+    assert_eq!(projected(&whole_lines), applicable(|_| true));
+    let note = |view: &RecordView| view.path == "test.cat.note/1";
+    assert_eq!(projected(&some_lines), applicable(note));
+    assert_eq!(applicable(note).len(), 1);
     // Neither the refused record nor its content version is named.
     let refused = repo.records().expect("records").remove(1);
     for hidden in [refused.path, refused.record.to_string()] {
@@ -463,11 +469,14 @@ enum Mismatch {
 }
 
 /// The place of each value among its siblings, and its token as written. The key is the
-/// path of the value. A container has no token.
+/// path of the value. A container has no token here: its members are compared one by one.
 type Source = BTreeMap<String, (usize, Option<String>)>;
 
 /// Compare a kept text with the value that a dataset holds for `version`. This reads the
-/// text itself and does not use the crate's own JSON reader. It reads no `$link` or `$bytes`.
+/// text itself and does not use the crate's own JSON reader. It refuses some texts that
+/// the reader accepts, and never accepts a text that differs: a number spelled `9.0` or
+/// `9e0` is refused as not `9`, a `$link` or `$bytes` object is refused as a record, and a
+/// name that holds `/` is refused as ambiguous with a nested path.
 fn compare(kept: &Retained<'_>, version: &Cid, native: &Data) -> Result<Source, Mismatch> {
     let text = kept.text;
     if Cid::of(Codec::Raw, text.as_bytes()) != kept.octets {
@@ -540,7 +549,7 @@ fn a_kept_json_text_gives_the_tokens_and_places_that_the_dataset_lacks() {
         ("test.cat.note/1", first),
         (
             "test.cat.note/2",
-            r#"{"$type": "test.cat.note", "text": "Purr."}"#,
+            r#"{"$type": "test.cat.note", "text": "Purr.", "langs": ["fr", "fr"], "lives": 9}"#,
         ),
     ]);
     let views = repo.records().expect("records");
@@ -575,7 +584,7 @@ fn a_kept_json_text_gives_the_tokens_and_places_that_the_dataset_lacks() {
         let kept = Retained::new(*version, first);
         assert_eq!(compare(&kept, other, &value(other)), Err(Mismatch::Version));
         let kept = Retained::new(*other, first);
-        assert_eq!(compare(&kept, other, &value(other)), value_at(""));
+        assert_eq!(compare(&kept, other, &value(other)), value_at("/text"));
         // An equal record in another spelling is not the text that was kept.
         let mut kept = Retained::new(*version, first);
         kept.text = second;
