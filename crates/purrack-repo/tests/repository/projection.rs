@@ -476,7 +476,7 @@ type Source = BTreeMap<String, (usize, Option<String>)>;
 /// text itself and does not use the crate's own JSON reader. It refuses some texts that
 /// the reader accepts, and never accepts a text that differs: a number spelled `9.0` or
 /// `9e0` is refused as not `9`, a `$link` or `$bytes` object is refused as a record, and a
-/// name that holds `/` is refused as ambiguous with a nested path.
+/// name that holds `/` is refused when its path equals that of a nested value.
 fn compare(kept: &Retained<'_>, version: &Cid, native: &Data) -> Result<Source, Mismatch> {
     let text = kept.text;
     if Cid::of(Codec::Raw, text.as_bytes()) != kept.octets {
