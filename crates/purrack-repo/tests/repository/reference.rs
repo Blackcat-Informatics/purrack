@@ -5,8 +5,11 @@
 
 use std::collections::BTreeMap;
 
+use purrack_atproto::{Cid, Codec};
 use purrack_repo::store::{Blobs, Index, Store};
-use purrack_repo::{BlockMap, Change, Repository, Slice, Tree, write_repository, write_slice};
+use purrack_repo::{
+    BlockMap, Blocks as _, Change, Repository, Slice, Tree, write_repository, write_slice,
+};
 
 use super::store::{ROOM, graph, rebuilt, segment};
 use super::{LIMITS, Step, blocks_of, read_steps};
@@ -87,6 +90,34 @@ fn a_wrong_statement_about_its_slices_shows() {
             let mut fewer = changes.clone();
             fewer.remove(left_out);
             assert!(read(&fewer).is_err(), "{left_out}");
+        }
+    }
+}
+
+#[test]
+fn records_keep_their_identity_apart_from_their_commit() {
+    // Only the first step is a whole repository; the others are slices.
+    let steps = steps();
+    let repo = steps[0].read();
+    {
+        let views = repo.records().expect("records");
+        assert_ne!(views.len(), 0);
+        let content = repo.commit.content();
+        for (index, view) in views.iter().enumerate() {
+            assert_eq!(
+                view.uri,
+                format!("at://{}/{}", content.did.as_str(), view.path)
+            );
+            assert_eq!(
+                (view.commit, view.tree_root),
+                (*repo.commit.cid(), content.data)
+            );
+            assert_eq!(view.revision, content.rev);
+            let bytes = repo.blocks.block(&view.record).expect("the record");
+            assert_eq!(Cid::of(Codec::Drisl, &bytes), view.record);
+            if let Some(next) = views.get(index + 1) {
+                assert!(view.path < next.path, "{} before {}", view.path, next.path);
+            }
         }
     }
 }

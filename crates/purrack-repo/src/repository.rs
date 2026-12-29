@@ -345,7 +345,10 @@ impl Blocks for Recorder<'_> {
 }
 
 /// The bytes of a record, which must be one object of the data model.
-fn read_object<'a>(cid: &Cid, blocks: &'a BlockMap) -> Result<Cow<'a, [u8]>, RepositoryError> {
+pub(crate) fn read_object<'a>(
+    cid: &Cid,
+    blocks: &'a BlockMap,
+) -> Result<Cow<'a, [u8]>, RepositoryError> {
     let bytes = blocks.block(cid).ok_or(RepositoryError::Missing(*cid))?;
     if cid.codec() == Codec::Drisl && Object::from_drisl(&bytes, DataLimits::DEFAULT).is_ok() {
         Ok(bytes)

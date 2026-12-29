@@ -9,6 +9,7 @@ mod commit;
 mod repository;
 pub mod store;
 pub mod tree;
+mod view;
 
 pub use blocks::{BlockMap, Blocks};
 pub use commit::{Commit, CommitError, Draft};
@@ -17,3 +18,4 @@ pub use repository::{
     write_slice,
 };
 pub use tree::{Change, Tree, TreeError};
+pub use view::RecordView;
