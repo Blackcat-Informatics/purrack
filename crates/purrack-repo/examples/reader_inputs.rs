@@ -14,8 +14,8 @@
 //! is `DIR/out/`: for each commit N of the fixture, `N.car` (the whole repository),
 //! `N.slice.car` (from the second commit on), and `N.proofs`, which holds every proof
 //! of that commit. Each proof is preceded by one line, `RKEY present|absent LENGTH`.
-//! The files `orig.car` and `changed.car` hold the first commit with one bit of its
-//! signature changed.
+//! `orig.car` holds the first commit as the fixture states it. `changed.car` holds the same
+//! commit with one bit of its signature changed.
 //!
 //! Each commit is read again from the GTS file, with empty indexes, before its
 //! repository, slice and proofs are written. Only the changes of a slice come from

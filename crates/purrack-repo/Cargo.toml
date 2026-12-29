@@ -20,5 +20,14 @@ purrdf-gts.workspace = true
 [dev-dependencies]
 purrdf-lex.workspace = true
 
+[features]
+# Enables the example that writes the inputs of the independent reader. It is off by default,
+# so no gate builds it.
+reader-inputs = []
+
+[[example]]
+name = "reader_inputs"
+required-features = ["reader-inputs"]
+
 [lints]
 workspace = true
