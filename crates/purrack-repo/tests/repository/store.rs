@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use purrack_atproto::{Cid, Codec, Did};
 use purrack_repo::store::{Blobs, Index, Pinned, Store, StoreError};
 use purrack_repo::{
-    BlockMap, Blocks as _, Commit, Proof, Repository, Tree, write_proof, write_repository,
+    BlockMap, Blocks as _, Commit, Proof, Repository, Tree, TreeError, write_proof,
+    write_repository,
 };
 use purrdf_gts::v2::{RdfGraph, ReadGraph, ReadLimits, SegmentWriter, ValueName, read_with_limits};
 
@@ -53,13 +54,20 @@ pub(super) fn holds(steps: &[Step], commit: &Commit) -> bool {
     steps.any(|step| step.check(commit, &step.identity).is_ok())
 }
 
+/// The index of the account of `steps`, built from the file alone.
+pub(super) fn rebuilt(blobs: &Blobs<'_>, steps: &[Step]) -> Result<Index, StoreError> {
+    let mut indexes = Index::rebuild(blobs, &|commit| holds(steps, commit))?;
+    indexes.remove(&steps[0].did).expect("the account")
+}
+
 /// Read `file` with empty indexes and give the CAR file of the newest commit.
 fn reopen(file: &[u8], steps: &[Step]) -> Result<Vec<u8>, String> {
     let read = graph(file)?;
     let blobs = Blobs::of(&read).map_err(|error| error.to_string())?;
-    let indexes = Index::rebuild(&blobs, &|commit| holds(steps, commit));
-    let mut indexes = indexes.map_err(|error| error.to_string())?;
+    let mut indexes = Index::rebuild(&blobs, &|commit| holds(steps, commit))
+        .map_err(|error| error.to_string())?;
     let index = indexes.remove(&steps[0].did).ok_or("no commit")?;
+    let index = index.map_err(|error| error.to_string())?;
     let head = index.head().ok_or("no commit")?.clone();
     let store = Store::new(index, blobs, 0);
     write_repository(&head, &store, Vec::new()).map_err(|error| error.to_string())
@@ -75,8 +83,7 @@ fn a_file_gives_back_each_commit_without_an_index() {
     let before = file.clone();
     let read = graph(&before).expect("a file");
     let blobs = Blobs::of(&read).expect("blobs");
-    let mut indexes = Index::rebuild(&blobs, &|commit| holds(&steps, commit)).expect("an index");
-    let index = indexes.remove(&first.did).expect("the account");
+    let index = rebuilt(&blobs, &steps).expect("an index");
     let mut store = Store::new(index, blobs, ROOM);
 
     let mut new = BlockMap::default();
@@ -94,8 +101,7 @@ fn a_file_gives_back_each_commit_without_an_index() {
     // An independent reader of the proofs needs neither the file nor an index.
     let read = graph(&file).expect("a file");
     let blobs = Blobs::of(&read).expect("blobs");
-    let mut indexes = Index::rebuild(&blobs, &|commit| holds(&steps, commit)).expect("an index");
-    let index = indexes.remove(&first.did).expect("the account");
+    let index = rebuilt(&blobs, &steps).expect("an index");
     let store = Store::new(index, blobs, 0);
     for (path, record) in &second.writes {
         let proof = write_proof(&commit, path.as_bytes(), &store, Vec::new()).expect("a proof");
@@ -131,13 +137,30 @@ fn a_published_checkpoint_leaves_memory_and_later_blocks_stay() {
 
     let read_back = graph(&file).expect("a file");
     let blobs = Blobs::of(&read_back).expect("blobs");
-    store.published(checkpoint.expect("a segment"), blobs);
+    let checkpoint = checkpoint.expect("a segment");
+    let mut other = Store::new(
+        Index::new(Did::new("did:web:cat.test").expect("a DID")),
+        blobs.clone(),
+        ROOM,
+    );
+    assert!(matches!(
+        other.published(checkpoint.clone(), blobs.clone()),
+        Err(StoreError::OtherAccount)
+    ));
+    assert_eq!(other.index().head(), None);
+    store
+        .published(checkpoint.clone(), blobs.clone())
+        .expect("a later commit");
+    assert!(matches!(
+        store.published(checkpoint, blobs),
+        Err(StoreError::Revision)
+    ));
     assert_eq!(store.index().head(), Some(&read.commit));
     assert!(store.block(&late).is_some());
     let export = write_repository(&read.commit, &store, Vec::new()).expect("a file");
     assert!(export == first.car);
 
-    // Only the late block is in the next segment.
+    // The next commit does not reach the late block, so it stands alone.
     let mut next = read.commit.content().clone();
     next.rev = "3mzzzzzzzzzz2".parse().expect("a TID");
     let next = next.sign(first.signature).expect("a commit");
@@ -145,7 +168,7 @@ fn a_published_checkpoint_leaves_memory_and_later_blocks_stay() {
         let _ = store.checkpoint(&next, writer).expect("a segment");
     });
     let more = graph(&more).expect("a file");
-    assert_eq!(more.blobs.len(), 2);
+    assert_eq!(more.blobs.len(), 1);
 }
 
 #[test]
@@ -185,6 +208,10 @@ fn a_damaged_or_cut_file_gives_no_wrong_repository() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one file holds two accounts, and each check reuses its state"
+)]
 fn an_account_sees_its_own_blocks_alone() {
     let steps = steps();
     let [first, _] = &steps;
@@ -192,13 +219,25 @@ fn an_account_sees_its_own_blocks_alone() {
     let other = Did::new("did:web:cat.test").expect("a DID");
     let mut blocks = BlockMap::default();
     let record = blocks.insert(Codec::Drisl, vec![0xA0]);
+    // A record can be a commit that the first account signed for another host.
+    let mut moved = own.commit.content().clone();
+    moved.rev = "3mzzzzzzzzzz2".parse().expect("a TID");
+    moved.data = record;
+    let moved = moved.sign(first.signature).expect("a commit");
+    let moved = blocks.insert(Codec::Drisl, moved.bytes().to_vec());
     let mut tree = Tree::default();
-    tree.insert(b"test.cat.note/1", record, &blocks)
-        .expect("a tree");
+    for (key, record) in [("test.cat.note/1", record), ("test.cat.note/2", moved)] {
+        tree.insert(key.as_bytes(), record, &blocks)
+            .expect("a tree");
+    }
     let mut draft = own.commit.content().clone();
     draft.did = other.clone();
     draft.data = tree.save(&mut blocks).expect("a tree");
-    let theirs = draft.sign(first.signature).expect("a commit");
+    let theirs = draft.clone().sign(first.signature).expect("a commit");
+    let lost = Cid::of(Codec::Drisl, b"lost");
+    draft.did = Did::new("did:web:dog.test").expect("a DID");
+    draft.data = lost;
+    let broken = draft.sign(first.signature).expect("a commit");
 
     let file = segment(|writer| {
         let mut store = empty(first);
@@ -211,18 +250,92 @@ fn an_account_sees_its_own_blocks_alone() {
         let mut store = Store::new(Index::new(other.clone()), Blobs::default(), ROOM);
         store.add(&blocks).expect("room");
         let _ = store.checkpoint(&theirs, writer).expect("a segment");
+        // Another writer left out the tree of a third account.
+        let label = Some("application/x.purrack.commit");
+        writer.add_blob(broken.bytes(), label).expect("a blob");
     });
     let read = graph(&file).expect("a file");
     let blobs = Blobs::of(&read).expect("blobs");
     let indexes = Index::rebuild(&blobs, &|_| true).expect("indexes");
-    assert_eq!(indexes.len(), 2);
-    let store = |did| Store::new(indexes[did].clone(), blobs.clone(), 0);
+    assert_eq!(indexes.len(), 3);
+    assert!(matches!(
+        indexes[&broken.content().did],
+        Err(StoreError::Tree(TreeError::Missing(cid))) if cid == lost
+    ));
+    let index = |did| indexes[did].as_ref().expect("an index").clone();
+    assert_eq!(index(&first.did).head(), Some(&own.commit));
+    let store = |did| Store::new(index(did), blobs.clone(), ROOM);
     assert!(store(&other).block(&record).is_some());
     assert!(store(&first.did).block(&record).is_none());
     assert!(store(&other).block(own.commit.cid()).is_none());
-    // Without a valid signature, the form of a commit gives no account.
+    let own_store = store(&first.did);
+    assert!(write_repository(&own.commit, &own_store, Vec::new()).expect("a file") == first.car);
+    let mut expected = blocks.clone();
+    expected.insert(Codec::Drisl, theirs.bytes().to_vec());
+    let export = write_repository(&theirs, &store(&other), Vec::new()).expect("a file");
+    let export = Repository::read(export.as_slice(), LIMITS);
+    assert_eq!(export.expect("a repository").blocks, expected);
+
+    // A tree cannot take a block of another account by its identifier.
+    let (_, foreign) = own
+        .tree
+        .entries(&[], &own.blocks)
+        .next()
+        .expect("a record")
+        .expect("a record");
+    let mut thief = store(&other);
+    let mut blocks = BlockMap::default();
+    tree.insert(b"test.cat.note/3", foreign, &thief)
+        .expect("a tree");
+    let mut draft = theirs.content().clone();
+    draft.data = tree.save(&mut blocks).expect("a tree");
+    draft.rev = "3mzzzzzzzzzz2".parse().expect("a TID");
+    thief.add(&blocks).expect("room");
+    let mut writer = SegmentWriter::new(Vec::new()).expect("a segment");
+    let stolen = draft.sign(first.signature).expect("a commit");
+    assert!(matches!(
+        thief.checkpoint(&stolen, &mut writer),
+        Err(StoreError::Missing(cid)) if cid == foreign
+    ));
+
+    // Nor through a record with the form of a node, which becomes a tree later.
+    let mut blocks = BlockMap::default();
+    let mut inner = Tree::default();
+    inner
+        .insert(b"test.cat.note/4", foreign, &blocks)
+        .expect("a tree");
+    let hidden = inner.save(&mut blocks).expect("a tree");
+    let mut outer = Tree::default();
+    outer
+        .insert(b"test.cat.note/5", hidden, &blocks)
+        .expect("a tree");
+    let mut draft = theirs.content().clone();
+    draft.data = outer.save(&mut blocks).expect("a tree");
+    draft.rev = "3mzzzzzzzzzz2".parse().expect("a TID");
+    let carrier = draft.clone().sign(first.signature).expect("a commit");
+    let mut thief = store(&other);
+    thief.add(&blocks).expect("room");
+    let more = segment(|writer| {
+        let _ = thief.checkpoint(&carrier, writer).expect("a segment");
+    });
+    let longer = [file.as_slice(), &more].concat();
+    let read = graph(&longer).expect("a file");
+    let longer = Blobs::of(&read).expect("blobs");
+    let mut indexes = Index::rebuild(&longer, &|_| true).expect("indexes");
+    let index = indexes.remove(&other).expect("the account");
+    let thief = Store::new(index.expect("an index"), longer, ROOM);
+    draft.data = hidden;
+    draft.rev = "3mzzzzzzzzzz3".parse().expect("a TID");
+    let stolen = draft.sign(first.signature).expect("a commit");
+    assert!(matches!(
+        thief.checkpoint(&stolen, &mut writer),
+        Err(StoreError::Missing(cid)) if cid == foreign
+    ));
+
+    // A commit without a valid signature is reported, and hides no other account.
     let indexes = Index::rebuild(&blobs, &|commit| holds(&steps, commit)).expect("indexes");
-    assert_eq!(indexes.keys().collect::<Vec<_>>(), [&first.did]);
+    assert!(indexes[&first.did].is_ok());
+    assert!(matches!(indexes[&other], Err(StoreError::Refused)));
 }
 
 #[test]
@@ -249,15 +362,12 @@ fn a_checkpoint_needs_room_a_later_revision_and_its_tree() {
     });
     let read_back = graph(&file).expect("a file");
     let blobs = Blobs::of(&read_back).expect("blobs");
-    assert!(matches!(
-        Index::rebuild(&blobs, &|_| true),
-        Err(StoreError::Fork(did)) if did == first.did
-    ));
-    let indexes = Index::rebuild(&blobs, &|commit| commit == &read.commit);
-    let index = indexes
-        .expect("an index")
-        .remove(&first.did)
-        .expect("the account");
+    let index = |holds: &dyn Fn(&Commit) -> bool| {
+        let mut indexes = Index::rebuild(&blobs, holds).expect("indexes");
+        indexes.remove(&first.did).expect("the account")
+    };
+    assert!(matches!(index(&|_| true), Err(StoreError::Fork)));
+    let index = index(&|commit| commit == &read.commit).expect("an index");
     let store = Store::new(index, blobs, ROOM);
     assert!(matches!(
         store.checkpoint(&fork, &mut writer),
@@ -279,8 +389,7 @@ fn bytes_that_do_not_have_both_names_are_absent() {
     let file = first_file(&steps[0], &steps[0].car);
     let read_back = graph(&file).expect("a file");
     let blobs = Blobs::of(&read_back).expect("blobs");
-    let index = Index::rebuild(&blobs, &|_| true).expect("an index");
-    let index = index[&steps[0].did].clone();
+    let index = rebuilt(&blobs, &steps).expect("an index");
     let top: Cid = steps[0].data;
     let pin = *index.pin(&top).expect("a pin");
     let mut bytes = blobs.blob(&pin).expect("a blob").into_owned();

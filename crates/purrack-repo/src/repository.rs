@@ -109,8 +109,8 @@ pub struct Repository {
 impl Repository {
     /// Read a whole repository.
     ///
-    /// The blocks of the file stay in memory, at most `limits.max_bytes`. Their
-    /// order does not matter.
+    /// The blocks of the file stay in memory next to a copy of those that the commit
+    /// reaches, so this can need twice `limits.max_bytes`. Their order does not matter.
     ///
     /// # Errors
     /// [`RepositoryError`] if a block is corrupt, if the commit, a node or a

@@ -41,6 +41,11 @@ impl BlockMap {
         self.0.is_empty()
     }
 
+    /// Keep only the blocks whose identifiers `keep` accepts.
+    pub(crate) fn retain(&mut self, keep: impl Fn(&Cid) -> bool) {
+        self.0.retain(|cid, _| keep(cid));
+    }
+
     /// The blocks in the order of their identifiers.
     pub fn iter(&self) -> impl Iterator<Item = (&Cid, &[u8])> {
         self.0.iter().map(|(cid, bytes)| (cid, bytes.as_slice()))

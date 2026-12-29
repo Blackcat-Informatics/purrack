@@ -60,15 +60,17 @@ assert_eq!(proof.record, None);
 | Slices | `write_slice` holds the new blocks of a commit and what the check of its changes needs. `Slice::read` undoes the stated changes, at most one for each key, and compares the result with the tree before. The slice of a commit without changes can lack the top node |
 | Proofs | `write_proof` and `Proof::read` show the record under one key, or that there is none |
 | Storage | Each block is one blob of a [GTS](https://docs.rs/purrdf-gts) file with its exact bytes. An `Index` maps the identifiers of one account to the pins of GTS, and both names are checked against the bytes |
-| Reopening | `Index::rebuild` needs the blobs of the file alone. It takes the newest commit of each account that the caller accepts, and every block of its tree |
-| New blocks | A `Store` holds them in memory up to a limit. `Store::checkpoint` writes them alone to a segment, and `Store::published` drops them when the file is durable |
+| Reopening | `Index::rebuild` needs the blobs of the file alone. It takes the newest commit that a checkpoint wrote for each account, asks the caller for its signature, and needs every block of its tree. A record with the form of a commit is no head, and the fault of one account leaves the others readable |
+| New blocks | A `Store` holds them in memory up to a limit. `Store::checkpoint` writes those that the commit reaches to a segment, and refuses a commit that reaches a block which the account lacks. `Store::published` drops them when the file is durable |
 
 Reading does not check the signature, because the reader then has no identity to
 check it with. Call `Commit::verify` before you use the result. Compare the
 revision with that of the last commit as well, because an old commit keeps a valid
 signature.
 
-A reader of a CAR file holds the blocks in memory, up to the limit of the file. A
+A reader of a CAR file holds the blocks in memory. `Repository::read` and
+`Slice::read` hold a second copy of those that they return, so they can need twice
+the limit of the file. A
 file that was cut between two blocks has no mark of it, and the missing part shows
 when the tree is read. The files carry no media: a record refers to its blobs by
 their identifiers.

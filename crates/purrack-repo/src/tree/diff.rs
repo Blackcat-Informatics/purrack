@@ -152,6 +152,13 @@ impl Iterator for Contents<'_> {
     }
 }
 
+/// The nodes and the records of a tree. One block can be both.
+#[derive(Debug, Default)]
+pub(crate) struct Parts {
+    pub(crate) nodes: BTreeSet<Cid>,
+    pub(crate) records: BTreeSet<Cid>,
+}
+
 /// A change at one key: a creation, an update or a deletion.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
@@ -187,6 +194,35 @@ impl Tree {
     #[must_use]
     pub fn contents<'a>(&self, blocks: &'a dyn Blocks) -> Contents<'a> {
         Contents(Entries::new(self, &[], blocks))
+    }
+
+    /// The nodes and the records of this tree apart, without the subtrees whose top
+    /// node `known` accepts. The top node of such a subtree is still checked at its
+    /// place. No record is read.
+    pub(crate) fn parts(
+        &self,
+        blocks: &dyn Blocks,
+        known: &dyn Fn(&Cid) -> bool,
+    ) -> Result<Parts, TreeError> {
+        let mut parts = Parts::default();
+        let mut rest = Entries::new(self, &[], blocks);
+        loop {
+            if let Some((_, cid)) = rest.subtree() {
+                let cid = cid.ok_or(TreeError::Unsaved)?;
+                let after = rest.items.len().saturating_sub(1);
+                rest.open()?;
+                if known(&cid) {
+                    rest.items.truncate(after);
+                } else {
+                    parts.nodes.insert(cid);
+                }
+            } else if let Some((_, record)) = rest.record() {
+                rest.items.pop();
+                parts.records.insert(record);
+            } else {
+                return Ok(parts);
+            }
+        }
     }
 
     /// The changes from this tree to `after`, in the order of keys.

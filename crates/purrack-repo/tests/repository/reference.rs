@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use purrack_repo::store::{Blobs, Index, Store};
 use purrack_repo::{BlockMap, Change, Repository, Slice, Tree, write_repository, write_slice};
 
-use super::store::{ROOM, graph, holds, segment};
+use super::store::{ROOM, graph, rebuilt, segment};
 use super::{LIMITS, Step, blocks_of, read_steps};
 
 fn steps() -> Vec<Step> {
@@ -32,9 +32,7 @@ fn its_repository_goes_through_gts_and_new_commits() {
         let bytes = file.clone();
         let read = graph(&bytes).expect("a file");
         let blobs = Blobs::of(&read).expect("blobs");
-        let mut indexes =
-            Index::rebuild(&blobs, &|commit| holds(&steps, commit)).expect("an index");
-        let (_, index) = indexes.pop_first().expect("the account");
+        let index = rebuilt(&blobs, &steps).expect("an index");
         let head = index.head().expect("a commit").clone();
         let mut store = Store::new(index, blobs, ROOM);
 
@@ -64,8 +62,7 @@ fn its_repository_goes_through_gts_and_new_commits() {
     let last = steps.last().expect("a commit");
     let read = graph(&file).expect("a file");
     let blobs = Blobs::of(&read).expect("blobs");
-    let mut indexes = Index::rebuild(&blobs, &|commit| holds(&steps, commit)).expect("an index");
-    let (_, index) = indexes.pop_first().expect("the account");
+    let index = rebuilt(&blobs, &steps).expect("an index");
     let head = index.head().expect("a commit").clone();
     let export = write_repository(&head, &Store::new(index, blobs, 0), Vec::new());
     let export = Repository::read(export.expect("a file").as_slice(), LIMITS);

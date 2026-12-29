@@ -22,8 +22,8 @@ use purrack_atproto::{Cid, Codec, Did};
 use purrdf_gts::v2::{RdfGraph, SegmentWriteError, SegmentWriter, ValueName, Visibility};
 
 use crate::blocks::{BlockMap, Blocks};
-use crate::commit::Commit;
-use crate::tree::{Tree, TreeError};
+use crate::commit::{Commit, CommitError};
+use crate::tree::{Parts, Tree, TreeError};
 
 /// A source of blobs by their pins.
 ///
@@ -33,13 +33,20 @@ pub trait Pinned {
     fn blob(&self, pin: &ValueName) -> Option<Cow<'_, [u8]>>;
 }
 
+/// The media type of a commit that [`Store::checkpoint`] wrote as the head of an
+/// account. A record can have the form of a commit, and it never has this label.
+const HEAD: &str = "application/x.purrack.commit";
+
 /// The blobs of a GTS file of generation 2 that was read.
 #[derive(Clone, Default)]
-pub struct Blobs<'a>(BTreeMap<[u8; 32], &'a [u8]>);
+pub struct Blobs<'a> {
+    bytes: BTreeMap<[u8; 32], &'a [u8]>,
+    heads: BTreeSet<[u8; 32]>,
+}
 
 impl fmt::Debug for Blobs<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Blobs").field(&self.0.len()).finish()
+        f.debug_tuple("Blobs").field(&self.bytes.len()).finish()
     }
 }
 
@@ -59,17 +66,22 @@ impl<'a> Blobs<'a> {
         }
         let blobs = file.blobs.iter();
         let visible = blobs.filter(|blob| !file.references.visible.hides_blob(&blob.name.digest));
-        Ok(Self(
-            visible
-                .map(|blob| (blob.name.digest, &*blob.bytes))
-                .collect(),
-        ))
+        let mut found = Self::default();
+        for blob in visible {
+            found.bytes.insert(blob.name.digest, &*blob.bytes);
+            // The same bytes can also be a record without the label.
+            if blob.media_type.as_deref() == Some(HEAD) {
+                found.heads.insert(blob.name.digest);
+            }
+        }
+        Ok(found)
     }
 }
 
 impl Pinned for Blobs<'_> {
     fn blob(&self, pin: &ValueName) -> Option<Cow<'_, [u8]>> {
-        self.0.get(&pin.digest).map(|bytes| Cow::Borrowed(*bytes))
+        let bytes = self.bytes.get(&pin.digest)?;
+        Some(Cow::Borrowed(*bytes))
     }
 }
 
@@ -81,15 +93,20 @@ pub enum StoreError {
     Incomplete,
     /// The file has frames after its last commit.
     Uncommitted,
-    /// This account has two valid commits of one revision.
-    Fork(Did),
-    /// The newest commit of this account has no complete tree.
-    Tree(Did, TreeError),
+    /// A blob with the label of a head is no commit.
+    Commit(CommitError),
+    /// The account did not sign its newest commit.
+    Refused,
+    /// The account has two valid commits of its newest revision.
+    Fork,
+    /// The tree of the commit is not valid, or the file lacks a block of it.
+    Tree(TreeError),
     /// The commit belongs to another account.
     OtherAccount,
     /// The revision does not follow that of the last commit.
     Revision,
-    /// This block is neither new nor in the file.
+    /// The commit reaches this block, which is neither new nor one of the account in
+    /// the file.
     Missing(Cid),
     /// The new blocks have more bytes than the limit.
     Full,
@@ -102,8 +119,10 @@ impl fmt::Display for StoreError {
         match self {
             Self::Incomplete => f.write_str("the GTS file was not read as a whole"),
             Self::Uncommitted => f.write_str("the GTS file has frames after its last commit"),
-            Self::Fork(did) => write!(f, "{did} has two commits of one revision"),
-            Self::Tree(did, _) => write!(f, "the tree of {did} is not complete"),
+            Self::Commit(_) => f.write_str("the file names a head that is no commit"),
+            Self::Refused => f.write_str("the account did not sign its newest commit"),
+            Self::Fork => f.write_str("the account has two commits of one revision"),
+            Self::Tree(_) => f.write_str("the tree of the commit is not valid"),
             Self::OtherAccount => f.write_str("the commit belongs to another account"),
             Self::Revision => f.write_str("the revision does not follow the last one"),
             Self::Missing(cid) => write!(f, "the block {cid} is missing"),
@@ -116,7 +135,8 @@ impl fmt::Display for StoreError {
 impl core::error::Error for StoreError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
-            Self::Tree(_, error) => Some(error),
+            Self::Commit(error) => Some(error),
+            Self::Tree(error) => Some(error),
             Self::Write(error) => Some(error),
             _ => None,
         }
@@ -129,6 +149,9 @@ pub struct Index {
     did: Did,
     head: Option<Commit>,
     pins: BTreeMap<Cid, ValueName>,
+    /// The nodes among them. All that such a node reaches has a pin. A record can have
+    /// the form of a node, and what it names was never looked for.
+    nodes: BTreeSet<Cid>,
 }
 
 impl Index {
@@ -139,65 +162,81 @@ impl Index {
             did,
             head: None,
             pins: BTreeMap::new(),
+            nodes: BTreeSet::new(),
         }
     }
 
     /// Build the index of every account from the blobs of a file alone.
     ///
-    /// A blob is a commit if it has the form of one and `holds` accepts it. Call
-    /// [`Commit::verify`] there with the identity that the account had: a record can
-    /// have the form of a commit, and only the signature tells them apart. The
-    /// newest revision counts for each account. Blocks that it does not reach, such
-    /// as deleted records, get no pin.
+    /// The newest commit that [`Store::checkpoint`] wrote for an account counts. A
+    /// record with the form of a commit does not. `holds` decides whether the account
+    /// signed that commit: call [`Commit::verify`] there with the identity that the
+    /// account had at that time. Blocks that the commit does not reach, such as deleted
+    /// records, get no pin.
+    ///
+    /// Each account has a result of its own, so the fault of one leaves the others
+    /// readable. An older commit never takes the place of one that fails.
     ///
     /// # Errors
-    /// [`StoreError`] if an account has two commits of its newest revision, or if a
-    /// block of its tree is missing.
+    /// [`StoreError::Commit`] if a blob with the label of a head is no commit. For one
+    /// account, [`StoreError`] if `holds` refuses its newest commit, if it has two of
+    /// that revision, or if a block of the tree is missing or not valid.
     pub fn rebuild(
         blobs: &Blobs<'_>,
         holds: &dyn Fn(&Commit) -> bool,
-    ) -> Result<BTreeMap<Did, Self>, StoreError> {
-        let mut all = BTreeMap::new();
-        let mut heads: BTreeMap<Did, Commit> = BTreeMap::new();
-        let mut forks: BTreeMap<Did, Commit> = BTreeMap::new();
-        for bytes in blobs.0.values() {
-            all.insert(Cid::of(Codec::Drisl, bytes), *bytes);
-            let Ok(commit) = Commit::from_bytes(bytes) else {
-                continue;
-            };
-            if !holds(&commit) {
-                continue;
-            }
-            let did = commit.content().did.clone();
+    ) -> Result<BTreeMap<Did, Result<Self, StoreError>>, StoreError> {
+        let mut newest: BTreeMap<Did, Vec<Commit>> = BTreeMap::new();
+        for bytes in blobs.heads.iter().filter_map(|head| blobs.bytes.get(head)) {
+            let commit = Commit::from_bytes(bytes).map_err(StoreError::Commit)?;
             let revision = commit.content().rev;
-            match heads.get(&did).map(|head| head.content().rev) {
-                Some(newest) if newest > revision => {}
-                Some(newest) if newest == revision => {
-                    forks.insert(did, commit);
+            match newest.entry(commit.content().did.clone()) {
+                Entry::Vacant(commits) => {
+                    commits.insert(vec![commit]);
                 }
-                _ => {
-                    heads.insert(did, commit);
+                Entry::Occupied(mut commits) => {
+                    let commits = commits.get_mut();
+                    let last = commits.first().map(|last| last.content().rev);
+                    if last < Some(revision) {
+                        commits.clear();
+                    }
+                    if last <= Some(revision) {
+                        commits.push(commit);
+                    }
                 }
             }
         }
-        let all = Checked(all);
-        let mut indexes = BTreeMap::new();
-        for (did, head) in heads {
-            let fork = forks.get(&did).map(|fork| fork.content().rev);
-            if fork == Some(head.content().rev) {
-                return Err(StoreError::Fork(did));
-            }
-            let pins = all
-                .pins(&head)
-                .map_err(|error| StoreError::Tree(did.clone(), error))?;
-            let index = Self {
-                did: did.clone(),
-                head: Some(head),
-                pins,
-            };
-            indexes.insert(did, index);
+        let bytes = blobs.bytes.values();
+        let all = Checked(
+            bytes
+                .map(|bytes| (Cid::of(Codec::Drisl, bytes), *bytes))
+                .collect(),
+        );
+        let indexes = newest.into_iter().map(|(did, commits)| {
+            let index = Self::open(&did, commits, &all, holds);
+            (did, index)
+        });
+        Ok(indexes.collect())
+    }
+
+    /// The index of `did`, whose newest commits are `commits`.
+    fn open(
+        did: &Did,
+        commits: Vec<Commit>,
+        all: &Checked<'_>,
+        holds: &dyn Fn(&Commit) -> bool,
+    ) -> Result<Self, StoreError> {
+        let mut commits = commits.into_iter().filter(holds);
+        let head = commits.next().ok_or(StoreError::Refused)?;
+        if commits.next().is_some() {
+            return Err(StoreError::Fork);
         }
-        Ok(indexes)
+        let (pins, nodes) = all.pins(&head).map_err(StoreError::Tree)?;
+        Ok(Self {
+            did: did.clone(),
+            head: Some(head),
+            pins,
+            nodes,
+        })
     }
 
     /// The account.
@@ -228,26 +267,27 @@ impl Blocks for Checked<'_> {
     }
 }
 
+type Pins = (BTreeMap<Cid, ValueName>, BTreeSet<Cid>);
+
 impl Checked<'_> {
-    fn pins(&self, head: &Commit) -> Result<BTreeMap<Cid, ValueName>, TreeError> {
+    /// The pins of all that `head` reaches, and the nodes among them.
+    fn pins(&self, head: &Commit) -> Result<Pins, TreeError> {
         let tree = Tree::open(&head.content().data, self)?;
+        let parts = tree.parts(self, &|_| false)?;
         let mut pins = BTreeMap::from([(*head.cid(), ValueName::of(head.bytes()))]);
-        for cid in tree.contents(self) {
-            let cid = cid?;
-            // One record can stand under many keys.
-            if let Entry::Vacant(pin) = pins.entry(cid) {
-                let bytes = self.0.get(&cid).ok_or(TreeError::Missing(cid))?;
-                pin.insert(ValueName::of(bytes));
-            }
+        for cid in parts.nodes.iter().chain(&parts.records) {
+            let bytes = self.0.get(cid).ok_or(TreeError::Missing(*cid))?;
+            pins.insert(*cid, ValueName::of(bytes));
         }
-        Ok(pins)
+        Ok((pins, parts.nodes))
     }
 }
 
 /// The blocks of one account: those in the file by their pins, and the new ones in
 /// memory up to a limit.
 ///
-/// A block of another account is absent here, even if the file holds it. The pins of
+/// A block of another account is absent here, even if the file holds it, and
+/// [`checkpoint`](Self::checkpoint) refuses a commit that reaches one. The pins of
 /// blocks that a later commit no longer reaches stay until the next
 /// [`Index::rebuild`].
 #[derive(Debug)]
@@ -265,6 +305,9 @@ pub struct Store<S> {
 pub struct Checkpoint {
     head: Commit,
     pins: Vec<(Cid, ValueName)>,
+    nodes: BTreeSet<Cid>,
+    /// Every new block of that time, whether the head reaches it or not.
+    seen: BTreeSet<Cid>,
 }
 
 impl<S: Pinned> Store<S> {
@@ -310,21 +353,51 @@ impl<S: Pinned> Store<S> {
         Ok(())
     }
 
-    /// Append the new blocks and then `head` to a segment.
+    /// Append the new blocks that `head` reaches, and then `head`, to a segment.
     ///
     /// The order of the blocks depends on their identifiers alone, so the same
     /// blocks give the same bytes. The caller ends the segment with a GTS commit,
     /// publishes the file and then calls [`published`](Self::published). Until then
     /// the store stays as it was, so a failed publication loses nothing.
     ///
+    /// The signature is not checked. Call [`Commit::verify`] first, because
+    /// [`Index::rebuild`] gives no index for an account that did not sign its newest
+    /// commit.
+    ///
     /// # Errors
     /// [`StoreError`] if `head` belongs to another account or does not follow the
-    /// last commit, if its top node is missing, or if the writer fails.
+    /// last commit, if this store lacks a node or a record that `head` reaches, or if
+    /// the writer fails. A record whose identifier has another codec than DRISL counts
+    /// as lacking. Only a failure of the writer comes after the first block.
     pub fn checkpoint<W: Write>(
         &self,
         head: &Commit,
         writer: &mut SegmentWriter<W>,
     ) -> Result<Checkpoint, StoreError> {
+        self.follows(head)?;
+        let parts = self.reached(head).map_err(|error| match error {
+            TreeError::Missing(cid) => StoreError::Missing(cid),
+            error => StoreError::Tree(error),
+        })?;
+        let mut pins = Vec::new();
+        let blocks = self.new.iter();
+        let blocks =
+            blocks.filter(|(cid, _)| parts.nodes.contains(cid) || parts.records.contains(cid));
+        let blocks = blocks.map(|(cid, bytes)| (cid, bytes, None));
+        for (cid, bytes, label) in blocks.chain([(head.cid(), head.bytes(), Some(HEAD))]) {
+            writer.add_blob(bytes, label).map_err(StoreError::Write)?;
+            pins.push((*cid, ValueName::of(bytes)));
+        }
+        Ok(Checkpoint {
+            head: head.clone(),
+            pins,
+            nodes: parts.nodes,
+            seen: self.new.iter().map(|(cid, _)| *cid).collect(),
+        })
+    }
+
+    /// Check that `head` is a later commit of this account.
+    fn follows(&self, head: &Commit) -> Result<(), StoreError> {
         let content = head.content();
         if content.did != self.index.did {
             return Err(StoreError::OtherAccount);
@@ -333,37 +406,41 @@ impl<S: Pinned> Store<S> {
         if last.is_some_and(|last| last >= content.rev) {
             return Err(StoreError::Revision);
         }
-        if self.block(&content.data).is_none() {
-            return Err(StoreError::Missing(content.data));
-        }
-        let mut pins = Vec::new();
-        let blocks = self.new.iter().filter(|(cid, _)| *cid != head.cid());
-        let blocks = blocks.chain([(head.cid(), head.bytes())]);
-        for (cid, bytes) in blocks {
-            writer.add_blob(bytes, None).map_err(StoreError::Write)?;
-            pins.push((*cid, ValueName::of(bytes)));
-        }
-        Ok(Checkpoint {
-            head: head.clone(),
-            pins,
-        })
+        Ok(())
     }
 
-    /// Take the blocks of a durable `checkpoint` from `source`, which holds them now,
-    /// and drop them from memory. Blocks that were added later stay.
-    pub fn published(&mut self, checkpoint: Checkpoint, source: S) {
-        self.source = source;
-        let written: BTreeSet<_> = checkpoint.pins.iter().map(|(cid, _)| *cid).collect();
-        self.index.pins.extend(checkpoint.pins);
-        self.index.head = Some(checkpoint.head);
-        let mut new = BlockMap::default();
-        for (cid, bytes) in self.new.iter() {
-            if !written.contains(cid) {
-                new.insert(cid.codec(), bytes.to_vec());
-            }
+    /// What `head` reaches, without the subtrees that an earlier commit reached.
+    fn reached(&self, head: &Commit) -> Result<Parts, TreeError> {
+        let tree = Tree::open(&head.content().data, self)?;
+        let parts = tree.parts(self, &|cid| self.index.nodes.contains(cid))?;
+        let is_held = |cid: &Cid| {
+            cid.codec() == Codec::Drisl
+                && (self.new.block(cid).is_some() || self.index.pin(cid).is_some())
+        };
+        match parts.records.iter().find(|cid| !is_held(cid)) {
+            Some(cid) => Err(TreeError::Missing(*cid)),
+            None => Ok(parts),
         }
-        self.new_bytes = new.iter().map(|(_, bytes)| bytes.len()).sum();
-        self.new = new;
+    }
+
+    /// Take the blocks of a durable `checkpoint` from `source`, which holds them now.
+    ///
+    /// Every block that was new at the checkpoint leaves memory, also one that its
+    /// commit does not reach, such as a node of an intermediate tree. Blocks that were
+    /// added later stay.
+    ///
+    /// # Errors
+    /// [`StoreError`] if the checkpoint belongs to another account or does not follow
+    /// the last commit. The store then stays as it was.
+    pub fn published(&mut self, checkpoint: Checkpoint, source: S) -> Result<(), StoreError> {
+        self.follows(&checkpoint.head)?;
+        self.source = source;
+        self.index.pins.extend(checkpoint.pins);
+        self.index.nodes.extend(checkpoint.nodes);
+        self.index.head = Some(checkpoint.head);
+        self.new.retain(|cid| !checkpoint.seen.contains(cid));
+        self.new_bytes = self.new.iter().map(|(_, bytes)| bytes.len()).sum();
+        Ok(())
     }
 }
 

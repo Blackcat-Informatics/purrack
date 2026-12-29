@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use purrack_atproto::{Cid, Codec, DataError};
 
+pub(crate) use self::diff::Parts;
 pub use self::diff::{Change, Contents, Entries};
 use self::node::{Bounds, Child, Entry, Node};
 use crate::blocks::{BlockMap, Blocks};
