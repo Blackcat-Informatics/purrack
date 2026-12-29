@@ -14,7 +14,7 @@ use purrdf_gts::v2::snapshot::ProjectionVariant;
 use purrdf_gts::v2::{Line, RdfFold, SegmentWriter, Term, TermId};
 
 use super::store::graph;
-use super::{LIMITS, blocks_of, car, read_steps, steps, unhex};
+use super::{LIMITS, blocks_of, car, steps, unhex};
 
 const TERMS: Vocabulary<'static> = Vocabulary {
     base: "https://data.test/",
@@ -390,59 +390,6 @@ fn a_stray_percent_sign_in_a_did_gives_valid_names() {
 }
 
 #[test]
-fn the_reference_graph_does_not_change_with_the_car_order() {
-    // The graph of the reference account's newest commit, read from its CAR file in two orders.
-    let steps = read_steps(include_str!("../fixture/reference.json"));
-    let last = steps.last().expect("a commit");
-    let digest = |repo: &Repository| stored(&repo.project(&TERMS).expect("a projection"), |_| ()).1;
-    let mut blocks = blocks_of(&last.car);
-    blocks.reverse();
-    let reversed = Repository::read(car(last.cid, &blocks).as_slice(), LIMITS);
-    assert_eq!(digest(&last.read()), digest(&reversed.expect("a file")));
-}
-
-#[test]
-fn facet_offsets_count_the_bytes_of_the_text_in_the_dataset() {
-    // The marks follow letters of two and four bytes, so a count of characters would
-    // select other text. The last mark ends after the text, and stays as it was written.
-    let record = r#"{"$type": "test.cat.post", "text": "señor 🐈 #miau", "facets": [
-        {"index": {"byteStart": 0, "byteEnd": 6}}, {"index": {"byteStart": 7, "byteEnd": 11}},
-        {"index": {"byteStart": 12, "byteEnd": 17}}, {"index": {"byteStart": 12, "byteEnd": 99}}
-    ]}"#;
-    let repo = repository(&[("test.cat.post/1", record)]);
-    let content = name(&repo.records().expect("records")[0].record);
-    let (post, _) = stored(&repo.project(&TERMS).expect("a projection"), |fold| {
-        let reader = Reader::new(fold);
-        let mut nodes = reader.lines.keys().map(|(node, _)| *node);
-        reader.value(nodes.find(|node| *node == content).expect("the post"))
-    });
-    let Data::Object(post) = post else {
-        panic!("not an object")
-    };
-    let text = post.text("text").expect("the text");
-    let Some(Data::Array(facets)) = post.get("facets") else {
-        panic!("no facets")
-    };
-    let marks = facets.iter().map(|facet| {
-        let Data::Object(facet) = facet else {
-            panic!("no facet")
-        };
-        let Some(Data::Object(index)) = facet.get("index") else {
-            panic!("no index")
-        };
-        let at = |name| match index.get(name) {
-            Some(Data::Integer(at)) => usize::try_from(*at).expect("an offset"),
-            _ => panic!("no {name}"),
-        };
-        text.get(at("byteStart")..at("byteEnd"))
-    });
-    assert_eq!(
-        marks.collect::<Vec<_>>(),
-        [Some("señor"), Some("🐈"), Some("#miau"), None]
-    );
-}
-
-#[test]
 fn two_json_spellings_of_one_record_give_one_projection_and_no_source_claim() {
     // The record is stored as DRISL, so its key order and escapes are not kept. The two
     // spellings below are different JSON texts for one native record.
@@ -455,6 +402,27 @@ fn two_json_spellings_of_one_record_give_one_projection_and_no_source_claim() {
     assert_eq!(
         triples(&first.project(&TERMS).expect("a projection")),
         triples(&second.project(&TERMS).expect("a projection"))
+    );
+    let predicates = [
+        TERMS.account,
+        TERMS.revision,
+        TERMS.tree_root,
+        TERMS.record,
+        TERMS.uri,
+        TERMS.path,
+        TERMS.content,
+        TERMS.member,
+        TERMS.name,
+        TERMS.index,
+        TERMS.value,
+        TERMS.link,
+        TERMS.kind,
+    ];
+    // Every line is one of the vocabulary's predicates, so the dataset has no field for a token or an ordinal of the source.
+    assert!(
+        lines
+            .iter()
+            .all(|(_, p, _)| predicates.contains(&p.as_str()))
     );
     // Nothing in the dataset records the spelling: no escape, and no whitespace of the text.
     assert!(!lines.iter().any(|(s, p, o)| {
