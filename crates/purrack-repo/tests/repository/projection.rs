@@ -441,3 +441,25 @@ fn facet_offsets_count_the_bytes_of_the_text_in_the_dataset() {
         [Some("señor"), Some("🐈"), Some("#miau"), None]
     );
 }
+
+#[test]
+fn two_json_spellings_of_one_record_give_one_projection_and_no_source_claim() {
+    // The record is stored as DRISL, so its key order and escapes are not kept. The two
+    // spellings below are different JSON texts for one native record.
+    let plain = r#"{"$type": "test.cat.note", "text": "é"}"#;
+    let spelled = "{\"text\": \"\\u00e9\",\n  \"$type\": \"test.cat.note\"}";
+    let first = repository(&[("test.cat.note/1", plain)]);
+    let second = repository(&[("test.cat.note/1", spelled)]);
+    assert_eq!(first.commit.cid(), second.commit.cid());
+    let lines = triples(&first.project(&TERMS).expect("a projection"));
+    assert_eq!(
+        triples(&first.project(&TERMS).expect("a projection")),
+        triples(&second.project(&TERMS).expect("a projection"))
+    );
+    // Nothing in the dataset records the spelling: no escape, and no whitespace of the text.
+    assert!(!lines.iter().any(|(s, p, o)| {
+        [s, p, o]
+            .iter()
+            .any(|t| t.contains("\\u00e9") || t.contains('\n'))
+    }));
+}
