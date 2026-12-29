@@ -29,7 +29,7 @@ pub struct Vocabulary<'a> {
     pub revision: &'a str,
     /// From a commit to the root of its tree.
     pub tree_root: &'a str,
-    /// From a commit to each record that it reaches.
+    /// From a commit to each record in the dataset.
     pub record: &'a str,
     /// From a record to its AT URI, as text.
     pub uri: &'a str,
@@ -171,9 +171,13 @@ impl Repository {
     ///
     /// The lines stand in the default graph, and there are no blank nodes.
     ///
-    /// The dataset names no record that `audience` refuses, but it does not say that any
-    /// is left out. It still names the commit and the root of the whole tree, and an
-    /// accepted record can name another by a link or in its text.
+    /// The dataset names no record that `audience` refuses, and it does not declare that
+    /// any record is left out. It is not a private view, though. It holds the root of the
+    /// whole tree, which depends on the path and content identifier of every record.
+    /// A reader that holds the dataset can rebuild that root for the records it has, and
+    /// compare it with the root. So the reader can tell that a record is missing, and can
+    /// confirm a guess of a missing record's content. An accepted record can also name a
+    /// refused one by a link or in its text.
     ///
     /// The dataset is derived data: the blocks stay the authority, and it proves neither
     /// the signature nor that it is complete. The records and the commit are those of

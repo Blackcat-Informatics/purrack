@@ -328,7 +328,7 @@ fn triples(fold: &RdfFold) -> BTreeSet<Triple> {
 }
 
 #[test]
-fn an_audience_gets_its_records_and_the_omission_shows_only_in_coverage() {
+fn an_audience_names_only_its_records_but_its_root_still_betrays_a_missing_one() {
     let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
     let repo = repository(&[("test.cat.note/1", note), ("test.cat.post/1", POST)]);
     let whole = repo.project(&TERMS).expect("a projection");
@@ -361,14 +361,15 @@ fn an_audience_gets_its_records_and_the_omission_shows_only_in_coverage() {
 }
 
 #[test]
-fn a_withheld_record_block_is_refused_and_not_left_out() {
+fn a_withheld_record_block_is_refused_before_any_audience_sees_it() {
+    // The audience projection needs the repository, and the repository needs every record.
     let [first, _] = steps();
     let withheld = first.read().records().expect("records")[0].record;
     let mut blocks = blocks_of(&first.car);
     blocks.retain(|(cid, _)| *cid != withheld);
     match Repository::read(car(first.cid, &blocks).as_slice(), LIMITS) {
         Err(RepositoryError::Missing(cid)) => assert_eq!(cid, withheld),
-        other => panic!("read without a record: {}", other.is_ok()),
+        other => panic!("a read without a record must fail, not {}", other.is_ok()),
     }
 }
 
