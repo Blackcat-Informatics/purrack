@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use purrack_atproto::{Cid, Codec, Data, Did, Limits as DataLimits, Object, StrongRef, Tid};
 use purrack_repo::{
-    BlockMap, ProjectionError, RecordView, Repository, RepositoryError, Tree, Vocabulary,
-    write_repository,
+    BlockMap, LabelError, LabelToken, ProjectionError, RecordView, Repository, RepositoryError,
+    Tree, Vocabulary, hidden_by_labels, write_repository,
 };
 use purrdf_core::canonical_labelling::{LabellingCapacity, Limit};
 use purrdf_gts::v2::snapshot::ProjectionVariant;
@@ -737,11 +737,11 @@ impl Mirror {
     /// The dataset for the decisions given now, on the applied revision, or `None` before
     /// any revision is applied. It is computed from the decisions at each call, so a
     /// cached record cannot keep a hidden one.
-    fn view(&self, labels: &[Label<'_>]) -> Option<BTreeSet<Triple>> {
+    fn view(&self, labels: &[Label<'_>], hidden: &BTreeSet<&str>) -> Option<BTreeSet<Triple>> {
         self.applied?;
         let mut out = self.head.clone();
         for (path, (_, node, lines)) in &self.records {
-            if admitted(labels, path) {
+            if admitted(labels, path) && !hidden.contains(path.as_str()) {
                 out.extend(lines.iter().cloned());
                 out.insert((self.commit.clone(), TERMS.record.to_owned(), node.clone()));
             }
@@ -751,7 +751,8 @@ impl Mirror {
 
     /// The view of an applied revision. A test that has applied one calls this.
     fn shown(&self, labels: &[Label<'_>]) -> BTreeSet<Triple> {
-        self.view(labels).expect("an applied revision")
+        self.view(labels, &BTreeSet::new())
+            .expect("an applied revision")
     }
 
     /// How many revisions the head, at index `head`, is ahead of the one applied. Before
@@ -881,7 +882,7 @@ fn an_incremental_update_matches_a_clean_rebuild() {
             .advance(0, Ok(without(&second.read(), withheld_cid)))
             .is_err()
     );
-    assert_eq!(fresh.view(&[]), None);
+    assert_eq!(fresh.view(&[], &BTreeSet::new()), None);
     assert_eq!(fresh.lag(0), 1);
 }
 
@@ -931,140 +932,130 @@ fn a_label_hides_a_record_until_every_source_withdraws() {
     assert!(has(&mirror.shown(&all_withdrawn), &shown));
 }
 
-/// A label token of the AT Protocol: its source, subject, value, creation time, negation and
-/// expiry. Times are whole numbers, and every token of one (source, subject, value) has its
-/// own creation time.
-#[derive(Clone, Copy)]
-struct Token {
-    src: &'static str,
-    uri: &'static str,
-    val: &'static str,
-    cts: i64,
-    neg: bool,
-    exp: Option<i64>,
+/// The dataset that the crate's label decision and the host's local decisions admit for
+/// one clean revision. A record is shown when no host decision and no label hides it.
+fn audience_clean(
+    repo: &Repository,
+    local: &[Label<'_>],
+    hidden: &BTreeSet<&str>,
+) -> BTreeSet<Triple> {
+    let fold = repo
+        .project_selected(&TERMS, |view| {
+            admitted(local, &view.path) && !hidden.contains(view.path.as_str())
+        })
+        .expect("a projection");
+    triples(&fold)
 }
 
-/// The host decisions that the tokens imply at the observation time `now`. Each group of
-/// (source, subject, value) has its current token, the one with the latest creation time, and
-/// arrival order does not matter. A negation retracts the group. An expired token does not
-/// hide at `now`, and an expiry at `now` already counts as expired.
-fn decisions(tokens: &[Token], now: i64) -> Vec<Label<'static>> {
-    let mut current: BTreeMap<(&str, &str, &str), Token> = BTreeMap::new();
-    for token in tokens {
-        let key = (token.src, token.uri, token.val);
-        if current.get(&key).is_none_or(|kept| token.cts > kept.cts) {
-            current.insert(key, *token);
-        }
-    }
-    current
-        .values()
-        .filter(|token| !token.neg && token.exp.is_none_or(|exp| exp > now))
-        .map(|token| (token.uri, token.src, true))
-        .collect()
-}
-
-/// A label from a later creation time retracts an earlier one, and arrival order does not
-/// change that. The retracted token stays in the history, and so does an expired one.
+/// A label that is later negated is retracted at each revision, whatever order its tokens
+/// arrive in, and an earlier-created negation does not retract it.
 #[test]
-fn a_later_negation_retracts_its_label_whatever_the_arrival_order() {
+fn a_later_negation_retracts_its_label_at_each_revision() {
     let revisions = three_revisions();
     let mut mirror = Mirror::default();
-    for (index, repo) in revisions.iter().enumerate() {
-        mirror.advance(index, Ok(repo.clone())).expect("an update");
-    }
-    let shown = format!("{}^^{STRING}", "test.cat.note/1");
-    let has =
-        |view: &BTreeSet<Triple>, line: &str| view.iter().any(|t| t.1 == TERMS.path && t.2 == line);
-    let label = Token {
-        src: "moderation",
-        uri: "test.cat.note/1",
-        val: "spam",
-        cts: 1,
-        neg: false,
-        exp: None,
+    let label = LabelToken {
+        source: "moderation",
+        subject: "test.cat.note/1",
+        value: "spam",
+        created: 1,
+        negated: false,
+        expires: None,
     };
-    let retraction = Token {
-        neg: true,
-        cts: 2,
+    let retraction = LabelToken {
+        negated: true,
+        created: 2,
         ..label
     };
-    let history = [label, retraction];
-    for order in [history.to_vec(), history.iter().rev().copied().collect()] {
-        let hidden = decisions(&order, 5);
-        assert!(hidden.is_empty(), "a later negation leaves nothing hidden");
-        assert!(has(&mirror.shown(&hidden), &shown));
-        assert_eq!(mirror.shown(&hidden), clean(&revisions[2], &hidden));
-        // Both tokens are kept, and neither is removed by the decision.
-        assert_eq!(order.len(), 2);
+    for (index, repo) in revisions.iter().enumerate() {
+        mirror.advance(index, Ok(repo.clone())).expect("an update");
+        let forward = hidden_by_labels(&[label, retraction], 5).expect("a decision");
+        let reverse = hidden_by_labels(&[retraction, label], 5).expect("a decision");
+        assert!(forward.is_empty(), "a later negation hides nothing");
+        assert_eq!(forward, reverse, "arrival order does not matter");
+        assert_eq!(
+            mirror.view(&[], &forward).expect("applied"),
+            audience_clean(repo, &[], &forward)
+        );
     }
-    // A negation with an earlier creation time than the label does not retract it.
-    let stale = Token {
-        cts: 0,
+    let stale = LabelToken {
+        created: 0,
         ..retraction
     };
-    let hidden = decisions(&[label, stale], 5);
-    assert_eq!(hidden, vec![("test.cat.note/1", "moderation", true)]);
-    assert!(!has(&mirror.shown(&hidden), &shown));
+    let kept = hidden_by_labels(&[label, stale], 5).expect("a decision");
+    assert_eq!(kept, BTreeSet::from(["test.cat.note/1"]));
 }
 
-/// A label is valid until its expiry, so at the observation time it hides the record before
-/// that instant and not from it. An expired label stays in the history.
+/// A label hides its record before its expiry and not from it, at each revision. The expired
+/// token stays in the history, and the local hide of the host still holds.
 #[test]
 fn an_expired_label_stops_hiding_at_the_observation_time() {
     let revisions = three_revisions();
     let mut mirror = Mirror::default();
-    for (index, repo) in revisions.iter().enumerate() {
-        mirror.advance(index, Ok(repo.clone())).expect("an update");
-    }
+    let history = [LabelToken {
+        source: "moderation",
+        subject: "test.cat.note/1",
+        value: "spam",
+        created: 1,
+        negated: false,
+        expires: Some(10),
+    }];
+    let local = [("test.cat.note/1", "host", true)];
     let shown = format!("{}^^{STRING}", "test.cat.note/1");
     let has =
         |view: &BTreeSet<Triple>, line: &str| view.iter().any(|t| t.1 == TERMS.path && t.2 == line);
-    let token = Token {
-        src: "moderation",
-        uri: "test.cat.note/1",
-        val: "spam",
-        cts: 1,
-        neg: false,
-        exp: Some(10),
-    };
-    let history = [token];
-    let before = decisions(&history, 9);
-    assert!(!has(&mirror.shown(&before), &shown));
-    assert_eq!(mirror.shown(&before), clean(&revisions[2], &before));
-    let at = decisions(&history, 10);
-    assert!(
-        at.is_empty(),
-        "an expiry at the observation time is expired"
-    );
-    assert!(has(&mirror.shown(&at), &shown));
-    // The expired token is still the history of the label.
-    assert_eq!(history.len(), 1);
+    for (index, repo) in revisions.iter().enumerate() {
+        mirror.advance(index, Ok(repo.clone())).expect("an update");
+        let before = hidden_by_labels(&history, 9).expect("a decision");
+        assert!(!has(&mirror.view(&[], &before).expect("applied"), &shown));
+        assert_eq!(
+            mirror.view(&[], &before).expect("applied"),
+            audience_clean(repo, &[], &before)
+        );
+        let at = hidden_by_labels(&history, 10).expect("a decision");
+        assert!(
+            at.is_empty(),
+            "an expiry at the observation time is expired"
+        );
+        assert_eq!(
+            mirror.view(&[], &at).expect("applied"),
+            audience_clean(repo, &[], &at)
+        );
+        // The host hides the record locally, and an expired label does not undo that.
+        let kept = mirror.view(&local, &at).expect("applied");
+        assert!(!has(&kept, &shown));
+        assert_eq!(kept, audience_clean(repo, &local, &at));
+    }
+    assert_eq!(history.len(), 1, "the expired token stays in the history");
 }
 
-/// A local hide decision is not a label, so an expired label does not show a record that the
-/// host still hides.
+/// Two tokens with the latest creation time give no decision, whatever their order. A tie among
+/// older tokens does not block a newest token that is unique, and that token decides.
 #[test]
-fn a_local_hide_decision_is_not_undone_by_an_expired_label() {
-    let revisions = three_revisions();
-    let mut mirror = Mirror::default();
-    for (index, repo) in revisions.iter().enumerate() {
-        mirror.advance(index, Ok(repo.clone())).expect("an update");
-    }
-    let shown = format!("{}^^{STRING}", "test.cat.note/1");
-    let has =
-        |view: &BTreeSet<Triple>, line: &str| view.iter().any(|t| t.1 == TERMS.path && t.2 == line);
-    let expired = [Token {
-        src: "moderation",
-        uri: "test.cat.note/1",
-        val: "spam",
-        cts: 1,
-        neg: false,
-        exp: Some(3),
-    }];
-    let mut labels = decisions(&expired, 9);
-    assert_eq!(labels, Vec::new());
-    labels.push(("test.cat.note/1", "host", true));
-    assert!(!has(&mirror.shown(&labels), &shown));
+fn a_tie_among_older_tokens_does_not_block_the_newest() {
+    let first = LabelToken {
+        source: "moderation",
+        subject: "test.cat.note/1",
+        value: "spam",
+        created: 3,
+        negated: false,
+        expires: None,
+    };
+    let second = LabelToken {
+        negated: true,
+        ..first
+    };
+    assert_eq!(hidden_by_labels(&[first, second], 5), Err(LabelError::Tie));
+    assert_eq!(hidden_by_labels(&[second, first], 5), Err(LabelError::Tie));
+    let newest = LabelToken {
+        created: 5,
+        ..first
+    };
+    let order = [first, newest, second];
+    // The newest token is not negated, so it hides the record whatever the older ones say.
+    let hidden = BTreeSet::from(["test.cat.note/1"]);
+    assert_eq!(hidden_by_labels(&order, 9), Ok(hidden.clone()));
+    let reversed = [second, newest, first];
+    assert_eq!(hidden_by_labels(&reversed, 9), Ok(hidden));
 }
 
 /// The bytes of each revision, as a host would persist them, are read again, each by a

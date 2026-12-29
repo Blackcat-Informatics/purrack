@@ -14,7 +14,7 @@ mod view;
 
 pub use blocks::{BlockMap, Blocks};
 pub use commit::{Commit, CommitError, Draft};
-pub use projection::{ProjectionError, Vocabulary};
+pub use projection::{LabelError, LabelToken, ProjectionError, Vocabulary, hidden_by_labels};
 pub use repository::{
     Proof, Repository, RepositoryError, Slice, read_path, write_proof, write_repository,
     write_slice,

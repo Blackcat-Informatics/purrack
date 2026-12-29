@@ -4,7 +4,7 @@
 //! The records of a repository as RDF, in the terms of the caller.
 
 use core::fmt;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use purrack_atproto::{Cid, Data, Object};
 use purrdf_gts::v2::{FoldError, Line, RdfFold, Term, TermId, TypedValue};
@@ -333,4 +333,67 @@ impl Projection<'_> {
             Data::Object(object) => self.object(node, content, count, object),
         }
     }
+}
+
+/// A label as the AT Protocol states it, with the fields that decide whether it hides a record.
+///
+/// The instants are Unix milliseconds, which the caller reads from the label. `subject` is the
+/// path of a record of this repository, which the caller maps from the label's URI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LabelToken<'a> {
+    /// The source that creates the label.
+    pub source: &'a str,
+    /// The path of the record that the label names.
+    pub subject: &'a str,
+    /// The value that the label gives the record.
+    pub value: &'a str,
+    /// When the label was created.
+    pub created: i64,
+    /// Whether the token retracts the labels of its source, subject and value.
+    pub negated: bool,
+    /// When the label stops being valid, if it has an expiry.
+    pub expires: Option<i64>,
+}
+
+/// Why the labels give no decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelError {
+    /// Two tokens of one source, subject and value have the latest creation time, so neither
+    /// is current. The specification does not order them.
+    Tie,
+}
+
+/// The record paths that the labels hide at `observed`.
+///
+/// Within each group of one source, subject and value, the token with the latest creation
+/// time is current, whatever order the tokens arrive in. A current token hides its subject
+/// unless it is negated or its expiry is at or before `observed`. A record is hidden while
+/// any source still hides it. The caller keeps every token, so the history stays.
+///
+/// # Errors
+/// [`LabelError::Tie`] if a group has two tokens with the latest creation time.
+pub fn hidden_by_labels<'a>(
+    tokens: &[LabelToken<'a>],
+    observed: i64,
+) -> Result<BTreeSet<&'a str>, LabelError> {
+    let mut groups: BTreeMap<(&str, &str, &str), Vec<LabelToken<'a>>> = BTreeMap::new();
+    for token in tokens {
+        groups
+            .entry((token.source, token.subject, token.value))
+            .or_default()
+            .push(*token);
+    }
+    let mut hidden = BTreeSet::new();
+    for group in groups.values() {
+        let newest = group.iter().map(|token| token.created).max();
+        let Some(newest) = newest else { continue };
+        let mut current = group.iter().filter(|token| token.created == newest);
+        let (Some(token), None) = (current.next(), current.next()) else {
+            return Err(LabelError::Tie);
+        };
+        if !token.negated && token.expires.is_none_or(|expires| expires > observed) {
+            hidden.insert(token.subject);
+        }
+    }
+    Ok(hidden)
 }
