@@ -17,3 +17,4 @@
 - Add the contribution guide with the Contributor License Agreement, the
   security policy and the code of conduct.
 - Check the license texts and the SPDX header of every file.
+- Add the logo, the sharing cards, the brand guide and the roadmap.

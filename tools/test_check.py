@@ -56,6 +56,17 @@ class Problems(unittest.TestCase):
         (self.root / "link.py").symlink_to("tool.py")
         self.assertEqual(len(self.found()), 1)
 
+    def test_accepts_an_image_and_refuses_text_in_its_place(self):
+        card = "docs/social-preview.png"
+        (self.root / "docs").mkdir()
+        (self.root / card).write_bytes(check.PNG_SIGNATURE + b"\x00\xff")
+        self.assertEqual(self.found(), [])
+        self.write(card, check.CODE)
+        self.assertEqual(self.found(), [f"{card}: not a PNG image"])
+        (self.root / card).unlink()
+        (self.root / "docs/unrecorded.png").write_bytes(check.PNG_SIGNATURE + b"\x00\xff")
+        self.assertEqual([line.split(":")[0] for line in self.found()], ["docs/unrecorded.png"])
+
     def test_refuses_an_altered_or_missing_license_text(self):
         with (self.root / "LICENSE-MIT").open("ab") as text:
             text.write(b"\n")
