@@ -17,9 +17,10 @@ on a host that the person controls. They build on
 [PurRDF](https://github.com/Blackcat-Informatics/purrdf), the RDF 1.2 toolkit of
 [Blackcat Informatics® Inc.](https://blackcatinformatics.ca/)
 
-**The programs do not exist yet.** The repository holds its license terms,
-contribution rules, checks and artwork. It contains no program code and has no
-release. The [roadmap](#roadmap) states what the work aims for.
+**The four programs do not exist yet.** The first part of the personal server
+does, as a library that the table below lists. The repository has no release,
+and its crates are not on a registry. The [roadmap](#roadmap) states what the
+work aims for.
 
 | Letter | Subject |
 | --- | --- |
@@ -28,7 +29,14 @@ release. The [roadmap](#roadmap) states what the work aims for.
 | **C**odecs | The exact native bytes of each protocol, and the archives that carry them |
 | **K**ernels | Portable protocol engines that leave network, clock, entropy and keys to the host |
 
+| Crate | Content |
+| --- | --- |
+| [`purrack-atproto`](crates/purrack-atproto/README.md) | The AT Protocol data model, its identifiers and Lexicon validation |
+
 ## Roadmap
+
+This section states planned behavior. The crate table above lists what the
+repository contains.
 
 The goal is one personal server that starts from one file. A GTS archive holds
 the owner's sites, applications and data, and the `purrdf serve` command of
@@ -110,12 +118,17 @@ of each item.
 
 ## Run the gates
 
-Install Git, GNU Make and Python 3.11 or later.
+Install Git, GNU Make, Python 3.11 or later, Node.js 24 or later and
+[rustup](https://rustup.rs/), which installs the compiler that
+`rust-toolchain.toml` names. The crates support Rust 1.101 and later.
 
 | Command | Scope |
 | --- | --- |
-| `make check` | Compare the license texts with their reviewed digests, check that the SPDX header of every other text file declares the expected license and no other, check that each PNG file is a PNG image, and test the checker |
-| `make precommit` | Run `make check` and the prose checks. The tracked commit hook runs this |
+| `make policy` | Compare the license texts and the third-party files with their reviewed digests, check that the SPDX header of every other file declares the expected license and no other, check that each PNG file is a PNG image, and test the checker |
+| `make rust` | Check the format, run Clippy and run the tests |
+| `make wasm` | Check that the libraries build without a host, and run the same tests as WebAssembly |
+| `make check` | Run the three above |
+| `make precommit` | Run `make policy`, the format check and the prose checks. The tracked commit hook runs this |
 
 Enable the commit hook once per clone.
 
@@ -126,7 +139,8 @@ git config core.hooksPath .githooks
 The prose checks need `text-check` and `prose-check`, which are internal
 tools of Blackcat Informatics®. Without them, leave the hook off and run
 `make check`. The [checks workflow](.github/workflows/checks.yml) runs the
-same command on every pull request.
+same commands on every pull request, and skips the build if only documents
+change.
 
 ## Glossary
 
@@ -135,11 +149,13 @@ same command on every pull request.
 | AT Protocol | The open protocol for social applications in which a personal data server holds each account's records |
 | AppView | An AT Protocol service that builds feeds and threads from the records of many accounts |
 | CAR | The archive format in which the AT Protocol exports a repository |
+| CID | A content identifier: a digest of some bytes, with a code for their kind |
 | DID | A decentralized identifier, the lasting name of an AT Protocol account |
 | DPoP | A proof that the sender of an access token holds the key to which the token is bound |
+| DRISL | The deterministic form of CBOR in which AT Protocol data is hashed and signed |
 | EU Digital Identity Wallet | The wallet for identity data and attestations that the European Union's eIDAS regulation defines |
 | GTS | The archive format that PurRDF reads and writes, in which content is addressed by its digest |
-| Lexicon | A schema of the AT Protocol, which describes the records of a collection or an endpoint |
+| Lexicon | A schema of the AT Protocol, which names and describes the records of a collection or an endpoint |
 | Relay | An AT Protocol service that collects the changes of many personal data servers |
 | Solid | The specifications for personal data stores, called pods, that applications read and write with their owner's permission |
 | Space | An AT Protocol area for restricted records, with its own members and synchronization |

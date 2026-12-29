@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- Add `purrack-atproto`: the AT Protocol data model in DRISL-CBOR and JSON,
+  its identifiers, and the validation of records under pinned Lexicons.
 - Offer code under MIT, Apache-2.0 or MulanPSL-2.0 and documentation under
   CC-BY-4.0.
 - Add the contribution guide with the Contributor License Agreement, the

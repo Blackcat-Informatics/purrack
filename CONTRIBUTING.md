@@ -24,6 +24,16 @@ Use a short descriptive commit subject. In the pull request, explain what
 changes and why, and list the checks that you ran and any that you left out.
 Commits on `main` are signed.
 
+## Add a dependency
+
+A crate depends only on crates of [PurRDF](https://github.com/Blackcat-Informatics/purrdf)
+and [thin-rust](https://github.com/Blackcat-Informatics/thin-rust), by their
+version on crates.io. Declare the version once, in the `Cargo.toml` at the root.
+
+Use what those projects have before you write a part of your own. The one CBOR
+codec is `purrdf_lex::cbor`, and the one JSON reader is `purrdf_lex::json`. A
+general part that neither project has belongs in one of them. Propose it there.
+
 ## Establish the origin
 
 Contributors are responsible for the provenance and licensing of everything

@@ -64,8 +64,14 @@ license text with a reviewed SHA-256 digest.
 
 ## Third-party material
 
-The repository contains no third-party material except the license texts
-themselves. Such material keeps its own terms under every choice above. A change
+The repository contains this third-party material, besides the license texts
+themselves.
+
+| Path | Terms |
+| --- | --- |
+| `crates/purrack-atproto/tests/interop/` | [CC0 1.0](crates/purrack-atproto/tests/interop/LICENSE-CC0) |
+
+Such material keeps its own terms under every choice above. A change
 that adds some names its scope and license here, includes the full license text
 and records the origin in [Provenance](PROVENANCE.md). It keeps the original
 notices, and adds a rule for the files to `tools/check.py`, which otherwise

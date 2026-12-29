@@ -30,6 +30,17 @@ LICENSES = {
 }
 
 
+# Each folder of unchanged material from elsewhere, which carries its own terms,
+# with the SHA-256 digest of the output of sha256sum for its sorted files.
+VENDORED = {
+    "crates/purrack-atproto/tests/interop/":
+        "0aff256af571bc7a85df64f09ff4247d87b74f74f01358b57f41c5ea01175023",
+}
+
+# Cargo writes this file and drops comments that it did not write.
+GENERATED = {"Cargo.lock"}
+
+
 def terms(path):
     """Return the license expression that the file at this relative path carries."""
     document = (path.endswith(".md") or path == "CITATION.cff"
@@ -42,9 +53,24 @@ def header_value(line):
     return line.strip().removeprefix("<!--").removesuffix("-->").strip("#/*- ")
 
 
+def vendored(path):
+    """Return the folder of unchanged material that holds this path, if any."""
+    return next((folder for folder in VENDORED if path.startswith(folder)), None)
+
+
+def folder_digest(root, paths):
+    """Return the digest of the names and contents of these files."""
+    listing = hashlib.sha256()
+    for path in sorted(paths):
+        content = hashlib.sha256((root / path).read_bytes()).hexdigest()
+        listing.update(f"{content}  {path}\n".encode())
+    return listing.hexdigest()
+
+
 def problems(root, paths):
     """Return a line for each license text or header that breaks the rules."""
     found = [f"{path}: the license text is missing" for path in LICENSES if path not in paths]
+    folders = {folder: [] for folder in VENDORED}
     for path in paths:
         if (root / path).is_symlink() or not (root / path).is_file():
             found.append(f"{path}: not a regular file; add a rule for it to tools/check.py")
@@ -53,6 +79,11 @@ def problems(root, paths):
         if path in LICENSES:
             if hashlib.sha256(data).hexdigest() != LICENSES[path]:
                 found.append(f"{path}: the text differs from the reviewed copy")
+            continue
+        if folder := vendored(path):
+            folders[folder].append(path)
+            continue
+        if path in GENERATED:
             continue
         # PROVENANCE.md states the terms of the images, which cannot carry a header.
         if path.endswith(".png"):
@@ -74,6 +105,9 @@ def problems(root, paths):
         for line in lines:
             if DECLARATION.match(line) and line != expected:
                 found.append(f"{path}: also declares '{line}'")
+    for folder, held in folders.items():
+        if folder_digest(root, held) != VENDORED[folder]:
+            found.append(f"{folder}: the files differ from the reviewed copies")
     return found
 
 
