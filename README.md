@@ -44,7 +44,7 @@ the owner's sites, applications and data, and the
 command of PurRDF is to open all of it, under a policy that the host supplies.
 
 ```sh
-purrdf serve yoursocial.gts --policy host.json
+purrdf serve yoursocial.gts --policy host.json --port 8080
 ```
 
 The owner keeps the keys. Independent clients reach the same account through
@@ -142,7 +142,8 @@ The prose checks need `text-check` and `prose-check`, which are internal
 tools of Blackcat Informatics®. Without them, leave the hook off and run
 `make check`. The [checks workflow](.github/workflows/checks.yml) runs the
 same commands on every pull request, and skips the build if a change
-touches only Markdown at the root, the issue forms or the citation record.
+touches only Markdown at the root or directly in `.github/`, the issue forms or
+the citation record.
 
 ## Glossary
 
