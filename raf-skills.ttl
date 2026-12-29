@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+# SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+# Reviewed RAF dependency skills for this workspace.
+# No registry archive in Cargo.lock holds a skill, so none from a crate is approved here.
+# The crates of PurRDF and thin-rust hold an OPTIMIZATIONS.md each, which is no skill and which
+# cargo-raf-census 0.12.0 does not list. CONTRIBUTING.md says where to read them.
+# The sync installs the raf-discovery skill of that tool. It searches and reads guidance, and it
+# forbids running a bundled script. Its SKILL.md has sha256
+# 0c608acb457a6b407e9eb13b79ca66254c7aa8b82267588a1fc1b62829c5ab11.
+VERSION "1.2"
+PREFIX raf: <https://blackcatinformatics.ca/raf/report/1#>
+<> raf:schema "raf-skills-1" ; raf:target ".agents/skills", ".claude/skills" .
