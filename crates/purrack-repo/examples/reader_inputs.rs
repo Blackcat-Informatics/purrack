@@ -7,7 +7,7 @@
 //! This example writes its inputs from the fixture of the library. It runs no test.
 //!
 //! ```text
-//! cargo run --locked -p purrack-repo --example reader_inputs -- DIR
+//! cargo run --locked -p purrack-repo --features reader-inputs --example reader_inputs -- DIR
 //! ```
 //!
 //! `DIR` must be an empty directory, and it is created if it is missing. The output
