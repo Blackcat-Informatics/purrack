@@ -11,7 +11,7 @@ use purrack_repo::{
 };
 
 use super::store::{ROOM, graph, rebuilt, segment};
-use super::{LIMITS, Step, blocks_of, read_steps};
+use super::{LIMITS, Step, blocks_of, car, read_steps};
 
 fn steps() -> Vec<Step> {
     read_steps(include_str!("../fixture/reference.json"))
@@ -96,12 +96,12 @@ fn a_wrong_statement_about_its_slices_shows() {
 /// A key that no commit of the fixture holds, so each commit also gives one absent proof.
 const ABSENT: &str = "test.purrack.note/zzz-absent";
 
-/// The writer of the independent reader's check of #18, after a GTS reopen. The file grows by
+/// The writer of the independent reader's check, after a GTS reopen. The file grows by
 /// one commit at a time. Before each export the file is read again with empty indexes, and
 /// the repository, the slice and the proofs are written from that reopened store only.
 /// `PURRACK_QUALIFY_DIR` names an empty directory, and the output goes to its `out/`.
 #[test]
-#[ignore = "needs PURRACK_QUALIFY_DIR; writes the inputs of the independent reader for #18"]
+#[ignore = "needs PURRACK_QUALIFY_DIR; writes the inputs of the independent reader"]
 fn qualification_writer_after_a_gts_reopen() {
     let root = std::path::PathBuf::from(std::env::var_os("PURRACK_QUALIFY_DIR").expect("a dir"));
     let dir = root.join("out");
@@ -164,6 +164,38 @@ fn qualification_writer_after_a_gts_reopen() {
             let proof = write_proof(&head, key.as_bytes(), &store, Vec::new()).expect("a proof");
             std::fs::write(dir.join(format!("{index}.{rkey}.{kind}.proof")), proof)
                 .expect("a write");
+        }
+    }
+}
+
+/// A slice that lacks one of its blocks is refused, and a changed byte gives either a refusal or
+/// the same commit. No slice gives a different commit.
+#[test]
+fn a_damaged_or_incomplete_slice_gives_no_wrong_commit() {
+    let steps = steps();
+    let mut blocks = BlockMap::default();
+    let mut tree = Tree::default();
+    for step in &steps {
+        let before = tree.save(&mut blocks).expect("a tree");
+        let (changes, _) = step.commit(&mut tree, &mut blocks);
+        if step.slice.is_empty() {
+            continue;
+        }
+        let read = |bytes: &[u8]| {
+            Slice::read(bytes, LIMITS, &before, &changes).map(|slice| *slice.commit.cid())
+        };
+        assert_eq!(read(&step.slice).ok(), Some(step.cid));
+        let parts = blocks_of(&step.slice);
+        for left_out in 0..parts.len() {
+            let mut part = parts.clone();
+            part.remove(left_out);
+            assert!(read(&car(step.cid, &part)).is_err(), "{left_out}");
+        }
+        for place in (0..step.slice.len()).step_by(37) {
+            let mut damaged = step.slice.clone();
+            damaged[place] ^= 1;
+            let result = read(&damaged);
+            assert!(result.is_err() || result.ok() == Some(step.cid), "{place}");
         }
     }
 }
