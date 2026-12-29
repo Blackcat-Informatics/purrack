@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+# SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+# Reviewed RAF dependency skills for this workspace.
+# Discovery with the release-matched Census tool (0.12.0) found no skill or guidance in the
+# direct locked dependencies, so no package or skill is approved here.
+# The sync installs the raf-discovery skill from that tool; its SKILL.md has sha256
+# 0c608acb457a6b407e9eb13b79ca66254c7aa8b82267588a1fc1b62829c5ab11.
+VERSION "1.2"
+PREFIX raf: <https://blackcatinformatics.ca/raf/report/1#>
+<> raf:schema "raf-skills-1" ; raf:target ".agents/skills", ".claude/skills" .
