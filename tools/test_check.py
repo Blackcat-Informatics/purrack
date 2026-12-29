@@ -47,6 +47,17 @@ class Problems(unittest.TestCase):
         (self.root / "tool.py").write_text("pass\n", encoding="utf-8")
         self.assertEqual(len(self.found()), 2)
 
+    def test_reads_the_header_of_a_json_file_from_strings(self):
+        header = f'  "{check.COPYRIGHT}",\n  "SPDX-License-Identifier: {check.CODE}"\n'
+        (self.root / "data.json").write_text(f"[\n{header}]\n", encoding="utf-8")
+        self.assertEqual(self.found(), [])
+        (self.root / "data.json").write_text("[]\n", encoding="utf-8")
+        self.assertEqual(len(self.found()), 2)
+        # Strings are no header where the file can carry a comment.
+        (self.root / "data.json").unlink()
+        (self.root / "tool.py").write_text(f"[\n{header}]\n", encoding="utf-8")
+        self.assertEqual({line.split(":")[0] for line in self.found()}, {"tool.py"})
+
     def test_refuses_a_second_license_below_the_header(self):
         with (self.root / "tool.py").open("a", encoding="utf-8") as text:
             text.write("\n# SPDX-License-Identifier: GPL-3.0-only\n")
@@ -84,6 +95,7 @@ class Problems(unittest.TestCase):
             file.write_bytes(original)
             self.write(f"{folder}added.py", check.CODE)
             self.assertEqual(len(self.found()), 1)
+            (self.root / folder / "added.py").unlink()
 
 
 if __name__ == "__main__":
