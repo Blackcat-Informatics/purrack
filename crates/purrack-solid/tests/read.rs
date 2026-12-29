@@ -61,6 +61,26 @@ fn the_walk_up_passes_a_refusal_and_finds_the_storage() {
 }
 
 #[test]
+fn a_bare_origin_is_asked_as_its_root_in_one_spelling() {
+    with(include_str!("pod/storage-origin.json"), |client| {
+        let storage = client.storage_of("https://ROOT.test");
+        assert_eq!(
+            storage.expect("an answer").as_deref(),
+            Some("https://root.test/")
+        );
+    });
+}
+
+#[test]
+fn escaped_dot_segments_do_not_reach_a_storage_above_the_resource() {
+    // /cat/ is a storage, but the path /cat/%2e%2e/dog/x is /dog/x.
+    with(include_str!("pod/storage-dots.json"), |client| {
+        let storage = client.storage_of("https://p.test/cat/%2e%2e/dog/x");
+        assert!(matches!(storage, Ok(None)), "{storage:?}");
+    });
+}
+
+#[test]
 fn an_unknown_storage_differs_from_no_storage() {
     with(include_str!("pod/no-storage.json"), |client| {
         // Each container answers, and none is a storage.
@@ -114,6 +134,21 @@ fn a_listing_holds_the_contained_resources_and_their_metadata() {
             "https://pod.test/dog/x",
         ];
         assert_eq!(misplaced, BTreeSet::from(expected));
+
+        // A query is part of the request: the members are those of the container.
+        let query = client
+            .container(&format!("{}?v=1", at("notes/")))
+            .expect("a listing");
+        assert_eq!(query.url, at("notes/"));
+        assert_eq!(query.members.len(), 1);
+        assert_eq!(query.members[0].url, at("notes/q.ttl"));
+
+        // The spelling of the request does not change what the listing names.
+        let absolute = client
+            .container("https://POD.test:443/cat/abs/")
+            .expect("a listing");
+        let urls: Vec<_> = absolute.members.iter().map(|m| m.url.as_str()).collect();
+        assert_eq!(urls, ["https://pod.test/cat/abs/x"]);
 
         assert!(matches!(
             client.container(&at("notes")),

@@ -137,7 +137,13 @@ impl Resource {
                 media_type: media_type.map(str::to_owned),
             });
         };
-        parse_dataset(self.body(), media_type, Some(self.url())).map_err(|diagnostic| {
+        // A query is part of the request, not of the resource, so relative
+        // references resolve against the URL without it.
+        let base = self
+            .url()
+            .split_once('?')
+            .map_or(self.url(), |(base, _)| base);
+        parse_dataset(self.body(), media_type, Some(base)).map_err(|diagnostic| {
             ReadError::Document {
                 url: self.url().to_owned(),
                 media_type: media_type.to_owned(),

@@ -82,7 +82,7 @@ impl<E: HttpExchange> Client<E> {
     /// # Errors
     /// [`ReadError::Status`] if no storage was found and a resource on the way
     /// refused to answer, because that one may be the storage. Any other
-    /// [`ReadError`] if the host got no response.
+    /// [`ReadError`] if the host gave no outcome.
     pub fn storage_of(&self, url: &str) -> Result<Option<String>, ReadError> {
         let first = self.send(&http_url(url)?, ANY)?;
         let start = without_query(first.iri());
@@ -169,17 +169,63 @@ fn success(resource: Resource) -> Result<Resource, ReadError> {
 }
 
 fn http_url(url: &str) -> Result<Iri, ReadError> {
-    let is_http = |url: &Iri| {
-        let scheme = url.scheme().unwrap_or_default();
-        let is_http = ["http", "https"]
-            .iter()
-            .any(|s| scheme.eq_ignore_ascii_case(s));
-        is_http && url.authority().is_some_and(|host| !host.is_empty())
-    };
-    let parsed = parse_uri(url).ok().filter(is_http);
-    parsed.ok_or_else(|| ReadError::Url {
+    let not_http = || ReadError::Url {
         url: url.to_owned(),
-    })
+    };
+    let text = canonical(url).ok_or_else(not_http)?;
+    // The canonical text is built from a parsed URL, so the parser refuses it
+    // only when the input was refused already.
+    parse_uri(&text).ok().ok_or_else(not_http)
+}
+
+/// The spelling of an HTTP URL that the client sends and compares: a lower-case
+/// scheme and host, no default port, escaped dots read as dots, dot segments
+/// removed, a root path for an origin, and no fragment. `None` if the text is
+/// not an absolute URL of HTTP or HTTPS.
+fn canonical(url: &str) -> Option<String> {
+    let iri = parse_uri(url).ok()?;
+    let scheme = iri.scheme()?.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let authority = iri.authority()?.to_ascii_lowercase();
+    let default_port = if scheme == "https" { ":443" } else { ":80" };
+    let host = authority.strip_suffix(default_port).unwrap_or(&authority);
+    if host.is_empty() {
+        return None;
+    }
+    let path = iri.path().replace("%2e", ".").replace("%2E", ".");
+    let query = iri
+        .query()
+        .map_or_else(String::new, |query| format!("?{query}"));
+    Some(format!(
+        "{scheme}://{host}{}{query}",
+        remove_dot_segments(&path)
+    ))
+}
+
+/// Remove the dot segments of a path, as RFC 3986 section 5.2.4 does.
+fn remove_dot_segments(path: &str) -> String {
+    let segments: Vec<&str> = path.split('/').collect();
+    let last = segments.len() - 1;
+    let mut kept: Vec<&str> = Vec::new();
+    for (index, segment) in segments.iter().enumerate().skip(1) {
+        match *segment {
+            "." => {
+                if index == last {
+                    kept.push("");
+                }
+            }
+            ".." => {
+                kept.pop();
+                if index == last {
+                    kept.push("");
+                }
+            }
+            other => kept.push(other),
+        }
+    }
+    format!("/{}", kept.join("/"))
 }
 
 fn without_fragment(url: &Iri) -> &str {

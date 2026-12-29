@@ -16,7 +16,7 @@ pub enum ReadError {
         /// The text as it was given.
         url: String,
     },
-    /// The host got no response, so nothing is known about the resource.
+    /// The host gave no outcome for the request. `failure` says why.
     Exchange {
         /// The URL that was asked for.
         url: String,
@@ -44,7 +44,9 @@ pub enum ReadError {
         /// The field `Content-Type` as it was written, if there is one.
         media_type: Option<String>,
     },
-    /// The body is no document of its RDF media type.
+    /// The body does not parse as the media type that the response names. A
+    /// JSON-LD document whose context is a remote URL fails this way as well,
+    /// because the client loads no remote context.
     Document {
         /// The URL that answered.
         url: String,
@@ -71,7 +73,9 @@ impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Url { url } => write!(f, "{url:?} is no absolute HTTP URL"),
-            Self::Exchange { url, failure } => write!(f, "<{url}> gave no response: {failure:?}"),
+            Self::Exchange { url, failure } => {
+                write!(f, "the host gave no outcome for <{url}>: {failure:?}")
+            }
             Self::NoResponse { url } => {
                 write!(f, "the host gave no status and header fields for <{url}>")
             }
