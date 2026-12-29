@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use purrack_atproto::{Cid, Codec, Data, Did, Limits as DataLimits, Object};
+use purrack_atproto::{Cid, Codec, Data, Did, Limits as DataLimits, Object, Tid};
 use purrack_repo::{
     BlockMap, ProjectionError, RecordView, Repository, RepositoryError, Tree, Vocabulary,
     write_repository,
@@ -592,16 +592,20 @@ fn a_kept_json_text_gives_the_tokens_and_places_that_the_dataset_lacks() {
     });
 }
 
-/// A host decision about one record: `true` for a label that hides it, `false` for its
-/// withdrawal. The last decision on a record stands, so a withdrawal shows it again.
-type Label<'a> = (&'a str, bool);
+/// A host decision about one record, from one source: `true` for a label that hides it,
+/// `false` for its withdrawal. Each source's last decision on a record stands, and the
+/// record is hidden while any source still hides it, so withdrawing one label does not
+/// show a record that another source hides.
+type Label<'a> = (&'a str, &'a str, bool);
 
 fn admitted(labels: &[Label<'_>], path: &str) -> bool {
-    !labels
-        .iter()
-        .rev()
-        .find(|(label, _)| *label == path)
-        .is_some_and(|(_, hidden)| *hidden)
+    let mut latest = BTreeMap::new();
+    for (label, source, hidden) in labels {
+        if *label == path {
+            latest.insert(*source, *hidden);
+        }
+    }
+    !latest.values().any(|hidden| *hidden)
 }
 
 /// The lines of a record that the dataset reaches from its own node.
@@ -633,7 +637,10 @@ fn clean(repo: &Repository, labels: &[Label<'_>]) -> BTreeSet<Triple> {
 /// stays the same, so only a changed record is projected again.
 #[derive(Default)]
 struct Mirror {
-    applied: usize,
+    /// The index of the last revision applied in full, or `None` before the first one.
+    applied: Option<usize>,
+    /// How many record projections the reader has run, so a test can see what it reuses.
+    projected: usize,
     commit: String,
     head: BTreeSet<Triple>,
     /// For each path: its content version, its node and its own lines.
@@ -656,16 +663,19 @@ impl Mirror {
         let head = triples(&fold);
         let views = repo.records().map_err(|error| format!("{error:?}"))?;
         let mut records = BTreeMap::new();
+        let mut projected = 0;
         for view in views {
             let node = format!("{}{did}/{}", TERMS.base, view.path);
+            // A cached record is reused only for the same content version and the same node.
             let kept = self
                 .records
                 .get(&view.path)
-                .filter(|(cid, _, _)| *cid == view.record)
+                .filter(|(cid, known, _)| *cid == view.record && *known == node)
                 .map(|(_, _, lines)| lines.clone());
             let lines = if let Some(lines) = kept {
                 lines
             } else {
+                projected += 1;
                 let fold = repo
                     .project_selected(&TERMS, |found| found.path == view.path)
                     .map_err(|error| format!("{error:?}"))?;
@@ -673,16 +683,19 @@ impl Mirror {
             };
             records.insert(view.path, (view.record, node, lines));
         }
-        self.applied = index;
+        self.projected += projected;
+        self.applied = Some(index);
         self.commit = commit;
         self.head = head;
         self.records = records;
         Ok(())
     }
 
-    /// The dataset for the decisions given now, on the applied revision. It is computed
-    /// from the decisions at each call, so a cached record cannot keep a hidden one.
-    fn view(&self, labels: &[Label<'_>]) -> BTreeSet<Triple> {
+    /// The dataset for the decisions given now, on the applied revision, or `None` before
+    /// any revision is applied. It is computed from the decisions at each call, so a
+    /// cached record cannot keep a hidden one.
+    fn view(&self, labels: &[Label<'_>]) -> Option<BTreeSet<Triple>> {
+        self.applied?;
         let mut out = self.head.clone();
         for (path, (_, node, lines)) in &self.records {
             if admitted(labels, path) {
@@ -690,76 +703,158 @@ impl Mirror {
                 out.insert((self.commit.clone(), TERMS.record.to_owned(), node.clone()));
             }
         }
-        out
+        Some(out)
     }
 
-    /// How many revisions the head, at index `head`, is ahead of the one applied.
+    /// The view of an applied revision. A test that has applied one calls this.
+    fn shown(&self, labels: &[Label<'_>]) -> BTreeSet<Triple> {
+        self.view(labels).expect("an applied revision")
+    }
+
+    /// How many revisions the head, at index `head`, is ahead of the one applied. Before
+    /// any revision is applied, every revision up to the head is pending.
     fn lag(&self, head: usize) -> usize {
-        head - self.applied
+        self.applied.map_or(head + 1, |applied| head - applied)
     }
 }
 
-#[test]
-fn an_incremental_update_matches_a_clean_rebuild() {
+/// The same records as `repo`, signed at another revision, so that each revision of a test
+/// has its own identifier.
+fn at_revision(repo: &Repository, micros: u64) -> Repository {
+    let [first, _] = steps();
+    let mut content = repo.commit.content().clone();
+    content.rev = Tid::new(micros, 0).expect("a revision");
+    let commit = content.sign(first.signature).expect("a commit");
+    let file = write_repository(&commit, &repo.blocks, Vec::new()).expect("a file");
+    Repository::read(file.as_slice(), LIMITS).expect("a repository")
+}
+
+/// Three revisions of one account: a first, a change to one record, and a deletion.
+fn three_revisions() -> [Repository; 3] {
     let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
     let changed = r#"{"$type": "test.cat.note", "text": "Purr, again."}"#;
     let other = r#"{"$type": "test.cat.note", "text": "Meow."}"#;
-    let revisions = [
-        repository(&[
-            ("test.cat.note/1", note),
-            ("test.cat.note/2", other),
-            ("test.cat.post/1", POST),
-        ]),
-        // A change to one record, and the other record left as it was.
-        repository(&[
-            ("test.cat.note/1", changed),
-            ("test.cat.note/2", other),
-            ("test.cat.post/1", POST),
-        ]),
-        // A deletion.
-        repository(&[("test.cat.note/1", changed), ("test.cat.post/1", POST)]),
-    ];
+    [
+        at_revision(
+            &repository(&[
+                ("test.cat.note/1", note),
+                ("test.cat.note/2", other),
+                ("test.cat.post/1", POST),
+            ]),
+            1,
+        ),
+        // A change to one record, and the other records left as they were.
+        at_revision(
+            &repository(&[
+                ("test.cat.note/1", changed),
+                ("test.cat.note/2", other),
+                ("test.cat.post/1", POST),
+            ]),
+            2,
+        ),
+        // A deletion, and no other change.
+        at_revision(
+            &repository(&[("test.cat.note/1", changed), ("test.cat.post/1", POST)]),
+            3,
+        ),
+    ]
+}
+
+/// A reader that applies revisions in turn agrees with a clean rebuild after each one, and
+/// projects only what changed. It refuses a withheld revision, and it shows no view before
+/// its first revision.
+#[test]
+fn an_incremental_update_matches_a_clean_rebuild() {
+    let revisions = three_revisions();
+    // The records that each revision projects: all three, then only the changed one, then
+    // none, because the deletion projects nothing.
+    let projected = [3, 1, 0];
     let mut mirror = Mirror::default();
+    let mut seen = 0;
     for (index, repo) in revisions.iter().enumerate() {
         mirror.advance(index, Ok(repo.clone())).expect("an update");
-        assert_eq!(mirror.view(&[]), clean(repo, &[]), "revision {index}");
+        assert_eq!(
+            mirror.projected - seen,
+            projected[index],
+            "revision {index}"
+        );
+        seen = mirror.projected;
+        assert_eq!(mirror.shown(&[]), clean(repo, &[]), "revision {index}");
     }
     let gone = format!("{}^^{STRING}", "test.cat.note/2");
     assert!(
         !mirror
-            .view(&[])
+            .shown(&[])
             .iter()
             .any(|line| line.1 == TERMS.path && line.2 == gone)
     );
 
-    // A withheld block refuses the next revision, and the mirror keeps the last one it applied.
+    // A withheld block refuses the next revision with the record it names, and the reader
+    // keeps the last revision it applied in full.
     let [_, second] = steps();
     let withheld_cid = second.read().records().expect("records")[0].record;
-    let mut blocks = blocks_of(&second.car);
-    blocks.retain(|(cid, _)| *cid != withheld_cid);
-    let read = Repository::read(car(second.cid, &blocks).as_slice(), LIMITS);
-    let before = mirror.view(&[]);
+    let withheld = || {
+        let mut blocks = blocks_of(&second.car);
+        blocks.retain(|(cid, _)| *cid != withheld_cid);
+        Repository::read(car(second.cid, &blocks).as_slice(), LIMITS)
+    };
+    let read = withheld();
+    assert!(matches!(&read, Err(RepositoryError::Missing(cid)) if *cid == withheld_cid));
+    let before = mirror.shown(&[]);
     assert!(mirror.advance(3, read).is_err());
-    assert_eq!(mirror.applied, 2);
-    assert_eq!(mirror.view(&[]), before);
+    assert_eq!(mirror.applied, Some(2));
+    assert_eq!(mirror.shown(&[]), before);
     assert_eq!(mirror.lag(3), 1);
 
-    // A policy change at the same revision hides a record at once. Its withdrawal shows it again.
-    let hidden = [("test.cat.note/1", true)];
-    let view = mirror.view(&hidden);
-    assert_eq!(view, clean(&revisions[2], &hidden));
+    // Before any revision is applied there is no view, and every revision is pending.
+    let mut fresh = Mirror::default();
+    assert!(fresh.advance(0, withheld()).is_err());
+    assert_eq!(fresh.view(&[]), None);
+    assert_eq!(fresh.lag(0), 1);
+}
+
+/// Host decisions hide a record at once at a fixed revision, and a record stays hidden
+/// while any source still hides it. Withdrawing one label leaves the others in force.
+#[test]
+fn a_label_hides_a_record_until_every_source_withdraws() {
+    let revisions = three_revisions();
+    let mut mirror = Mirror::default();
+    for (index, repo) in revisions.iter().enumerate() {
+        mirror.advance(index, Ok(repo.clone())).expect("an update");
+    }
     let shown = format!("{}^^{STRING}", "test.cat.note/1");
-    assert!(
-        !view
-            .iter()
-            .any(|line| line.1 == TERMS.path && line.2 == shown)
+    let post = format!("{}^^{STRING}", "test.cat.post/1");
+    let has =
+        |view: &BTreeSet<Triple>, line: &str| view.iter().any(|t| t.1 == TERMS.path && t.2 == line);
+    let hidden = [("test.cat.note/1", "host", true)];
+    let view = mirror.shown(&hidden);
+    assert_eq!(view, clean(&revisions[2], &hidden));
+    assert!(!has(&view, &shown));
+    assert!(has(&view, &post));
+    let withdrawn = [
+        ("test.cat.note/1", "host", true),
+        ("test.cat.note/1", "host", false),
+    ];
+    assert_eq!(mirror.shown(&withdrawn), clean(&revisions[2], &withdrawn));
+    assert!(has(&mirror.shown(&withdrawn), &shown));
+
+    let both = [
+        ("test.cat.note/1", "moderation", true),
+        ("test.cat.note/1", "policy", true),
+        ("test.cat.note/1", "moderation", false),
+    ];
+    let still = mirror.shown(&both);
+    assert_eq!(still, clean(&revisions[2], &both));
+    assert!(!has(&still, &shown));
+    let all_withdrawn = [
+        both[0],
+        both[1],
+        both[2],
+        ("test.cat.note/1", "policy", false),
+    ];
+    assert_eq!(
+        mirror.shown(&all_withdrawn),
+        clean(&revisions[2], &all_withdrawn)
     );
-    let withdrawn = [("test.cat.note/1", true), ("test.cat.note/1", false)];
-    assert_eq!(mirror.view(&withdrawn), clean(&revisions[2], &withdrawn));
-    assert!(
-        mirror
-            .view(&withdrawn)
-            .iter()
-            .any(|line| line.1 == TERMS.path && line.2 == shown)
-    );
+    assert!(has(&mirror.shown(&all_withdrawn), &shown));
 }
