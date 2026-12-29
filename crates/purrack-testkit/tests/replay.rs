@@ -14,6 +14,7 @@ use purrdf_sparql_eval::{
     HttpRemoteQuerySource, LoadError, NativeSparqlEngine, QueryOptions, RemoteError,
     ServiceRequest, ServiceResolver as _,
 };
+use purrdf_xsd::temporal::datetime_epoch;
 
 const FILE: &str = r#"{
   "exchanges": [
@@ -152,7 +153,9 @@ fn service_gets_the_recorded_rows_for_the_recorded_query_alone() {
     for (silent, succeeds) in [("SILENT", true), ("", false)] {
         let replay = Replay::from_json(&file("SELECT ?other {}")).expect("a file");
         let source = HttpRemoteQuerySource::new(&replay);
-        let mut options = QueryOptions::EMPTY;
+        // WebAssembly has no clock and no entropy for the engine to read.
+        let now = datetime_epoch();
+        let mut options = QueryOptions::EMPTY.with_now(&now).with_entropy_seed(0);
         options.remote = Some(&source);
         let query =
             format!("SELECT * {{ SERVICE {silent} <https://cat.test/sparql> {{ ?n ?p ?o }} }}");

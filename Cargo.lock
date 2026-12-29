@@ -47,6 +47,7 @@ dependencies = [
  "purrdf-core",
  "purrdf-lex",
  "purrdf-sparql-eval",
+ "purrdf-xsd",
 ]
 
 [[package]]
