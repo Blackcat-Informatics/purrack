@@ -5,6 +5,9 @@
 
 ## Unreleased
 
+- Add `purrack-solid`: a Solid client that reads a WebID profile, its storage,
+  containers, type indexes and the field `WAC-Allow` through the HTTP exchange
+  of the host.
 - Add `purrack-testkit`: an implementation of PurRDF's HTTP exchange that answers
   from a file and reports each request that the file lacks.
 - Add `purrack-exchange`: the clock and entropy interfaces of a host, and the

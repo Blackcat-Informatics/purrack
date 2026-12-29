@@ -1,0 +1,118 @@
+// SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+// SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+use core::fmt;
+
+use purrdf_iri::IriError;
+use purrdf_rdf::RdfDiagnostic;
+use purrdf_sparql_eval::{HttpFailure, HttpStatus};
+
+/// Why a pod could not be read.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ReadError {
+    /// The text is no absolute URL of HTTP or HTTPS.
+    Url {
+        /// The text as it was given.
+        url: String,
+    },
+    /// The host got no response, so nothing is known about the resource.
+    Exchange {
+        /// The URL that was asked for.
+        url: String,
+        /// The reason that the host gives.
+        failure: HttpFailure,
+    },
+    /// The host gave an outcome without the status and header fields.
+    NoResponse {
+        /// The URL that was asked for.
+        url: String,
+    },
+    /// The status is not a success.
+    Status {
+        /// The URL that answered.
+        url: String,
+        /// The status.
+        status: HttpStatus,
+        /// The field `Location` as it was written, which a redirect carries.
+        location: Option<String>,
+    },
+    /// RDF is needed, and the response has another media type.
+    NotRdf {
+        /// The URL that answered.
+        url: String,
+        /// The field `Content-Type` as it was written, if there is one.
+        media_type: Option<String>,
+    },
+    /// The body is no document of its RDF media type.
+    Document {
+        /// The URL that answered.
+        url: String,
+        /// The field `Content-Type` as it was written.
+        media_type: String,
+        /// The fault that the parser found.
+        diagnostic: Box<RdfDiagnostic>,
+    },
+    /// The target of a link does not resolve against the URL of its response.
+    Link {
+        /// The target as it was written.
+        target: String,
+        /// The fault in it.
+        error: IriError,
+    },
+    /// The path of the URL does not end in a slash, so it names no container.
+    NotContainer {
+        /// The URL that answered.
+        url: String,
+    },
+}
+
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Url { url } => write!(f, "{url:?} is no absolute HTTP URL"),
+            Self::Exchange { url, failure } => write!(f, "<{url}> gave no response: {failure:?}"),
+            Self::NoResponse { url } => {
+                write!(f, "the host gave no status and header fields for <{url}>")
+            }
+            Self::Status {
+                url,
+                status,
+                location,
+            } => {
+                write!(f, "<{url}> answered {status}")?;
+                match location {
+                    Some(location) => write!(f, " with the location {location:?}"),
+                    None => Ok(()),
+                }
+            }
+            Self::NotRdf {
+                url,
+                media_type: Some(media_type),
+            } => write!(f, "<{url}> has the media type {media_type:?}, not RDF"),
+            Self::NotRdf {
+                url,
+                media_type: None,
+            } => write!(f, "<{url}> has no media type"),
+            Self::Document {
+                url,
+                media_type,
+                diagnostic,
+            } => write!(f, "<{url}> is no valid {media_type:?}: {diagnostic}"),
+            Self::Link { target, error } => {
+                write!(f, "the link target {target:?} does not resolve: {error}")
+            }
+            Self::NotContainer { url } => write!(f, "<{url}> does not end in a slash"),
+        }
+    }
+}
+
+impl core::error::Error for ReadError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Document { diagnostic, .. } => Some(diagnostic.as_ref()),
+            Self::Link { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+}

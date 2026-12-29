@@ -1,0 +1,51 @@
+<!-- SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc. -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+
+# purrack-solid
+
+A client that reads [Solid](https://solidproject.org/TR/2024/protocol-20240512)
+pods: the profile of a WebID, its storage, containers, type indexes and any other
+resource. It opens no connection. Each request goes through the HTTP exchange of
+[`purrdf-sparql-eval`](https://docs.rs/purrdf-sparql-eval), which the host supplies.
+
+```rust
+use purrack_solid::Client;
+use purrdf_sparql_eval::{HttpExchangeRequest, HttpFailure, HttpOutcome, HttpResponse, HttpStatus};
+
+// This stands in for the HTTP client of a host.
+let host = |request: HttpExchangeRequest<'_>| -> Result<HttpOutcome, HttpFailure> {
+    let response = match request.target {
+        "https://pod.test/card" => HttpResponse::new(HttpStatus::OK, br#"
+            <#me> <http://www.w3.org/ns/pim/space#storage> </cat/> ."#.to_vec()),
+        "https://pod.test/cat/" => HttpResponse::new(HttpStatus::OK, br#"
+            <> <http://www.w3.org/ns/ldp#contains> <notes/>, <photo> ."#.to_vec()),
+        other => return Err(HttpFailure::Denied(other.to_owned())),
+    };
+    Ok(HttpOutcome::Response(response.with_header("content-type", "text/turtle")))
+};
+
+let client = Client::new(host);
+let profile = client.profile("https://pod.test/card#me")?;
+let listing = client.container(&profile.storages[0])?;
+let names: Vec<_> = listing.members.iter().map(|member| member.url.as_str()).collect();
+assert_eq!(names, ["https://pod.test/cat/notes/", "https://pod.test/cat/photo"]);
+# Ok::<(), purrack_solid::ReadError>(())
+```
+
+## Contract
+
+| Subject | Rule |
+| --- | --- |
+| Requests | `GET` only, without credentials. A profile, a listing and a type index ask for Turtle or JSON-LD. The host enforces the time limit and bounds the size of a body |
+| Redirects | The client follows none. A host that follows one reports the URL that answered, and relative references resolve against that URL. Otherwise the caller gets the status and the location |
+| Media types | `Client::get` gives the bytes of any resource. Where RDF is needed, another media type is an error that names it |
+| Storage | `Resource::is_storage` reads the `Link` field of one response. `Client::storage_of` walks up the path. `Profile::storages` holds what a profile claims |
+| Unknown storage | The walk goes on past a refusal, since storages do not overlap. If it finds none, a refusal on the way is an error and not the answer that there is no storage |
+| Profiles | Only statements of the default graph with the WebID as their subject count. `Client::profile_in` reads one more document that the caller names, and no document is followed by itself |
+| Containers | A member lies directly below the container. Other resources that a listing names as contained stand apart in `Container::misplaced` |
+| Auxiliary resources | `Resource::related` finds them by their link relation. No URL is derived from the name of a resource |
+| `WAC-Allow` | An unknown permission group or access mode is passed over, and a malformed line is ignored, as section 6.1 of [Web Access Control](https://solidproject.org/TR/2024/wac-20240512) requires |
+| Type indexes | A registration has the type `solid:TypeRegistration` and gives resources or containers for its classes, by [Type Indexes](https://solid.github.io/type-indexes/) 1.0.0 |
+| URLs | A URL or WebID is absolute, has the scheme `http` or `https`, and has only ASCII characters |
+
+The client does not log in, write, or read access rules.

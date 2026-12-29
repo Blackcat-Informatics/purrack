@@ -4,3 +4,5 @@
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
+# Names that are no code. The dots keep the names that Clippy knows by itself.
+doc-valid-idents = ["WebID", ".."]

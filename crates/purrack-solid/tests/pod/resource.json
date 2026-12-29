@@ -1,0 +1,129 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/photo",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "image/png"
+          ],
+          [
+            "Link",
+            "<broken; rel=\"acl\""
+          ],
+          [
+            "Link",
+            "<../rules/7>; rel=\"acl\", <https://meta.test/m>; rel=\"describedby\""
+          ],
+          [
+            "WAC-Allow",
+            "user=\"read write\", robot=\"read\", public=\"read fly\""
+          ],
+          [
+            "WAC-Allow",
+            "user=control"
+          ]
+        ],
+        "bodyHex": "89504e47ff",
+        "finalUrl": "https://pod.test/cat/pictures/photo"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/photo",
+        "headers": [
+          [
+            "accept",
+            "text/turtle, application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "image/png"
+          ]
+        ],
+        "bodyHex": "89504e47ff"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/untyped",
+        "headers": [
+          [
+            "accept",
+            "text/turtle, application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body": "<> a <> ."
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/broken",
+        "headers": [
+          [
+            "accept",
+            "text/turtle, application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle; charset=utf-8"
+          ]
+        ],
+        "body": "<> a"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/moved",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 301,
+        "headers": [
+          [
+            "Location",
+            "/cat/moved/"
+          ]
+        ]
+      }
+    }
+  ]
+}
