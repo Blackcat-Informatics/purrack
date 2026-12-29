@@ -131,6 +131,7 @@ fn challenges_are_told_apart_from_parameters() {
         "=a",
         "Basic @",
         "Basic\trealm=a",
+        "Basic \trealm=a",
     ] {
         assert!(www_authenticate(value).is_err(), "{value:?}");
     }

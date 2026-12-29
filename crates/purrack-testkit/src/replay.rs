@@ -168,7 +168,8 @@ impl Replay {
     /// Check that every request was recorded and every recorded request came.
     ///
     /// Call this at the end of each test. A caller can hide the failure of a
-    /// request, as `SERVICE SILENT` does, and this shows it.
+    /// request, as `SERVICE SILENT` does, and this shows it. A request that its stop
+    /// signal ended is not among them, because it was never matched.
     ///
     /// # Errors
     /// [`Unmet`] names the requests that differ.

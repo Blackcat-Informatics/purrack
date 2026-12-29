@@ -60,6 +60,12 @@ pub fn www_authenticate(value: &str) -> Result<Vec<Challenge>, HeaderError> {
         let credentials = if reader.take_while(|c| c == ' ').is_empty() {
             Credentials::Parameters(Vec::new())
         } else {
+            // Spaces alone stand before a parameter. A tab can only stand next to a
+            // comma or at the end.
+            let mut ahead = reader.clone();
+            if ahead.space() && ahead.at_token() {
+                return Err(reader.error("a parameter"));
+            }
             credentials(&mut reader)?
         };
         challenges.push(Challenge {

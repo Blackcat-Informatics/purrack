@@ -7,11 +7,12 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use purrack_testkit::{Replay, Unmet};
-use purrdf_core::RdfDatasetBuilder;
+use purrdf_core::{RdfDatasetBuilder, SparqlRequest};
 use purrdf_sparql_eval::{
     CancellationFlag, GraphResolveRequest, GraphResolver as _, HttpExchange as _,
     HttpExchangeRequest, HttpFailure, HttpGraphResolver, HttpMethod, HttpOutcome,
-    HttpRemoteQuerySource, LoadError, RemoteError, ServiceRequest, ServiceResolver as _,
+    HttpRemoteQuerySource, LoadError, NativeSparqlEngine, QueryOptions, RemoteError,
+    ServiceRequest, ServiceResolver as _,
 };
 
 const FILE: &str = r#"{
@@ -145,6 +146,26 @@ fn service_gets_the_recorded_rows_for_the_recorded_query_alone() {
         unused: vec![sparql.to_owned()],
     };
     assert_eq!(unmet, expected);
+
+    // A whole query succeeds with SILENT and fails without it.
+    let dataset = RdfDatasetBuilder::new().freeze().expect("a dataset");
+    for (silent, succeeds) in [("SILENT", true), ("", false)] {
+        let replay = Replay::from_json(&file("SELECT ?other {}")).expect("a file");
+        let source = HttpRemoteQuerySource::new(&replay);
+        let mut options = QueryOptions::EMPTY;
+        options.remote = Some(&source);
+        let query =
+            format!("SELECT * {{ SERVICE {silent} <https://cat.test/sparql> {{ ?n ?p ?o }} }}");
+        let request = SparqlRequest {
+            query: &query,
+            base_iri: None,
+            substitutions: &[],
+        };
+        let engine = NativeSparqlEngine::new();
+        let result = engine.query_with_options_view(&*dataset, request, &options);
+        assert_eq!(result.is_ok(), succeeds);
+        assert_eq!(replay.finish(), Err(expected.clone()));
+    }
 }
 
 #[test]
