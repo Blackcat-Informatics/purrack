@@ -16,8 +16,8 @@ use crate::type_index::TypeIndex;
 const RDF: &str = "text/turtle, application/ld+json";
 const ANY: &str = "*/*";
 
-/// The most requests that [`Client::storage_of`] sends for one URL. A storage is
-/// found within the depth of the path, so a longer path gives up.
+/// The most requests that [`Client::storage_of`] sends for one URL. A walk that
+/// needs more ends in [`ReadError::WalkLimit`].
 pub const MAX_WALK_REQUESTS: usize = 32;
 
 /// Reads pods through the HTTP exchange of the host. Each request is a `GET`
