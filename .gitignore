@@ -7,6 +7,7 @@ __pycache__/
 
 /target/
 
-# Generated RAF skill copies, materialized by trusted setup from raf-skills.ttl.
+# Skill copies that `cargo raf-census discovery-skills --sync` writes. A skill written for
+# this repository needs an exception here.
 /.agents/skills/
 /.claude/skills/

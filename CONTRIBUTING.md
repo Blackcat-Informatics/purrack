@@ -36,24 +36,30 @@ general part that neither project has belongs in one of them. Propose it there.
 
 ## Install the dependency guidance
 
-Some crates ship guidance for coding agents. `raf-skills.ttl` lists the guidance
-that a review approved, and names the directories for its copies. It approves no
-crate, because no locked dependency ships any. The one skill that is installed
-comes from the tool itself.
+Each crate of PurRDF and thin-rust that this workspace locks has a file
+`OPTIMIZATIONS.md` with advice on its use. Read it in the source of the crate,
+below `registry/src` in Cargo's home directory, before you tune code that calls it.
 
-Install version 0.12.0 of
-[`cargo-raf-census`](https://crates.io/crates/cargo-raf-census/0.12.0), then run
-this at the root of the repository:
+`raf-skills.ttl` lists the skills for coding agents that a review approved, and
+names the directories for their copies. It approves none from a crate, because no
+locked dependency ships a skill. The one skill that is installed comes with the
+tool, and tells an agent how to look for guidance.
+
+On Linux, run this at the root of the repository:
 
 ```sh
+cargo install cargo-raf-census --version 0.12.0 --locked
 cargo fetch --locked
 cargo raf-census discovery-skills --sync
 ```
 
-The second command reads the archives that the first one downloads. A repeated
-run changes nothing. Git ignores the copies, and no gate needs them. After a
-change of dependencies, run `cargo raf-census discovery-skills`, read what it
-offers, and record the result in `raf-skills.ttl`.
+Version 0.12.0 of the tool installs skills on Linux alone. It also looks for the
+name `OPTIMIZATION.md`, so it does not list the files above. A repeated run
+changes nothing. Git ignores the copies, and no gate needs them.
+
+After a change of dependencies, run `cargo raf-census discovery-skills` and look
+for guidance in the source of each new crate. Record an approved skill in
+`raf-skills.ttl`.
 
 ## Establish the origin
 
