@@ -328,7 +328,7 @@ fn triples(fold: &RdfFold) -> BTreeSet<Triple> {
 }
 
 #[test]
-fn an_audience_names_only_its_records_but_its_root_still_betrays_a_missing_one() {
+fn an_audience_names_only_its_records() {
     let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
     let repo = repository(&[("test.cat.note/1", note), ("test.cat.post/1", POST)]);
     let whole = repo.project(&TERMS).expect("a projection");
