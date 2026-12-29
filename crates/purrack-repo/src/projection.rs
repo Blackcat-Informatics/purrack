@@ -165,6 +165,23 @@ impl Repository {
     /// [`ProjectionError`] if the vocabulary is not usable, if a record cannot be read,
     /// or if the dataset cannot grow.
     pub fn project(&self, vocabulary: &Vocabulary<'_>) -> Result<RdfFold, ProjectionError> {
+        self.project_selected(vocabulary, |_| true)
+    }
+
+    /// The records of this repository that `audience` selects, as RDF.
+    ///
+    /// The commit reaches only the selected records, so the dataset states its scope: a
+    /// record outside the audience is absent from it, and the commit does not name it.
+    /// Scope is judged by [`records`](Self::records) and the audience sees no other
+    /// record. A record whose block is missing fails the call, and is never left out.
+    ///
+    /// # Errors
+    /// As [`project`](Self::project).
+    pub fn project_selected(
+        &self,
+        vocabulary: &Vocabulary<'_>,
+        audience: impl Fn(&RecordView) -> bool,
+    ) -> Result<RdfFold, ProjectionError> {
         vocabulary.check()?;
         let mut out = Projection {
             fold: RdfFold::default(),
@@ -176,7 +193,7 @@ impl Repository {
         out.text(commit, vocabulary.revision, &content.rev.to_string())?;
         let root = out.cid(&content.data)?;
         out.line(commit, vocabulary.tree_root, root)?;
-        for view in self.records()? {
+        for view in self.records()?.into_iter().filter(|view| audience(view)) {
             out.record(commit, content.did.as_str(), &view)?;
         }
         Ok(out.fold)

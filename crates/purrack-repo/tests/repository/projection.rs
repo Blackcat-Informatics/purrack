@@ -6,7 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use purrack_atproto::{Cid, Codec, Data, Limits as DataLimits, Object};
-use purrack_repo::{BlockMap, ProjectionError, Repository, Tree, Vocabulary, write_repository};
+use purrack_repo::car::{Reader as CarReader, Writer};
+use purrack_repo::{
+    BlockMap, ProjectionError, RecordView, Repository, RepositoryError, Tree, Vocabulary,
+    write_repository,
+};
 use purrdf_core::canonical_labelling::{LabellingCapacity, Limit};
 use purrdf_gts::v2::snapshot::ProjectionVariant;
 use purrdf_gts::v2::{Line, RdfFold, SegmentWriter, Term, TermId};
@@ -377,4 +381,44 @@ fn a_dataset_that_omits_a_record_fails_coverage_though_each_included_line_verifi
 
     // The public content comparison sees the omission as a different dataset.
     assert_ne!(stored(&full, |_| ()).1, stored(&partial, |_| ()).1);
+}
+
+#[test]
+fn an_audience_projects_only_its_records_and_a_withheld_block_is_refused() {
+    let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
+    let full = repository(&[("test.cat.note/1", note), ("test.cat.post/1", POST)]);
+    let audience = |view: &RecordView| view.path == "test.cat.note/1";
+    let did = full.commit.content().did.as_str().to_owned();
+    let selected = full
+        .project_selected(&TERMS, audience)
+        .expect("a projection");
+    let lines = triples(&selected);
+    let commit = format!("{}{}", TERMS.base, full.commit.cid());
+    let reached: BTreeSet<_> = lines
+        .iter()
+        .filter(|(s, p, _)| *s == commit && p == TERMS.record)
+        .map(|(_, _, o)| o.clone())
+        .collect();
+    assert_eq!(
+        reached,
+        BTreeSet::from([format!("{}{did}/test.cat.note/1", TERMS.base)])
+    );
+    assert!(!lines.iter().any(|(s, _, _)| s.contains("test.cat.post")));
+
+    // A block that the host withholds is refused on reading, not left out of the dataset.
+    let [first, _] = steps();
+    let withheld = first.read().records().expect("records")[0].record;
+    let mut reader = CarReader::new(first.car.as_slice(), LIMITS).expect("a CAR file");
+    let mut writer = Writer::new(Vec::new(), reader.roots()).expect("a header");
+    for block in reader.by_ref() {
+        let (cid, bytes) = block.expect("a block");
+        if cid != withheld {
+            writer.write(&cid, &bytes).expect("a block");
+        }
+    }
+    let kept = writer.into_inner();
+    match Repository::read(kept.as_slice(), LIMITS) {
+        Err(RepositoryError::Missing(cid)) => assert_eq!(cid, withheld),
+        other => panic!("a withheld block must be refused, not {}", other.is_ok()),
+    }
 }
