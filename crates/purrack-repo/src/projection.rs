@@ -171,13 +171,12 @@ impl Repository {
     ///
     /// The lines stand in the default graph, and there are no blank nodes.
     ///
-    /// The dataset gives no path or record of a refused record, but an accepted record can
-    /// link to one or name it in its text. It does not declare that any record is left out. It is not a private view, though. It holds the root of the
-    /// whole tree, which depends on the path and content identifier of every record.
-    /// A reader that holds the dataset can rebuild that root for the records it has, and
-    /// compare it with the root. So the reader can tell that a record is missing, and can
-    /// confirm a guess of a missing record's content. An accepted record can also name a
-    /// refused one by a link or in its text.
+    /// The dataset adds no name of a refused record, but an accepted record can link to one
+    /// or name it in its text. It does not declare that any record is left out. It is not a
+    /// private view: it holds the root of the whole tree, which depends on the path and
+    /// content identifier of every record. A reader that holds the dataset can rebuild that
+    /// root for the records it has and compare it with the root. So the reader can tell that
+    /// a record is missing, and can confirm a guess of a missing record's content.
     ///
     /// The dataset is derived data: the blocks stay the authority, and it proves neither
     /// the signature nor that it is complete. The records and the commit are those of
