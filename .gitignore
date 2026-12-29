@@ -6,3 +6,8 @@
 __pycache__/
 
 /target/
+
+# Skill copies that `cargo raf-census discovery-skills --sync` writes. A skill written for
+# this repository needs an exception here.
+/.agents/skills/
+/.claude/skills/
