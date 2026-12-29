@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use purrack_atproto::{Cid, Codec};
 use purrack_repo::store::{Blobs, Index, Store};
 use purrack_repo::{
     BlockMap, Change, Repository, Slice, Tree, write_proof, write_repository, write_slice,
@@ -198,4 +199,43 @@ fn a_damaged_or_incomplete_slice_gives_no_wrong_commit() {
             assert!(result.is_err() || result.ok() == Some(step.cid), "{place}");
         }
     }
+}
+
+/// The writer of the offline signature case. The shell runs it with `PURRACK_QUALIFY_DIR` set to
+/// an empty directory. It writes the first commit of the fixture as it was, and the same file
+/// with one bit of the commit's signature changed. Every other block keeps its place and bytes.
+#[test]
+#[ignore = "needs PURRACK_QUALIFY_DIR; writes the signature case for the independent reader"]
+fn qualification_writer_signature_case() {
+    let dir = std::path::PathBuf::from(std::env::var_os("PURRACK_QUALIFY_DIR").expect("a dir"))
+        .join("out");
+    std::fs::create_dir_all(&dir).expect("a dir");
+    let steps = steps();
+    let first = &steps[0];
+    std::fs::write(dir.join("orig.car"), &first.car).expect("a write");
+    let blocks = blocks_of(&first.car);
+    let mut changed = Vec::with_capacity(blocks.len());
+    let mut root = None;
+    for (cid, bytes) in blocks {
+        if cid != first.cid {
+            changed.push((cid, bytes));
+            continue;
+        }
+        let found: Vec<usize> = bytes
+            .windows(64)
+            .enumerate()
+            .filter(|(_, window)| *window == first.signature)
+            .map(|(at, _)| at)
+            .collect();
+        let [at] = found[..] else {
+            panic!("the signature is not in the commit once");
+        };
+        let mut bytes = bytes;
+        bytes[at] ^= 1;
+        let cid = Cid::of(Codec::Drisl, &bytes);
+        root = Some(cid);
+        changed.push((cid, bytes));
+    }
+    let root = root.expect("the commit is in the file");
+    std::fs::write(dir.join("changed.car"), car(root, &changed)).expect("a write");
 }
