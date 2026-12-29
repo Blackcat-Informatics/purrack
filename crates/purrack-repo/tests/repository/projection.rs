@@ -381,6 +381,32 @@ fn a_withheld_record_block_is_refused_before_any_audience_sees_it() {
     }
 }
 
+/// A strong reference keeps its target as text. The target is not a link of the record, so
+/// the record's links leave it out and the dataset holds it only as a literal. The record's
+/// own version is a different identifier.
+#[test]
+fn a_quote_keeps_its_target_as_text_apart_from_the_record_version() {
+    const QUOTE: &str = "bafyreidfayvfuwqa7qlnopdjiqrxzs6blmoeu4rujcjtnci5beludirz2a";
+    let quoting = format!(
+        r#"{{"$type": "test.cat.post", "text": "Purr.", "quote": {{"uri": "at://did:web:cat.test/test.cat.post/0", "cid": "{QUOTE}"}}}}"#
+    );
+    let repo = repository(&[("test.cat.post/1", &quoting)]);
+    let view = &repo.records().expect("records")[0];
+    assert!(view.links.is_empty(), "a quote target is text, not a link");
+    assert_ne!(view.record.to_string(), QUOTE);
+    let lines = triples(&repo.project(&TERMS).expect("a projection"));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.2 == format!("{QUOTE}^^{STRING}")),
+        "the target is kept as a literal"
+    );
+    assert!(
+        !lines.iter().any(|line| line.2 == QUOTE),
+        "no node is named by the target"
+    );
+}
+
 #[test]
 fn a_stray_percent_sign_in_a_did_gives_valid_names() {
     let [first, _] = steps();
