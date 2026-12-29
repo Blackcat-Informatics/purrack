@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use purrack_atproto::{Cid, Codec, Data, Did, Limits as DataLimits, Object, Tid};
+use purrack_atproto::{Cid, Codec, Data, Did, Limits as DataLimits, Object, StrongRef, Tid};
 use purrack_repo::{
     BlockMap, ProjectionError, RecordView, Repository, RepositoryError, Tree, Vocabulary,
     write_repository,
@@ -382,8 +382,8 @@ fn a_withheld_record_block_is_refused_before_any_audience_sees_it() {
 }
 
 /// A strong reference keeps its target as text. The target is not a link of the record, so
-/// the record's links leave it out and the dataset holds it only as a literal. The record's
-/// own version is a different identifier.
+/// the record's links leave it out. The quote adds the target only as a literal, and no node
+/// for it. The record's own version is a different identifier.
 #[test]
 fn a_quote_keeps_its_target_as_text_apart_from_the_record_version() {
     const QUOTE: &str = "bafyreidfayvfuwqa7qlnopdjiqrxzs6blmoeu4rujcjtnci5beludirz2a";
@@ -392,6 +392,13 @@ fn a_quote_keeps_its_target_as_text_apart_from_the_record_version() {
     );
     let repo = repository(&[("test.cat.post/1", &quoting)]);
     let view = &repo.records().expect("records")[0];
+    // The quote is read as the lexicon's strong reference, so its target is the one that the
+    // reader accepts, not a substitute of this test.
+    let Some(Data::Object(quote)) = view.value.get("quote") else {
+        panic!("a quote object");
+    };
+    let reference = StrongRef::try_from(quote).expect("a strong reference");
+    assert_eq!(reference.cid.to_string(), QUOTE);
     assert!(view.links.is_empty(), "a quote target is text, not a link");
     assert_ne!(view.record.to_string(), QUOTE);
     let lines = triples(&repo.project(&TERMS).expect("a projection"));
@@ -401,8 +408,18 @@ fn a_quote_keeps_its_target_as_text_apart_from_the_record_version() {
             .any(|line| line.2 == format!("{QUOTE}^^{STRING}")),
         "the target is kept as a literal"
     );
+    // A node is named by the base and a CID. The record's own version is such a node, so
+    // the same spelling shows that the check below can find one.
+    let version = name(&view.record);
     assert!(
-        !lines.iter().any(|line| line.2 == QUOTE),
+        lines.iter().any(|line| line.2 == version),
+        "the record's own version is a node"
+    );
+    let target = format!("{}{QUOTE}", TERMS.base);
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.0 == target || line.2 == target),
         "no node is named by the target"
     );
 }
