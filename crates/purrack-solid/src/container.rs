@@ -43,15 +43,20 @@ impl Member {
 impl Container {
     /// Read the listing of the container `url` from the default graph of `dataset`.
     ///
-    /// The subject of the listing is the URL with or without its query, since
-    /// a relative reference `<>` resolves to the URL with it. The result names
-    /// the URL without the query.
+    /// The subject and the members are compared in the spelling of the client,
+    /// so a server may write its URLs in another spelling. The subject of the
+    /// listing is the URL with or without its query, since a relative reference
+    /// `<>` resolves to the URL with it. The result names the URL without the query.
     #[must_use]
     pub fn read(dataset: &RdfDataset, url: &str) -> Self {
         let bare = url.split_once('?').map_or(url, |(bare, _)| bare);
-        let is_container = |subject: &str| subject == url || subject == bare;
+        let (key, bare_key) = (spelled(url), spelled(bare));
+        let is_container = |subject: &str| {
+            let subject = spelled(subject);
+            subject == key || subject == bare_key
+        };
         let quads = || dataset.quad_refs().filter(|quad| quad.g.is_none());
-        let mut members = BTreeMap::new();
+        let mut members: BTreeMap<String, (Option<u64>, Option<DateTime>)> = BTreeMap::new();
         let mut misplaced = Vec::new();
         for quad in quads() {
             if let (TermRef::Iri(subject), TermRef::Iri(predicate), TermRef::Iri(member)) =
@@ -59,17 +64,18 @@ impl Container {
                 && is_container(subject)
                 && predicate == vocab::CONTAINS
             {
-                if is_directly_below(member, bare) {
+                let member = spelled(member);
+                if is_directly_below(&member, &bare_key) {
                     members.insert(member, (None, None));
                 } else {
-                    misplaced.push(member.to_owned());
+                    misplaced.push(member);
                 }
             }
         }
         for quad in quads() {
             if let (TermRef::Iri(subject), TermRef::Iri(predicate)) = (quad.s, quad.p)
                 && let TermRef::Literal { lexical, .. } = quad.o
-                && let Some((size, modified)) = members.get_mut(subject)
+                && let Some((size, modified)) = members.get_mut(&spelled(subject))
             {
                 match predicate {
                     vocab::SIZE if size.is_none() => *size = lexical.parse().ok(),
@@ -81,16 +87,22 @@ impl Container {
             }
         }
         let members = members.into_iter().map(|(url, (size, modified))| Member {
-            url: url.to_owned(),
+            url,
             size,
             modified,
         });
         Self {
-            url: bare.to_owned(),
+            url: bare_key,
             members: members.collect(),
             misplaced,
         }
     }
+}
+
+/// The spelling in which the client compares a URL, or the text itself if it is
+/// not one of HTTP.
+fn spelled(text: &str) -> String {
+    crate::client::canonical(text).unwrap_or_else(|| text.to_owned())
 }
 
 fn is_directly_below(member: &str, container: &str) -> bool {

@@ -155,7 +155,7 @@ fn a_listing_holds_the_contained_resources_and_their_metadata() {
         let misplaced: BTreeSet<_> = listing.misplaced.iter().map(String::as_str).collect();
         let expected = [
             "https://other.test/x",
-            "https://pod.test/cat/notes/%2E%2e/",
+            &at(""),
             "https://pod.test/cat/notes/photos/deep",
             "https://pod.test/dog/x",
         ];
@@ -180,6 +180,22 @@ fn a_listing_holds_the_contained_resources_and_their_metadata() {
             client.container(&at("notes")),
             Err(ReadError::NotContainer { url }) if url == at("notes")
         ));
+    });
+}
+
+#[test]
+fn a_server_may_write_its_members_in_another_spelling() {
+    with(include_str!("pod/container-spelling.json"), |client| {
+        let mixed = client
+            .container("https://pod.test/cat/mixed/")
+            .expect("a listing");
+        let urls: Vec<_> = mixed.members.iter().map(|m| m.url.as_str()).collect();
+        assert_eq!(urls, ["https://pod.test/cat/mixed/x"]);
+        let folder = client
+            .container("https://pod.test/cat/my%2efolder/")
+            .expect("a listing");
+        let urls: Vec<_> = folder.members.iter().map(|m| m.url.as_str()).collect();
+        assert_eq!(urls, ["https://pod.test/cat/my.folder/x"]);
     });
 }
 
