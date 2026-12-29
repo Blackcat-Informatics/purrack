@@ -14,7 +14,7 @@ use purrdf_gts::v2::snapshot::ProjectionVariant;
 use purrdf_gts::v2::{Line, RdfFold, SegmentWriter, Term, TermId};
 
 use super::store::graph;
-use super::{LIMITS, blocks_of, car, steps, unhex};
+use super::{LIMITS, blocks_of, car, read_steps, steps, unhex};
 
 const TERMS: Vocabulary<'static> = Vocabulary {
     base: "https://data.test/",
@@ -387,4 +387,16 @@ fn a_stray_percent_sign_in_a_did_gives_valid_names() {
     let reader = Reader::new(&fold);
     let mut nodes = reader.lines.keys().map(|(node, _)| *node);
     assert!(nodes.any(|node| node.starts_with("https://data.test/did:web:cat%25zz/")));
+}
+
+#[test]
+fn the_reference_graph_does_not_change_with_the_car_order() {
+    // The graph of the reference account's newest commit, read from its CAR file in two orders.
+    let steps = read_steps(include_str!("../fixture/reference.json"));
+    let last = steps.last().expect("a commit");
+    let digest = |repo: &Repository| stored(&repo.project(&TERMS).expect("a projection"), |_| ()).1;
+    let mut blocks = blocks_of(&last.car);
+    blocks.reverse();
+    let reversed = Repository::read(car(last.cid, &blocks).as_slice(), LIMITS);
+    assert_eq!(digest(&last.read()), digest(&reversed.expect("a file")));
 }
