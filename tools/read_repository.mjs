@@ -138,7 +138,9 @@ for (const [number, step] of fixture.commits.entries()) {
 
 // The first commit as the fixture states it, and with one bit of its signature changed.
 const { signer } = fixture.commits[0]
-await verifyRepoCar(load('orig.car'), did, signer)
+const first = await verifyRepoCar(load('orig.car'), did, signer)
+assert.equal(first.commit.cid.toString(), fixture.commits[0].commit)
+assert.equal(first.commit.rev, fixture.commits[0].rev)
 await refuses('changedSignature', wrongSignature, () =>
   verifyRepoCar(load('changed.car'), did, signer))
 
