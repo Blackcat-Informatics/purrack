@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use purrack_acl::wac::Effective;
 use purrack_solid::{AccessDocument, AccessMode, Client, Location, ReadError, WacAllow, wac_allow};
 use purrack_testkit::Replay;
 use purrdf_sparql_eval::HttpFailure;
@@ -455,6 +456,13 @@ fn a_resource_with_no_document_gives_none_and_not_an_error() {
                 .expect("no link is no document")
                 .is_none()
         );
+        // A document that answers 404 is no document either, so the walk up goes on.
+        assert!(
+            client
+                .access_control(&at("hidden"))
+                .expect("a 404 document is no document")
+                .is_none()
+        );
     });
 }
 
@@ -480,6 +488,34 @@ fn a_faulty_acl_link_or_document_is_an_error_that_shows_no_document_text() {
             .access_control(&at("bad"))
             .expect_err("a document that does not parse");
         assert!(matches!(invalid, ReadError::Access { .. }));
+        // The parser quotes the token, so the check below can fail if the error showed it.
+        let cause = std::error::Error::source(&invalid).map(ToString::to_string);
+        assert!(cause.is_some_and(|cause| cause.contains("secret-token")));
         assert!(!invalid.to_string().contains("secret-token"), "{invalid}");
+        // A link that is malformed on a WAC document hides a possible type, so it is refused.
+        assert!(matches!(
+            client.access_control(&at("mixed")),
+            Err(ReadError::LinkField { .. })
+        ));
+    });
+}
+
+#[test]
+fn an_inherited_rule_is_found_through_the_walk_past_a_document_that_is_absent() {
+    // The resource has no document of its own, so the walk reads its container's.
+    with(include_str!("pod/access-inherited.json"), |client| {
+        let root = "https://pod.test/cat/";
+        let found = Effective::discover(&at("inner/x"), root, |url| {
+            Ok::<_, ReadError>(client.access_control(url)?.and_then(|control| {
+                match control.document() {
+                    AccessDocument::Wac(document) => Some(document.clone()),
+                    // This fixture is WAC; no other dialect is walked here.
+                    _ => None,
+                }
+            }))
+        })
+        .expect("an effective document");
+        assert_eq!(found.source(), at("inner/"));
+        assert_eq!(found.document().authorizations().len(), 1);
     });
 }

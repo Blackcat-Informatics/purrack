@@ -168,16 +168,19 @@ impl<E: HttpExchange> Client<E> {
 
     /// Read the access control document of a resource, which its `acl` link names.
     ///
-    /// The result is `None` if the resource answers 404, or if it names no document and
-    /// no line of its field `Link` is malformed. A caller that needs the rules that a
-    /// resource inherits walks up with [`purrack_acl::wac::Effective::discover`].
+    /// The result is `None` if the resource answers 404, if it names no document, or if
+    /// its document answers 404. A resource that inherits its rules has no document of its
+    /// own, so the walk up for them, [`purrack_acl::wac::Effective::discover`], continues
+    /// on `None`.
     ///
     /// The document is read as Turtle, and its language is the one that its response
-    /// states with a `Link` of `rel="type"`.
+    /// states with a `Link` of `rel="type"`. A malformed line of its `Link` field is an
+    /// error when the document would otherwise be read as WAC.
     ///
     /// # Errors
-    /// [`ReadError::Status`] if the resource or its document does not answer with a success,
-    /// [`ReadError::LinkField`] if a line of `Link` is malformed and names no document,
+    /// [`ReadError::Status`] if the resource or its document answers with neither a success
+    /// nor a 404, [`ReadError::LinkField`] if a line of `Link` is malformed and names no
+    /// document, or hides the type of the document,
     /// [`ReadError::AccessLinks`] if the resource names more than one document,
     /// [`ReadError::AccessMedia`] if the document is not Turtle, and [`ReadError::Access`]
     /// if it does not parse in its language.
@@ -187,7 +190,10 @@ impl<E: HttpExchange> Client<E> {
             return Ok(None);
         }
         let resource = success(resource)?;
+        // The same link written twice names one document.
         let mut targets = resource.related("acl")?;
+        targets.sort();
+        targets.dedup();
         if targets.len() > 1 {
             return Err(ReadError::AccessLinks {
                 url: resource.url().to_owned(),
@@ -203,7 +209,13 @@ impl<E: HttpExchange> Client<E> {
                 None => Ok(None),
             };
         };
-        let response = success(self.send(&http_url(&target)?, TURTLE)?)?;
+        // A resource that inherits its rules has no document of its own, so the server
+        // answers 404 for it, and the walk up must go on.
+        let response = self.send(&http_url(&target)?, TURTLE)?;
+        if response.status().code() == NOT_FOUND {
+            return Ok(None);
+        }
+        let response = success(response)?;
         if !response.media_type().is_some_and(is_turtle) {
             return Err(ReadError::AccessMedia {
                 url: response.url().to_owned(),
@@ -212,7 +224,16 @@ impl<E: HttpExchange> Client<E> {
         }
         let types = response.related("type")?;
         let base = response.url();
-        let parsed = match Dialect::detect(types.iter().map(String::as_str)) {
+        let dialect = Dialect::detect(types.iter().map(String::as_str));
+        // WAC states no type, so a malformed line can hide the type of an ACP document.
+        // Such a document is not read as WAC.
+        if let (Dialect::Wac, Some(error)) = (dialect, response.link_faults().first()) {
+            return Err(ReadError::LinkField {
+                url: base.to_owned(),
+                error: *error,
+            });
+        }
+        let parsed = match dialect {
             Dialect::Wac => {
                 AclDocument::from_turtle(response.body(), base).map(AccessDocument::Wac)
             }

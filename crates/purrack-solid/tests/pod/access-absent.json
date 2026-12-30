@@ -18,6 +18,29 @@
     {
       "request": {
         "method": "GET",
+        "target": "https://pod.test/cat/hidden",
+        "headers": [["accept", "*/*"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Link", "<hidden.acl>; rel=\"acl\""]],
+        "body": "hidden"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/hidden.acl",
+        "headers": [["accept", "text/turtle"]]
+      },
+      "response": {
+        "status": 404,
+        "headers": []
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
         "target": "https://pod.test/cat/bare",
         "headers": [["accept", "*/*"]]
       },

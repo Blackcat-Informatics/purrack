@@ -41,8 +41,8 @@ pub enum ReadError {
     /// The status is not a success. The response keeps its header fields, such as the
     /// `Location` of a redirect and the `WWW-Authenticate` of a refusal.
     Status(Box<Resource>),
-    /// A line of the field `Link` is malformed, so it is not known if the resource is a
-    /// storage.
+    /// A line of the field `Link` is malformed, so the link that a caller needs may be
+    /// the one that is missing. The error names the URL that answered.
     LinkField {
         /// The URL that answered.
         url: String,
