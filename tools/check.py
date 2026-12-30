@@ -35,6 +35,10 @@ LICENSES = {
 VENDORED = {
     "crates/purrack-atproto/tests/interop/":
         "0aff256af571bc7a85df64f09ff4247d87b74f74f01358b57f41c5ea01175023",
+    "crates/purrack-identity/tests/interop/":
+        "d3ba408bf8135c4f7184cadf489b36a9f2313ecb885d31d94675834aedf66410",
+    "crates/purrack-repo/tests/interop/":
+        "eee8e17573f0500e12b57a987a790f4a99b2f4e300fd7414aec5c81796957d47",
 }
 
 # The images, which cannot carry a header. PROVENANCE.md states their terms.
@@ -51,8 +55,10 @@ def terms(path):
     return DOCUMENTS if document else CODE
 
 
-def header_value(line):
-    """Return a header line without its comment marks."""
+def header_value(line, path):
+    """Return a header line without its comment marks, or without those of a string in JSON."""
+    if path.endswith(".json"):
+        return line.strip().strip("\", ")
     return line.strip().removeprefix("<!--").removesuffix("-->").strip("#/*- ")
 
 
@@ -98,7 +104,7 @@ def problems(root, paths):
             found.append(f"{path}: not UTF-8 text, so it cannot carry an SPDX header; "
                          "add a rule for this kind of file to tools/check.py")
             continue
-        lines = [header_value(line) for line in text.splitlines()[:DECLARATION_LINES]]
+        lines = [header_value(line, path) for line in text.splitlines()[:DECLARATION_LINES]]
         expected = f"{IDENTIFIER} {terms(path)}"
         for line in (COPYRIGHT, expected):
             if line not in lines[:HEADER_LINES]:

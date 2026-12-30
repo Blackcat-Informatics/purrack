@@ -1,0 +1,19 @@
+// SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+// SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+#![doc = include_str!("../README.md")]
+
+mod blocks;
+pub mod car;
+mod commit;
+mod repository;
+pub mod store;
+pub mod tree;
+
+pub use blocks::{BlockMap, Blocks};
+pub use commit::{Commit, CommitError, Draft};
+pub use repository::{
+    Proof, Repository, RepositoryError, Slice, read_path, write_proof, write_repository,
+    write_slice,
+};
+pub use tree::{Change, Tree, TreeError};

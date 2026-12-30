@@ -34,6 +34,33 @@ Use what those projects have before you write a part of your own. The one CBOR
 codec is `purrdf_lex::cbor`, and the one JSON reader is `purrdf_lex::json`. A
 general part that neither project has belongs in one of them. Propose it there.
 
+## Install the dependency guidance
+
+Each crate of PurRDF and thin-rust that this workspace locks has a file
+`OPTIMIZATIONS.md` with advice on its use. Read it in the source of the crate,
+below `registry/src` in Cargo's home directory, before you tune code that calls it.
+
+`raf-skills.ttl` lists the skills for coding agents that a review approved, and
+names the directories for their copies. It approves none from a crate, because no
+locked dependency ships a skill. The one skill that is installed comes with the
+tool, and tells an agent how to look for guidance.
+
+On Linux, run this at the root of the repository:
+
+```sh
+cargo install cargo-raf-census --version 0.12.0 --locked
+cargo fetch --locked
+cargo raf-census discovery-skills --sync
+```
+
+Version 0.12.0 of the tool installs skills on Linux alone. It also looks for the
+name `OPTIMIZATION.md`, so it does not list the files above. A repeated run
+changes nothing. Git ignores the copies, and no gate needs them.
+
+After a change of dependencies, run `cargo raf-census discovery-skills` and look
+for guidance in the source of each new crate. Record an approved skill in
+`raf-skills.ttl`.
+
 ## Establish the origin
 
 Contributors are responsible for the provenance and licensing of everything
