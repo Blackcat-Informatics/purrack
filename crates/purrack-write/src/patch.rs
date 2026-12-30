@@ -11,11 +11,12 @@ use std::collections::BTreeSet;
 pub enum Term {
     /// An absolute or relative IRI, without its angle brackets.
     Iri(String),
-    /// A literal in its N3 form, with its quotes and escapes.
+    /// A literal in its N3 form: a number, `true`, `false`, or a quoted string with its
+    /// escapes and an optional `@language` or `^^<datatype>`.
     Literal(String),
-    /// A blank node, without its `_:` prefix.
+    /// A blank node, without its `_:` prefix: letters, digits, `_` and `-`.
     Blank(String),
-    /// A variable, without its `?` prefix.
+    /// A variable, without its `?` prefix: letters, digits, `_` and `-`.
     Variable(String),
     /// A triple term. RDF 1.2 allows it, and no representation of this crate can write it.
     Triple(Box<Triple>),
@@ -71,6 +72,11 @@ pub enum PatchError {
         /// The prefix name as given.
         name: String,
     },
+    /// The text of a literal, a blank node or a variable is not one N3 term of that kind.
+    Text {
+        /// The text as given.
+        text: String,
+    },
     /// An IRI that N3 cannot write between angle brackets.
     Iri {
         /// The IRI as given.
@@ -98,7 +104,10 @@ impl fmt::Display for PatchError {
                     "the variable ?{name} is in a section but in no condition"
                 )
             }
-            Self::Prefix { name } => write!(f, "the prefix {name:?} cannot be written in N3"),
+            Self::Prefix { name } => {
+                write!(f, "the prefix {name:?} is not valid or has two namespaces")
+            }
+            Self::Text { text } => write!(f, "{text:?} is not one N3 term of its kind"),
             Self::Iri { iri } => write!(f, "the IRI {iri:?} cannot be written in N3"),
             Self::TripleTerm => f.write_str("a triple term cannot be written as N3 Patch"),
             Self::Subject { kind } => {
@@ -143,7 +152,7 @@ impl Patch {
     /// Check the patch before it is sent.
     ///
     /// Each check covers the whole patch before the next one starts: triple terms, the kind
-    /// of the subject, IRIs, prefixes, blank nodes in the inserts and deletes, and variables
+    /// of the subject, IRIs, the text of other terms, prefixes, blank nodes in the inserts and deletes, and variables
     /// in the inserts and deletes. A triple term is thus reported before any other fault.
     ///
     /// # Errors
@@ -160,6 +169,17 @@ impl Patch {
         refuse_triple_terms(all())?;
         check_subject(&self.subject)?;
         refuse_unwritable_iris(all())?;
+        for term in all() {
+            let (text, writable) = match term {
+                Term::Literal(text) => (text, literal_is_writable(text)),
+                Term::Blank(text) => (text, name_is_writable(text, char::is_alphanumeric)),
+                Term::Variable(text) => (text, name_is_writable(text, char::is_alphabetic)),
+                Term::Iri(_) | Term::Triple(_) => continue,
+            };
+            if !writable {
+                return Err(PatchError::Text { text: text.clone() });
+            }
+        }
         self.bound_prefixes()?;
         let changes = [
             (Section::Inserts, &self.inserts),
@@ -205,8 +225,8 @@ impl Patch {
     /// The output has the `@prefix` lines, one blank line, and then the patch resource with
     /// its type and one line for each non-empty section. The sections are aligned on their
     /// keywords. The text ends with the final period and no line feed. A namespace of
-    /// [`prefixes`](Self::prefixes) is written as a prefixed name when its local part is a
-    /// plain name, and any other IRI as `<iri>`.
+    /// [`prefixes`](Self::prefixes) that ends in `/` or `#` is written as a prefixed name when
+    /// the local part is a plain name, and any other IRI as `<iri>`.
     ///
     /// # Errors
     /// As [`check`](Self::check).
@@ -311,6 +331,81 @@ fn iri_is_writable(iri: &str) -> bool {
     })
 }
 
+/// Whether `text` is a label or a variable name whose first character is `_` or passes `first`.
+fn name_is_writable(text: &str, first: impl Fn(char) -> bool) -> bool {
+    text.starts_with(|c| c == '_' || first(c))
+        && text
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Whether `text` is one whole N3 literal, so that nothing in it can end the term early.
+fn literal_is_writable(text: &str) -> bool {
+    let quoted = ["\"\"\"", "'''", "\"", "'"]
+        .into_iter()
+        .find_map(|quote| Some((quote, text.strip_prefix(quote)?)));
+    match quoted {
+        Some((quote, body)) => after_string(body, quote).is_some_and(suffix_is_writable),
+        None => text == "true" || text == "false" || number_is_writable(text),
+    }
+}
+
+/// The text after the closing `quote`, or `None` if the string is not valid.
+fn after_string<'a>(body: &'a str, quote: &str) -> Option<&'a str> {
+    let mut characters = body.chars();
+    loop {
+        if let Some(rest) = characters.as_str().strip_prefix(quote) {
+            return Some(rest);
+        }
+        match characters.next()? {
+            '\\' => {
+                let digits = match characters.next()? {
+                    't' | 'b' | 'n' | 'r' | 'f' | '"' | '\'' | '\\' => 0,
+                    'u' => 4,
+                    'U' => 8,
+                    _ => return None,
+                };
+                for _ in 0..digits {
+                    characters.next().filter(char::is_ascii_hexdigit)?;
+                }
+            }
+            '\n' | '\r' if quote.len() == 1 => return None,
+            _ => {}
+        }
+    }
+}
+
+fn suffix_is_writable(suffix: &str) -> bool {
+    if let Some(tag) = suffix.strip_prefix('@') {
+        let mut parts = tag.split('-');
+        return parts.next().is_some_and(|language| {
+            !language.is_empty() && language.chars().all(|c| c.is_ascii_alphabetic())
+        }) && parts
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric()));
+    }
+    suffix.is_empty()
+        || suffix
+            .strip_prefix("^^<")
+            .and_then(|rest| rest.strip_suffix('>'))
+            .is_some_and(iri_is_writable)
+}
+
+/// Whether `text` is an integer, a decimal or a double of N3.
+fn number_is_writable(text: &str) -> bool {
+    let unsigned = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    let without_sign = |text: &str| text.strip_prefix(['+', '-']).unwrap_or(text).to_owned();
+    let text = without_sign(text);
+    let (number, exponent) = match text.split_once(['e', 'E']) {
+        Some((number, exponent)) => (number, Some(without_sign(exponent))),
+        None => (text.as_str(), None),
+    };
+    let number_is_valid = match number.split_once('.') {
+        Some((whole, fraction)) => (whole.is_empty() || unsigned(whole)) && unsigned(fraction),
+        None => unsigned(number),
+    };
+    number_is_valid && exponent.is_none_or(|exponent| unsigned(&exponent))
+}
+
 fn blanks(triple: &Triple) -> impl Iterator<Item = &str> {
     terms(triple).filter_map(|term| match term {
         Term::Blank(label) => Some(label.as_str()),
@@ -358,13 +453,18 @@ fn prefix_name_is_valid(name: &str) -> bool {
 }
 
 /// The prefixed name of `iri`, by the longest namespace that gives a plain local part.
+///
+/// A reader resolves a relative namespace before it adds the local part, which can give
+/// another IRI than the two joined as text. A namespace that ends in `/` or `#` gives the
+/// same IRI both ways, so only such a namespace is used.
 fn prefixed(iri: &str, prefixes: &[(&str, &str)]) -> Option<String> {
     prefixes
         .iter()
         .filter_map(|(name, namespace)| {
             let local = iri.strip_prefix(namespace)?;
             // A local name in N3 cannot begin with `-`.
-            let plain = !local.is_empty()
+            let plain = namespace.ends_with(['/', '#'])
+                && !local.is_empty()
                 && !local.starts_with('-')
                 && local
                     .chars()

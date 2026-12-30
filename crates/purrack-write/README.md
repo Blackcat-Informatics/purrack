@@ -8,8 +8,9 @@ The crate sends nothing. A caller passes each request to its exchange.
 
 - `Patch` holds an N3 Patch with one insert-delete section. `Patch::check` refuses a
   subject that N3 cannot name (a literal or a variable), a triple term in any position,
-  blank nodes in inserts or deletes, variables that no condition names, IRIs that N3
-  cannot write, and prefixes that are not valid or have two namespaces. `Patch::to_n3` writes the patch only when `check` passes.
+  blank nodes in inserts or deletes, variables that no condition names, IRIs and other term
+  text that N3 cannot write, and prefixes that are not valid or have two namespaces.
+  `Patch::to_n3` writes the patch only when `check` passes.
 - `check_graph` refuses a graph with a triple term. It records no loss.
 - `put_graph` and `post_graph` write a graph in a `GraphFormat`, which is Turtle or JSON-LD
   and nothing else. The triples are checked for triple terms first. Only the checked triples
@@ -26,7 +27,8 @@ The crate sends nothing. A caller passes each request to its exchange.
 
 The `Content-Type` follows the Solid content rule: a request carries it whenever the caller
 supplies a representation, including a representation of zero bytes. A request with no content
-carries none, which covers a container creation and a delete. 
+carries none, which covers a container creation and a delete.
+
 A `POST` carries no condition, and the entity tag of a delete or a patch is optional. Only
 graphs and patches are checked for loss. `create`, `replace` and `create_in_container` send
 the caller's bytes as they are.

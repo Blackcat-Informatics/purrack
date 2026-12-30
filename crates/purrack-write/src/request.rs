@@ -119,14 +119,15 @@ pub struct WriteRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RequestError {
-    /// The media type is not a `type/subtype` pair. A request with a body states the
+    /// The media type is not a `type/subtype` pair with valid parameters. A request with a body states the
     /// media type of that body, even if the body has zero bytes. A request without a
     /// body states none.
     MediaType {
         /// The value as given.
         value: String,
     },
-    /// The entity tag is not a strong one: it is weak, or not quoted.
+    /// The entity tag is not one strong tag: it is weak, not quoted, a list, or has
+    /// a character that a tag cannot hold.
     EntityTag {
         /// The value as given.
         value: String,
@@ -148,6 +149,8 @@ pub enum RequestError {
         /// The format that the graph was to be written in.
         format: GraphFormat,
     },
+    /// The graph has an IRI that cannot be written. No request is built.
+    GraphTerm(PatchError),
     /// The server's `Accept-Put` or `Accept-Post` names no graph format that this crate writes.
     GraphFormat {
         /// The field as given.
@@ -180,6 +183,7 @@ impl fmt::Display for RequestError {
                 "the graph is refused: {} cannot carry a triple term",
                 format.media_type()
             ),
+            Self::GraphTerm(error) => write!(f, "the graph is refused: {error}"),
             Self::GraphFormat { accept } => {
                 write!(
                     f,
@@ -194,7 +198,7 @@ impl fmt::Display for RequestError {
 impl core::error::Error for RequestError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
-            Self::Patch(error) => Some(error),
+            Self::Patch(error) | Self::GraphTerm(error) => Some(error),
             Self::MediaType { .. }
             | Self::EntityTag { .. }
             | Self::ContainerPath { .. }
@@ -226,26 +230,76 @@ impl RequestError {
             | Self::EntityTag { .. }
             | Self::ContainerPath { .. }
             | Self::PatchFormat { .. }
+            | Self::GraphTerm(_)
             | Self::GraphFormat { .. }
             | Self::Encoding { .. } => None,
         }
     }
 }
 
-/// The media type must be a `type/subtype` pair of tokens with no parameter.
+/// The media type must be a `type/subtype` pair of tokens, with parameters if it has any.
 fn check_media_type(value: &str) -> Result<(), RequestError> {
-    let token = |text: &str| {
-        !text.is_empty()
-            && text.chars().all(|c| {
-                c.is_ascii_alphanumeric()
-                    || matches!(c, '!' | '#' | '$' | '&' | '-' | '^' | '_' | '.' | '+')
-            })
-    };
-    match value.split_once('/') {
-        Some((kind, subtype)) if token(kind) && token(subtype) => Ok(()),
-        _ => Err(RequestError::MediaType {
+    let (essence, parameters) = value.split_at(value.find(';').unwrap_or(value.len()));
+    let valid = essence
+        .split_once('/')
+        .is_some_and(|(kind, subtype)| is_token(kind) && is_token(subtype))
+        && parameters_are_valid(parameters);
+    if valid {
+        Ok(())
+    } else {
+        Err(RequestError::MediaType {
             value: value.to_owned(),
-        }),
+        })
+    }
+}
+
+/// Whether `text` is a token of RFC 9110.
+fn is_token(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c))
+}
+
+/// Whether `rest` is a list of `; name=value` parameters, each value a token or a quoted
+/// string, with nothing after the last.
+fn parameters_are_valid(mut rest: &str) -> bool {
+    while !rest.is_empty() {
+        let after = rest
+            .trim_start_matches([' ', '\t'])
+            .strip_prefix(';')
+            .and_then(|rest| rest.trim_start_matches([' ', '\t']).split_once('='))
+            .filter(|(name, _)| is_token(name))
+            .and_then(|(_, value)| {
+                if let Some(quoted) = value.strip_prefix('"') {
+                    return after_quoted(quoted);
+                }
+                let end = value.find([';', ' ', '\t']).unwrap_or(value.len());
+                let (token, rest) = value.split_at(end);
+                is_token(token).then_some(rest)
+            });
+        match after {
+            Some(after) => rest = after,
+            None => return false,
+        }
+    }
+    true
+}
+
+/// The text after a quoted string, or `None` if it does not end or has a control character.
+fn after_quoted(quoted: &str) -> Option<&str> {
+    let mut characters = quoted.chars();
+    loop {
+        let mut character = characters.next()?;
+        if character == '"' {
+            return Some(characters.as_str());
+        }
+        if character == '\\' {
+            character = characters.next()?;
+        }
+        if character.is_control() && character != '\t' {
+            return None;
+        }
     }
 }
 
@@ -327,9 +381,9 @@ pub fn replace(
 /// so they cannot disagree.
 ///
 /// # Errors
-/// [`RequestError::Graph`] if a triple term is in the graph, [`RequestError::Encoding`] if
-/// `encode` refuses, [`RequestError::EntityTag`] for a weak or unquoted tag, and
-/// [`RequestError::MediaType`] for a bad media type.
+/// [`RequestError::Graph`] if a triple term is in the graph, [`RequestError::GraphTerm`] for
+/// an IRI that cannot be written, [`RequestError::Encoding`] if `encode` refuses, and
+/// [`RequestError::EntityTag`] for a tag that is not one strong tag.
 pub fn put_graph(
     target: &str,
     format: GraphFormat,
@@ -354,8 +408,8 @@ pub fn put_graph(
 ///
 /// # Errors
 /// [`RequestError::ContainerPath`] if `container` does not end in a slash,
-/// [`RequestError::Graph`] if a triple term is in the graph, and [`RequestError::Encoding`] if
-/// `encode` refuses.
+/// [`RequestError::Graph`] if a triple term is in the graph, [`RequestError::GraphTerm`] for
+/// an IRI that cannot be written, and [`RequestError::Encoding`] if `encode` refuses.
 pub fn post_graph(
     container: &str,
     format: GraphFormat,
@@ -378,12 +432,12 @@ pub fn post_graph(
     )
 }
 
-/// A triple term in a graph is refused for the format; any other refusal is a syntax refusal.
+/// A triple term in a graph is refused for the format. Any other refusal concerns an IRI.
 fn check_graph_for(format: GraphFormat, triples: &[Triple]) -> Result<(), RequestError> {
     match check_graph(triples) {
         Ok(()) => Ok(()),
         Err(PatchError::TripleTerm) => Err(RequestError::Graph { format }),
-        Err(error) => Err(RequestError::Patch(error)),
+        Err(error) => Err(RequestError::GraphTerm(error)),
     }
 }
 

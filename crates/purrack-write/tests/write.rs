@@ -49,7 +49,7 @@ fn valid() -> Patch {
 }
 
 #[test]
-fn a_create_is_guarded_and_a_repeat_is_a_typed_precondition_failure() {
+fn a_create_is_guarded_and_status_412_is_a_precondition_failure() {
     let request = create(TARGET, "text/turtle", b"<a> <b> <c>.".to_vec()).expect("a request");
     assert_eq!(request.method, Method::Put);
     assert!(
@@ -186,7 +186,7 @@ fn a_container_is_created_only_at_a_path_that_ends_in_a_slash() {
 }
 
 #[test]
-fn a_delete_of_a_non_empty_container_is_a_typed_conflict_and_a_bad_media_type_is_refused() {
+fn a_delete_has_no_body_and_statuses_409_and_422_are_typed() {
     let deleted = delete(TARGET, None).expect("a request");
     assert_eq!(deleted.method, Method::Delete);
     assert!(
@@ -198,10 +198,6 @@ fn a_delete_of_a_non_empty_container_is_a_typed_conflict_and_a_bad_media_type_is
     );
     assert_eq!(Outcome::from_status(409), Outcome::Conflict);
     assert_eq!(Outcome::from_status(422), Outcome::Unprocessable);
-    assert!(matches!(
-        create(TARGET, "text", Vec::new()),
-        Err(RequestError::MediaType { .. })
-    ));
 }
 
 /// The example patch of Solid Protocol §5.3.1, as published, without the line feed after its
@@ -481,7 +477,6 @@ fn an_accepted_graph_is_sent_as_recorded_and_its_response_is_mapped() {
 fn a_graph_with_a_triple_term_is_refused_for_turtle_and_json_ld_before_any_request_exists() {
     let graph = vec![reifier_with_triple_term()];
     let profile = solid_profile().expect("the Solid pairs extend the builtin profile");
-    let exchange = Recorded::default();
     let encoded = std::cell::Cell::new(false);
     for format in [GraphFormat::Turtle, GraphFormat::JsonLd] {
         let error = put_graph(TARGET, format, Precondition::CreateOnly, &graph, |_, _| {
@@ -514,7 +509,6 @@ fn a_graph_with_a_triple_term_is_refused_for_turtle_and_json_ld_before_any_reque
             "a POST is refused the same way"
         );
     }
-    assert!(exchange.sent.is_empty(), "a refused graph is never sent");
     assert!(
         !encoded.get(),
         "the encoder runs only on triples that pass the check"
@@ -628,7 +622,7 @@ fn the_body_of_an_accepted_neighbour_is_the_one_the_caller_encodes_from_the_chec
 }
 
 #[test]
-fn a_prefix_bound_twice_or_a_local_name_with_a_leading_hyphen_is_refused() {
+fn a_prefix_cannot_change_the_iri_that_is_written() {
     let bound_twice = Patch {
         prefixes: vec![
             ("n".to_owned(), "https://n.test/".to_owned()),
@@ -718,4 +712,122 @@ fn the_most_specific_media_range_decides_the_graph_format() {
     }
     // `Accept-Patch` has no ranges.
     assert!(choose_patch_format("*/*").is_err());
+}
+
+#[test]
+fn a_relative_namespace_is_not_joined_to_a_local_name() {
+    for (namespace, object) in [
+        ("", "b"),
+        (".", ".b"),
+        ("https://n.test/..", "https://n.test/..b"),
+    ] {
+        let mut patch = valid();
+        patch.prefixes = vec![("n".to_owned(), namespace.to_owned())];
+        patch.inserts = vec![triple(iri(TARGET), "https://terms.test/p", iri(object))];
+        let written = patch.to_n3().expect("a valid patch");
+        assert!(written.contains(&format!("<{object}>")), "{written}");
+    }
+}
+
+#[test]
+fn term_text_must_be_one_term_of_its_kind() {
+    let check = |object: Term| {
+        let mut patch = valid();
+        patch.conditions = vec![triple(iri(TARGET), "https://terms.test/p", object)];
+        patch.inserts.clear();
+        patch.deletes.clear();
+        patch.check()
+    };
+    for text in [
+        "\"\"",
+        "'a'",
+        "\"a \\\" b\"",
+        "\"\\u00e9\"",
+        "\"\"\"a\n\"b\" \"\"\"",
+        "\"a\"@en-CA",
+        "\"1\"^^<https://t.test/n>",
+        "true",
+        "-1",
+        "+.5",
+        "1.5E-3",
+    ] {
+        assert_eq!(check(Term::Literal(text.to_owned())), Ok(()), "{text}");
+    }
+    for text in [
+        "",
+        "_:b",
+        "?v",
+        "<https://t.test/n>",
+        "\"a",
+        "\"a\" . <b> <c> \"d\"",
+        "\"a\nb\"",
+        "\"\\q\"",
+        "\"\\u12\"",
+        "\"a\"@",
+        "\"a\"^^<b> <c>",
+        "1.",
+        "1e",
+        "- 1",
+    ] {
+        let refused = check(Term::Literal(text.to_owned()));
+        assert!(matches!(refused, Err(PatchError::Text { .. })), "{text}");
+    }
+    assert_eq!(check(Term::Blank("0a".to_owned())), Ok(()));
+    for term in [
+        Term::Blank("a b".to_owned()),
+        Term::Blank(String::new()),
+        Term::Variable("a. ?b".to_owned()),
+        Term::Variable("0".to_owned()),
+    ] {
+        assert!(matches!(check(term), Err(PatchError::Text { .. })));
+    }
+}
+
+#[test]
+fn a_media_type_can_have_valid_parameters() {
+    for value in [
+        "text/plain;charset=utf-8",
+        "text/plain; charset=\"utf-8\"; note=\"a;\\\"b\"",
+    ] {
+        let request = create(TARGET, value, Vec::new()).expect(value);
+        let sent = ("content-type".to_owned(), value.to_owned());
+        assert!(request.headers.contains(&sent));
+    }
+    for value in [
+        "text",
+        "text/plain;",
+        "text/plain; charset",
+        "text/plain; a=\"b",
+        "text/plain; a=b c",
+        "text/plain; a=\"b\r\nx-evil: 1\"",
+        "text/plain; a=b\r\nx-evil: 1",
+        "text/plain ",
+    ] {
+        let refused = create(TARGET, value, Vec::new());
+        assert!(
+            matches!(refused, Err(RequestError::MediaType { .. })),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn a_graph_with_an_unwritable_iri_names_the_graph() {
+    let graph = [triple(
+        iri("https://bad iri"),
+        "https://terms.test/p",
+        iri(TARGET),
+    )];
+    let refused = post_graph(
+        CONTAINER,
+        GraphFormat::Turtle,
+        &graph,
+        |_, _| Ok(Vec::new()),
+    );
+    let error = refused.expect_err("a bad IRI");
+    assert!(matches!(
+        error,
+        RequestError::GraphTerm(PatchError::Iri { .. })
+    ));
+    assert!(error.to_string().starts_with("the graph is refused"));
 }
