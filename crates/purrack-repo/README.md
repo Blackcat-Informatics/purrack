@@ -92,3 +92,11 @@ of the repository writes it with an encoder and a tree builder of its own.
 written by version 0.13.0 of the reference implementation, `@atproto/repo`. The
 script `tools/reference_repository.mjs` made it. That library takes revisions from
 the clock, so a new run gives other commits.
+
+`tools/read_repository.mjs` reads the exports of this crate with the same library. The
+example `reader_inputs` commits the writes of that record, reopens each commit from a
+GTS file with empty indexes, and writes the exports. The script compares every record
+of each whole repository and every write of each slice with the record, and checks each
+proof and its opposite claim. It also needs the library to refuse another account,
+another key, a changed byte and a changed signature, each for its own reason. It checks
+no incomplete file: the tests of this crate do that. No gate runs it.
