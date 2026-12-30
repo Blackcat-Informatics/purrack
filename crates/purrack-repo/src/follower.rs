@@ -156,15 +156,16 @@ impl Follower {
     /// The snapshot is read from its own blocks, so the check does not depend on the slices
     /// that the follower applied. A follower that applied every slice up to the commit of
     /// the snapshot agrees with it. A follower behind it does not, whatever it holds.
+    /// The signature of the commit is not checked: call [`Commit::verify`] first.
     ///
     /// # Errors
-    /// [`RepositoryError`] as for [`Repository::records`]. An unreadable snapshot is an error,
-    /// not a disagreement.
+    /// [`RepositoryError`] as for [`Repository::records`], for any snapshot, also one of
+    /// another commit. An unreadable snapshot is an error, not a disagreement.
     pub fn agrees_with(&self, snapshot: &Repository) -> Result<bool, RepositoryError> {
+        let records = snapshot.records()?;
         if snapshot.commit.cid() != self.commit.cid() {
             return Ok(false);
         }
-        let records = snapshot.records()?;
         Ok(self.records().eq(records))
     }
 

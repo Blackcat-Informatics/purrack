@@ -9,8 +9,8 @@ use purrack_atproto::{Cid, Codec, Data, Did, Object, Tid};
 use purrack_repo::RecordView;
 use purrack_repo::store::{Blobs, Index, Store};
 use purrack_repo::{
-    BlockMap, Change, CommitError, Draft, Follower, Repository, RepositoryError, Slice, Tree,
-    write_repository, write_slice,
+    BlockMap, Change, CommitError, Draft, Follower, LabelToken, Repository, RepositoryError, Slice,
+    Tree, write_repository, write_slice,
 };
 
 use super::host::{TERMS, graph, triples};
@@ -357,6 +357,50 @@ fn a_follower_of_the_other_programs_slices_matches_a_clean_rebuild() {
         // The replay of the snapshot agrees with the follower, and the one before it does not.
         assert!(after.agrees_with(&whole).expect("a replay"));
         assert!(!before.agrees_with(&whole).expect("a replay"));
+        // The same commit with an empty tree disagrees: the records are compared, not only the
+        // commit. The follower holds records here, so the empty tree is a real difference.
+        assert!(after.records().next().is_some());
+        let emptied = Repository {
+            commit: whole.commit.clone(),
+            tree: Tree::default(),
+            blocks: whole.blocks.clone(),
+        };
+        assert!(!after.agrees_with(&emptied).expect("a replay"));
+        // A snapshot that lost one record block is an error for every follower, not a
+        // disagreement, whether or not its commit is the follower's.
+        let lost = whole.records().expect("records")[0].record;
+        let mut blocks = BlockMap::default();
+        for (cid, bytes) in whole.blocks.iter() {
+            if *cid != lost {
+                blocks.insert(cid.codec(), bytes.to_vec());
+            }
+        }
+        let damaged = Repository {
+            commit: whole.commit.clone(),
+            tree: whole.tree.clone(),
+            blocks,
+        };
+        for follower in [&after, &before] {
+            let error = follower.agrees_with(&damaged).expect_err("a lost record");
+            assert!(matches!(error, RepositoryError::Missing(cid) if cid == lost));
+        }
+        // The projection of a fresh read, under the same label, is the projection of the follower.
+        let first = whole.records().expect("records")[0].path.clone();
+        let label = LabelToken {
+            source: "moderator",
+            subject: &first,
+            value: "spam",
+            created: 1,
+            negated: false,
+            expires: None,
+        };
+        let shown = after
+            .project_visible(&TERMS, &[label], 5)
+            .expect("a projection");
+        let read = whole
+            .project_visible(&TERMS, &[label], 5)
+            .expect("a projection");
+        assert_eq!(triples(&shown), triples(&read));
         assert_eq!(
             lines(
                 after

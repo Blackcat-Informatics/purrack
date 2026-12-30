@@ -64,7 +64,12 @@ impl Repository {
     /// [`project_selected`](Self::project_selected) does. `expected` maps each path that the
     /// caller holds to the content version it holds. The dataset that a caller builds with
     /// the same decisions holds exactly the records whose outcome is [`Outcome::Projected`]
-    /// or [`Outcome::Stale`].
+    /// or [`Outcome::Stale`]. Its audience must also refuse the records of the collections
+    /// that `collections` does not name, because the projection does not refuse them itself.
+    /// A record that the snapshot holds and `expected` does not name is [`Outcome::Projected`],
+    /// so a caller with an incomplete copy finds the gap by comparing its copy with the
+    /// outcomes, and not from this one. The signature of the commit is not checked: call
+    /// [`Commit::verify`](crate::Commit::verify) first.
     ///
     /// # Errors
     /// [`ProjectionError::Repository`] if a record cannot be read, and

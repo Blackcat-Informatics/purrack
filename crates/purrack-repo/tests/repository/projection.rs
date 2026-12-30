@@ -387,27 +387,42 @@ fn every_record_and_expected_path_has_one_outcome() {
             ("test.own.thing/1", Outcome::Unfamiliar),
         ]
     );
-    // The caller's dataset holds the projected and stale records, and no other. Its audience
-    // is the same decisions, so it refuses the unfamiliar record as well.
-    let dataset = repo
-        .project_selected(&TERMS, |view| {
-            view.path != "test.cat.note/3"
-                && view.path != "test.cat.post/1"
-                && view.path != "test.own.thing/1"
-        })
-        .expect("a projection");
-    let in_dataset: BTreeSet<String> = triples(&dataset)
-        .into_iter()
-        .filter(|line| line.1 == TERMS.path)
-        .map(|line| line.2)
-        .collect();
+    // The caller's dataset takes the same decisions as the coverage: the collections it maps,
+    // the labels that hide and the audience that refuses. Its record paths are the projected
+    // and stale ones.
+    let hidden = hidden_by_labels(&[label], 5).expect("labels");
+    let admitted = |view: &RecordView| {
+        view.path
+            .split_once('/')
+            .is_some_and(|(collection, _)| known.contains(&collection))
+            && !hidden.contains(view.path.as_str())
+            && view.path != "test.cat.note/3"
+    };
+    let paths = |fold: &RdfFold| -> BTreeSet<String> {
+        triples(fold)
+            .into_iter()
+            .filter(|line| line.1 == TERMS.path)
+            .map(|line| line.2)
+            .collect()
+    };
     let counted: BTreeSet<String> = coverage
         .outcomes()
         .iter()
         .filter(|(_, outcome)| matches!(outcome, Outcome::Projected | Outcome::Stale))
         .map(|(path, _)| format!("{path}^^{STRING}"))
         .collect();
-    assert_eq!(in_dataset, counted);
+    let dataset = repo
+        .project_selected(&TERMS, admitted)
+        .expect("a projection");
+    assert_eq!(paths(&dataset), counted);
+    // A dataset that omits one applicable record disagrees with the coverage by that record.
+    let short = repo
+        .project_selected(&TERMS, |view| {
+            admitted(view) && view.path != "test.cat.note/1"
+        })
+        .expect("a projection");
+    let missing: Vec<String> = counted.difference(&paths(&short)).cloned().collect();
+    assert_eq!(missing, [format!("test.cat.note/1^^{STRING}")]);
 }
 
 #[test]
