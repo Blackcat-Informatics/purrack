@@ -1,0 +1,96 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/notes/",
+        "headers": [
+          [
+            "accept",
+            "text/turtle, application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle; charset=utf-8"
+          ]
+        ],
+        "body": "@prefix dcterms: <http://purl.org/dc/terms/> .\n@prefix ldp: <http://www.w3.org/ns/ldp#> .\n@prefix stat: <http://www.w3.org/ns/posix/stat#> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n<> a ldp:BasicContainer ; ldp:contains <a.ttl>, <photos/>, <plain>, <photos/deep>, </dog/x>, <%2E%2e/>, <https://other.test/x> .\n<a.ttl> stat:size 42 ; dcterms:modified \"2026-12-29T12:00:00Z\"^^xsd:dateTime .\n<plain> stat:size -1 ; dcterms:modified \"yesterday\" .\n<unlisted> stat:size 7 .\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/notes",
+        "headers": [
+          [
+            "accept",
+            "text/turtle, application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle; charset=utf-8"
+          ]
+        ],
+        "body": "@prefix dcterms: <http://purl.org/dc/terms/> .\n@prefix ldp: <http://www.w3.org/ns/ldp#> .\n@prefix stat: <http://www.w3.org/ns/posix/stat#> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n<> a ldp:BasicContainer ; ldp:contains <a.ttl>, <photos/>, <plain>, <photos/deep>, </dog/x>, <%2E%2e/>, <https://other.test/x> .\n<a.ttl> stat:size 42 ; dcterms:modified \"2026-12-29T12:00:00Z\"^^xsd:dateTime .\n<plain> stat:size -1 ; dcterms:modified \"yesterday\" .\n<unlisted> stat:size 7 .\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/notes/?v=1",
+        "headers": [
+          [
+            "accept",
+            "text/turtle, application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle; charset=utf-8"
+          ]
+        ],
+        "body": "<> <http://www.w3.org/ns/ldp#contains> <q.ttl> ."
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/abs/",
+        "headers": [
+          [
+            "accept",
+            "text/turtle, application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle; charset=utf-8"
+          ]
+        ],
+        "body": "<https://pod.test/cat/abs/> <http://www.w3.org/ns/ldp#contains> <https://pod.test/cat/abs/x> ."
+      }
+    }
+  ]
+}

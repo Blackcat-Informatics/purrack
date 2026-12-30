@@ -1,0 +1,370 @@
+// SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+// SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+//! The client over recorded exchanges of a synthetic pod.
+
+use std::collections::BTreeSet;
+
+use purrack_solid::{AccessMode, Client, Location, ReadError, WacAllow, wac_allow};
+use purrack_testkit::Replay;
+use purrdf_sparql_eval::HttpFailure;
+use purrdf_xsd::temporal::parse_datetime;
+
+const POD: &str = "https://pod.test/cat/";
+
+/// Run `test` over a file, and check that it sent exactly the recorded requests.
+#[expect(clippy::expect_used, reason = "a broken file must stop the test")]
+fn with(file: &str, test: impl FnOnce(Client<&Replay>)) {
+    let replay = Replay::from_json(file).expect("a file of exchanges");
+    test(Client::new(&replay));
+    assert_eq!(replay.finish(), Ok(()));
+}
+
+fn at(path: &str) -> String {
+    format!("{POD}{path}")
+}
+
+#[test]
+fn a_profile_leads_to_a_storage_that_its_server_confirms() {
+    with(include_str!("pod/profile.json"), |client| {
+        let webid = at("profile/card#me");
+        let profile = client.profile(&webid).expect("a profile");
+        // Another agent in the same document has another storage.
+        assert_eq!(profile.storages, [POD]);
+        assert_eq!(profile.oidc_issuers, ["https://login.test/"]);
+        assert_eq!(profile.inboxes, [at("inbox/")]);
+        assert_eq!(profile.see_also, [at("profile/more")]);
+        assert_eq!(profile.primary_topic_of, [at("profile/card")]);
+        assert_eq!(profile.public_type_indexes, [at("settings/public")]);
+        assert_eq!(profile.private_type_indexes, [""; 0]);
+
+        // The preferences document is JSON-LD and names the private index.
+        assert_eq!(profile.preferences_files, [at("settings/prefs")]);
+        let private = client
+            .profile_in(&webid, &profile.preferences_files[0])
+            .expect("the preferences");
+        assert_eq!(private.private_type_indexes, [at("settings/private")]);
+
+        let storage = client.get(&profile.storages[0]).expect("a storage");
+        assert!(storage.is_storage());
+    });
+}
+
+#[test]
+fn the_walk_up_passes_a_refusal_and_finds_the_storage() {
+    // The storage refuses its content and still names its type. The container below it
+    // has a storage link with an anchor, which speaks for another resource.
+    with(include_str!("pod/walk.json"), |client| {
+        let storage = client.storage_of(&at("notes/a?v=1#part"));
+        assert_eq!(storage.expect("an answer").as_deref(), Some(POD));
+    });
+}
+
+#[test]
+fn a_webid_with_a_query_document_keeps_its_relative_subject() {
+    with(include_str!("pod/profile-query.json"), |client| {
+        let profile = client.profile(&format!("{POD}profile/card?user=1#me"));
+        assert_eq!(profile.expect("a profile").storages, [POD]);
+    });
+}
+
+#[test]
+fn a_webid_in_another_spelling_finds_its_subject() {
+    with(include_str!("pod/profile-spelling.json"), |client| {
+        let profile = client.profile("https://POD.test:443/cat/profile/card#me");
+        assert_eq!(profile.expect("a profile").storages, [POD]);
+    });
+}
+
+#[test]
+fn userinfo_keeps_its_case_in_the_request() {
+    with(include_str!("pod/userinfo.json"), |client| {
+        let resource = client
+            .get("https://User:PassWord@P.test/x")
+            .expect("a resource");
+        assert_eq!(resource.url(), "https://User:PassWord@p.test/x");
+    });
+}
+
+#[test]
+fn a_storage_named_only_in_a_named_graph_is_not_a_claim_of_the_profile() {
+    with(include_str!("pod/named-graph.json"), |client| {
+        let profile = client.profile(&format!("{POD}profile/named#me"));
+        assert_eq!(profile.expect("a profile").storages, Vec::<String>::new());
+    });
+}
+
+#[test]
+fn a_webid_walks_up_to_the_storage_that_names_itself() {
+    // The card and its container are no storage. The storage names itself by a link that
+    // has no anchor, so the walk from the WebID reaches it, and its fragment is not sent.
+    with(include_str!("pod/profile-walk.json"), |client| {
+        let storage = client.storage_of(&at("profile/card#me"));
+        assert_eq!(storage.expect("an answer").as_deref(), Some(POD));
+    });
+}
+
+#[test]
+fn a_webid_at_the_root_is_answered_by_the_storage_itself() {
+    // The storage's own response names it by an unanchored link, so no walk is needed.
+    with(include_str!("pod/storage-root.json"), |client| {
+        let storage = client.storage_of(&format!("{POD}#me"));
+        assert_eq!(storage.expect("an answer").as_deref(), Some(POD));
+    });
+}
+
+#[test]
+fn a_walk_gives_up_after_its_limit_of_requests() {
+    with(include_str!("pod/walk-limit.json"), |client| {
+        let url = "https://deep.test/s0/s1/s2/s3/s4/s5/s6/s7/s8/s9/s10/s11/s12/s13/s14/s15/s16/s17/s18/s19/s20/s21/s22/s23/s24/s25/s26/s27/s28/s29/s30/s31/s32/s33/s34/s35/s36/s37/s38/s39/x";
+        assert!(matches!(
+            client.storage_of(url),
+            Err(ReadError::WalkLimit { limit: 32, .. })
+        ));
+    });
+}
+
+#[test]
+fn a_bare_origin_is_asked_as_its_root_in_one_spelling() {
+    with(include_str!("pod/storage-origin.json"), |client| {
+        let storage = client.storage_of("https://ROOT.test");
+        assert_eq!(
+            storage.expect("an answer").as_deref(),
+            Some("https://root.test/")
+        );
+    });
+}
+
+#[test]
+fn escaped_dot_segments_do_not_reach_a_storage_above_the_resource() {
+    // /cat/ is a storage, but the path /cat/%2e%2e/dog/x is /dog/x.
+    with(include_str!("pod/storage-dots.json"), |client| {
+        let storage = client.storage_of("https://p.test/cat/%2e%2e/dog/x");
+        assert!(matches!(storage, Ok(None)), "{storage:?}");
+    });
+}
+
+#[test]
+fn an_unknown_storage_differs_from_no_storage() {
+    with(include_str!("pod/no-storage.json"), |client| {
+        // Each container answers, and none is a storage.
+        assert!(matches!(client.storage_of("https://a.test/x/y"), Ok(None)));
+        // One refuses, and could be the storage.
+        let unknown = client.storage_of("https://b.test/x/y");
+        assert!(matches!(
+            unknown,
+            Err(ReadError::Status(response))
+                if response.url() == "https://b.test/x/"
+                    && response.status().code() == 403
+                    && response.header("www-authenticate") == Some("DPoP algs=\"ES256\"")
+        ));
+        // One has a malformed line, which could name the storage.
+        let malformed = client.storage_of("https://e.test/x");
+        assert!(matches!(
+            malformed,
+            Err(ReadError::LinkField { url, .. }) if url == "https://e.test/"
+        ));
+        // A malformed line on the way does not hide the storage above it.
+        assert_eq!(
+            client
+                .storage_of("https://f.test/x")
+                .expect("an answer")
+                .as_deref(),
+            Some("https://f.test/")
+        );
+        // The root redirects to a storage that does not hold the resource.
+        assert!(matches!(client.storage_of("https://c.test/x"), Ok(None)));
+        // No response is no answer.
+        assert!(matches!(
+            client.storage_of("https://d.test/x"),
+            Err(ReadError::Exchange {
+                failure: HttpFailure::Transport(_),
+                ..
+            })
+        ));
+    });
+}
+
+#[test]
+fn a_listing_holds_the_contained_resources_and_their_metadata() {
+    with(include_str!("pod/container.json"), |client| {
+        let listing = client.container(&at("notes/")).expect("a listing");
+        assert_eq!(listing.url, at("notes/"));
+        let urls: Vec<_> = listing.members.iter().map(|member| &member.url).collect();
+        assert_eq!(
+            urls,
+            [&at("notes/a.ttl"), &at("notes/photos/"), &at("notes/plain")]
+        );
+        let [note, photos, plain] = listing.members.as_slice() else {
+            panic!("three members");
+        };
+        assert!(photos.is_container() && !note.is_container());
+        assert_eq!(note.size, Some(42));
+        let noon = parse_datetime("2026-12-29T12:00:00Z").expect("a time");
+        let modified = note.modified.as_ref().map(ToString::to_string);
+        assert_eq!(modified, Some(noon.to_string()));
+        // Invalid metadata does not hide the member.
+        assert!(plain.size.is_none() && plain.modified.is_none());
+        // The rest of the containment triples name resources elsewhere.
+        let misplaced: BTreeSet<_> = listing.misplaced.iter().map(String::as_str).collect();
+        let expected = [
+            "https://other.test/x",
+            &at(""),
+            "https://pod.test/cat/notes/photos/deep",
+            "https://pod.test/dog/x",
+        ];
+        assert_eq!(misplaced, BTreeSet::from(expected));
+
+        // A query is part of the request: the members are those of the container.
+        let query = client
+            .container(&format!("{}?v=1", at("notes/")))
+            .expect("a listing");
+        assert_eq!(query.url, at("notes/"));
+        assert_eq!(query.members.len(), 1);
+        assert_eq!(query.members[0].url, at("notes/q.ttl"));
+
+        // The spelling of the request does not change what the listing names.
+        let absolute = client
+            .container("https://POD.test:443/cat/abs/")
+            .expect("a listing");
+        let urls: Vec<_> = absolute.members.iter().map(|m| m.url.as_str()).collect();
+        assert_eq!(urls, ["https://pod.test/cat/abs/x"]);
+
+        assert!(matches!(
+            client.container(&at("notes")),
+            Err(ReadError::NotContainer { url }) if url == at("notes")
+        ));
+    });
+}
+
+#[test]
+fn a_server_may_write_its_members_in_another_spelling() {
+    with(include_str!("pod/container-spelling.json"), |client| {
+        let mixed = client
+            .container("https://pod.test/cat/mixed/")
+            .expect("a listing");
+        let urls: Vec<_> = mixed.members.iter().map(|m| m.url.as_str()).collect();
+        assert_eq!(urls, ["https://pod.test/cat/mixed/x"]);
+        let folder = client
+            .container("https://pod.test/cat/my%2efolder/")
+            .expect("a listing");
+        let urls: Vec<_> = folder.members.iter().map(|m| m.url.as_str()).collect();
+        assert_eq!(urls, ["https://pod.test/cat/my.folder/x"]);
+    });
+}
+
+#[test]
+fn a_fragment_names_another_resource_in_a_listing() {
+    with(include_str!("pod/container-fragments.json"), |client| {
+        let listing = client
+            .container("https://pod.test/cat/frag/")
+            .expect("a listing");
+        let urls: Vec<_> = listing.members.iter().map(|m| m.url.as_str()).collect();
+        assert_eq!(urls, ["https://pod.test/cat/frag/a"]);
+        // The size of `a#part` is not the size of `a`.
+        assert_eq!(listing.members[0].size, None);
+        assert_eq!(listing.misplaced, ["https://pod.test/cat/frag/d#e"]);
+    });
+}
+
+#[test]
+fn a_type_index_gives_the_places_registered_for_a_class() {
+    with(include_str!("pod/type-index.json"), |client| {
+        let index = client.type_index(&at("settings/public")).expect("an index");
+        let places = |class| index.locations(class).cloned().collect::<BTreeSet<_>>();
+        let books = Location::Instance(at("books"));
+        let notes = Location::Container(at("notes/"));
+        // An entry without the type of a registration does not count.
+        assert_eq!(
+            places("https://words.test/Note"),
+            BTreeSet::from([books.clone(), notes])
+        );
+        assert_eq!(places("https://words.test/Book"), BTreeSet::from([books]));
+        assert_eq!(places("https://words.test/Cat"), BTreeSet::new());
+    });
+}
+
+#[test]
+fn a_resource_keeps_its_bytes_and_header_fields() {
+    with(include_str!("pod/resource.json"), |client| {
+        let photo = client.get(&at("photo")).expect("a photo");
+        assert_eq!(photo.media_type(), Some("image/png"));
+        assert_eq!(photo.body(), b"\x89PNG\xff");
+        // A target resolves against the URL that answered, not the one asked for.
+        assert_eq!(photo.url(), at("pictures/photo"));
+        assert_eq!(photo.related("acl").expect("a URL"), [at("rules/7")]);
+        assert_eq!(
+            photo.related("describedby").expect("a URL"),
+            ["https://meta.test/m"]
+        );
+        assert_eq!(photo.link_faults().len(), 1);
+        // The unknown group and mode are passed over, and the malformed line ignored.
+        let expected = WacAllow {
+            user: Some(BTreeSet::from([AccessMode::Read, AccessMode::Write])),
+            public: Some(BTreeSet::from([AccessMode::Read])),
+        };
+        assert_eq!(photo.wac_allow(), Some(expected));
+
+        // Where RDF is needed, each fault is its own error.
+        let not_rdf = client.type_index(&at("photo"));
+        assert!(matches!(
+            not_rdf,
+            Err(ReadError::NotRdf { media_type: Some(name), .. }) if name == "image/png"
+        ));
+        let untyped = client.type_index(&at("untyped"));
+        assert!(matches!(
+            untyped,
+            Err(ReadError::NotRdf {
+                media_type: None,
+                ..
+            })
+        ));
+        let broken = client.type_index(&at("broken"));
+        assert!(matches!(broken, Err(ReadError::Document { .. })));
+
+        // The caller decides about a redirect that the host did not follow.
+        assert!(matches!(
+            client.get(&at("moved")),
+            Err(ReadError::Status(response))
+                if response.status().is_redirect()
+                    && response.header("location") == Some("/cat/moved/")
+        ));
+
+        // A URL that is not one of HTTP sends no request.
+        for url in [
+            "/cat/",
+            "file:///cat",
+            "https:cat",
+            "https:///cat",
+            "did:web:cat.test",
+        ] {
+            assert!(
+                matches!(client.get(url), Err(ReadError::Url { .. })),
+                "{url}"
+            );
+        }
+    });
+}
+
+#[test]
+fn wac_allow_ignores_what_is_unknown_and_refuses_what_is_malformed() {
+    let read = Some(BTreeSet::from([AccessMode::Read]));
+    let known = wac_allow(" , User = \"\t READ fly\" ,public=\"\"").expect("a line");
+    assert_eq!((known.user, known.public), (read, Some(BTreeSet::new())));
+    // A server that names no group differs from one that grants it nothing.
+    assert_eq!(wac_allow("robot=\"read\""), Ok(WacAllow::default()));
+    let malformed = [
+        "user",
+        "user=read",
+        "user=\"read",
+        "user=\"read\" \"write\"",
+        "=\"read\"",
+        "us-er=\"read\"",
+        "user=\"read, public=\"read\"",
+    ];
+    for line in malformed {
+        assert!(wac_allow(line).is_err(), "{line}");
+    }
+    let error = wac_allow("user=\"read\", public").expect_err("no modes");
+    assert_eq!(error.at, 12);
+}

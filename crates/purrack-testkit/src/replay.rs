@@ -1,0 +1,340 @@
+// SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+// SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+//! An HTTP exchange that answers from a file.
+
+use core::fmt;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use purrdf_lex::json::{self, Limits, Object, Value};
+use purrdf_sparql_eval::{
+    HttpExchange, HttpExchangeRequest, HttpFailure, HttpOutcome, HttpResponse, HttpStatus,
+    TrippedGovernor,
+};
+
+/// The file is no list of exchanges.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplayError {
+    /// The exchange, counted from zero, or `None` for the file as a whole.
+    pub exchange: Option<usize>,
+    /// What is wrong.
+    pub problem: String,
+}
+
+impl fmt::Display for ReplayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.exchange {
+            Some(index) => write!(f, "exchange {index}: {}", self.problem),
+            None => f.write_str(&self.problem),
+        }
+    }
+}
+
+impl core::error::Error for ReplayError {}
+
+/// The requests of a test and those of its file differ.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Unmet {
+    /// Each request that had no recorded answer, and how it differs from the file.
+    pub unrecorded: Vec<String>,
+    /// Each recorded request that never came.
+    pub unused: Vec<String>,
+}
+
+impl fmt::Display for Unmet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the requests differ from the recorded ones")?;
+        for request in &self.unrecorded {
+            write!(f, "\n  not recorded: {request}")?;
+        }
+        for request in &self.unused {
+            write!(f, "\n  not sent: {request}")?;
+        }
+        Ok(())
+    }
+}
+
+impl core::error::Error for Unmet {}
+
+/// An [`HttpExchange`] that answers from a file and opens no connection.
+///
+/// Each recorded exchange answers one request. Equal requests get their answers in
+/// the order of the file, and different ones can come in any order. A request must
+/// match in its method, target, headers and body. The order of the headers counts,
+/// and the case of their names does not.
+///
+/// The exchange is implemented for `&Replay`, so that a test keeps the value and
+/// can call [`finish`](Self::finish).
+pub struct Replay {
+    state: Mutex<State>,
+}
+
+/// Shows no recorded header value or body.
+impl fmt::Debug for Replay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let state = self.state();
+        let requests = state.exchanges.iter();
+        let requests: Vec<_> = requests.map(|item| item.request.to_string()).collect();
+        f.debug_struct("Replay")
+            .field("exchanges", &requests)
+            .field("unrecorded", &state.unrecorded)
+            .finish_non_exhaustive()
+    }
+}
+
+struct State {
+    exchanges: Vec<Exchange>,
+    unrecorded: Vec<String>,
+}
+
+struct Exchange {
+    request: Request,
+    answer: Answer,
+    used: bool,
+}
+
+#[derive(Clone)]
+enum Answer {
+    Response(HttpResponse),
+    /// The host reached no server.
+    Transport(String),
+}
+
+#[derive(PartialEq, Eq)]
+struct Request {
+    method: String,
+    target: String,
+    /// The names are in lower case.
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Request {
+    /// The parts in which this request differs from `other`.
+    fn differences(&self, other: &Self) -> Vec<&'static str> {
+        let parts = [
+            ("method", self.method == other.method),
+            ("target", self.target == other.target),
+            ("headers", self.headers == other.headers),
+            ("body", self.body == other.body),
+        ];
+        let different = parts.into_iter().filter(|(_, same)| !same);
+        different.map(|(name, _)| name).collect()
+    }
+}
+
+impl fmt::Display for Request {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.method, self.target)
+    }
+}
+
+impl Replay {
+    /// Read a file of recorded exchanges.
+    ///
+    /// # Errors
+    /// [`ReplayError`] if the text is not JSON of the form that the documentation
+    /// of the crate gives.
+    pub fn from_json(text: &str) -> Result<Self, ReplayError> {
+        let whole = |problem: &str| ReplayError {
+            exchange: None,
+            problem: problem.to_owned(),
+        };
+        // Of two members with one name, only the first would be seen.
+        let limits = Limits {
+            unique_members: true,
+            ..Limits::DEFAULT
+        };
+        let file = json::read_with(text, limits).map_err(|error| whole(&error.to_string()))?;
+        let list = file
+            .as_object()
+            .and_then(|file| file.get("exchanges"))
+            .and_then(Value::as_array)
+            .ok_or_else(|| whole("the file has no list \"exchanges\""))?;
+        let exchanges = list.iter().enumerate().map(|(index, item)| {
+            read_exchange(item).map_err(|problem| ReplayError {
+                exchange: Some(index),
+                problem,
+            })
+        });
+        Ok(Self {
+            state: Mutex::new(State {
+                exchanges: exchanges.collect::<Result<_, _>>()?,
+                unrecorded: Vec::new(),
+            }),
+        })
+    }
+
+    /// Check that every request was recorded and every recorded request came.
+    ///
+    /// Call this at the end of each test. A caller can hide the failure of a
+    /// request, as `SERVICE SILENT` does, and this shows it. A request that its stop
+    /// signal ended is not among them, because it was never matched.
+    ///
+    /// # Errors
+    /// [`Unmet`] names the requests that differ.
+    pub fn finish(self) -> Result<(), Unmet> {
+        let state = self
+            .state
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let unused = state.exchanges.iter().filter(|exchange| !exchange.used);
+        let unmet = Unmet {
+            unused: unused
+                .map(|exchange| exchange.request.to_string())
+                .collect(),
+            unrecorded: state.unrecorded,
+        };
+        if unmet == Unmet::default() {
+            Ok(())
+        } else {
+            Err(unmet)
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        // No step below leaves the state half changed.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl HttpExchange for &Replay {
+    fn exchange(&self, request: HttpExchangeRequest<'_>) -> Result<HttpOutcome, HttpFailure> {
+        if let Some(stop) = request.stop
+            && let Some(cause) = stop.poll()
+        {
+            return Err(HttpFailure::Governed(TrippedGovernor::Stopped { cause }));
+        }
+        let headers = request.headers();
+        let request = Request {
+            method: request.method.as_str().to_owned(),
+            target: request.target.to_owned(),
+            headers: headers
+                .map(|(name, value)| (name.to_ascii_lowercase(), value.to_owned()))
+                .collect(),
+            body: request.body.to_vec(),
+        };
+        let mut state = self.state();
+        let mut left = state.exchanges.iter_mut().filter(|exchange| !exchange.used);
+        if let Some(exchange) = left.find(|exchange| exchange.request == request) {
+            exchange.used = true;
+            return match exchange.answer.clone() {
+                Answer::Response(response) => Ok(HttpOutcome::Response(response)),
+                Answer::Transport(message) => Err(HttpFailure::Transport(message)),
+            };
+        }
+        let left = state.exchanges.iter().filter(|exchange| !exchange.used);
+        let nearest = left
+            .map(|exchange| (exchange.request.differences(&request), &exchange.request))
+            .min_by_key(|(different, _)| different.len());
+        // A header can hold a credential, so the text names it and has no value.
+        let problem = match nearest {
+            Some((different, nearest)) => format!(
+                "{request}, which differs from the recorded {nearest} in its {}",
+                different.join(", ")
+            ),
+            None => format!("{request}, after the last recorded exchange"),
+        };
+        state.unrecorded.push(problem.clone());
+        Err(HttpFailure::Fault(format!("not recorded: {problem}")))
+    }
+}
+
+fn read_exchange(item: &Value) -> Result<Exchange, String> {
+    let item = object(item, "the exchange", &["request", "response", "transport"])?;
+    let request = item.get("request").ok_or("the request is missing")?;
+    let request = object(
+        request,
+        "the request",
+        &["method", "target", "headers", "body", "bodyHex"],
+    )?;
+    let request = Request {
+        method: text(request, "method")?.ok_or("the method is missing")?,
+        target: text(request, "target")?.ok_or("the target is missing")?,
+        headers: read_headers(request)?
+            .into_iter()
+            .map(|(name, value)| (name.to_ascii_lowercase(), value))
+            .collect(),
+        body: read_body(request)?,
+    };
+    let answer = match (item.get("response"), text(item, "transport")?) {
+        (Some(response), None) => Answer::Response(read_response(response)?),
+        (None, Some(message)) => Answer::Transport(message),
+        _ => return Err("needs either \"response\" or \"transport\"".to_owned()),
+    };
+    Ok(Exchange {
+        request,
+        answer,
+        used: false,
+    })
+}
+
+fn read_response(response: &Value) -> Result<HttpResponse, String> {
+    let names = ["status", "headers", "body", "bodyHex", "finalUrl"];
+    let response = object(response, "the response", &names)?;
+    let status = response
+        .get("status")
+        .and_then(Value::as_u64)
+        .and_then(|status| HttpStatus::new(u16::try_from(status).ok()?))
+        .ok_or("the status is no number from 100 to 599")?;
+    let mut read = HttpResponse::new(status, read_body(response)?);
+    read.headers = read_headers(response)?;
+    read.final_url = text(response, "finalUrl")?;
+    Ok(read)
+}
+
+/// The members of `value`, which has none but `names`.
+fn object<'a>(value: &'a Value, what: &str, names: &[&str]) -> Result<&'a Object, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| format!("{what} is no object"))?;
+    match object
+        .iter()
+        .find(|(name, _)| !names.contains(&name.as_str()))
+    {
+        Some((name, _)) => Err(format!("{what} has the unknown member {name:?}")),
+        None => Ok(object),
+    }
+}
+
+fn text(object: &Object, name: &str) -> Result<Option<String>, String> {
+    match object.get(name) {
+        None => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(format!("{name:?} is no text")),
+    }
+}
+
+fn read_headers(object: &Object) -> Result<Vec<(String, String)>, String> {
+    let Some(headers) = object.get("headers") else {
+        return Ok(Vec::new());
+    };
+    let pair = |header: &Value| match header.as_array().map(Vec::as_slice) {
+        Some([Value::String(name), Value::String(value)]) => Some((name.clone(), value.clone())),
+        _ => None,
+    };
+    headers
+        .as_array()
+        .and_then(|headers| headers.iter().map(pair).collect())
+        .ok_or_else(|| "\"headers\" is no list of pairs of a name and a value".to_owned())
+}
+
+fn read_body(object: &Object) -> Result<Vec<u8>, String> {
+    match (text(object, "body")?, text(object, "bodyHex")?) {
+        (None, None) => Ok(Vec::new()),
+        (Some(body), None) => Ok(body.into_bytes()),
+        (None, Some(digits)) => {
+            read_hex(&digits).ok_or_else(|| "\"bodyHex\" has no pairs of digits".to_owned())
+        }
+        (Some(_), Some(_)) => Err("needs \"body\" or \"bodyHex\" and not both".to_owned()),
+    }
+}
+
+fn read_hex(digits: &str) -> Option<Vec<u8>> {
+    let digit = |byte: u8| char::from(byte).to_digit(16);
+    let pairs = digits.as_bytes().chunks(2).map(|pair| match pair {
+        [high, low] => u8::try_from(digit(*high)? << 4 | digit(*low)?).ok(),
+        _ => None,
+    });
+    pairs.collect()
+}

@@ -1,0 +1,77 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/profile/card",
+        "headers": [
+          [
+            "accept",
+            "text/turtle, application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle; charset=utf-8"
+          ]
+        ],
+        "body": "@prefix foaf: <http://xmlns.com/foaf/0.1/> .\n@prefix ldp: <http://www.w3.org/ns/ldp#> .\n@prefix pim: <http://www.w3.org/ns/pim/space#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n@prefix solid: <http://www.w3.org/ns/solid/terms#> .\n<#me> a foaf:Agent ;\n  pim:storage </cat/> ;\n  pim:preferencesFile </cat/settings/prefs> ;\n  solid:oidcIssuer <https://login.test/> ;\n  ldp:inbox </cat/inbox/> ;\n  rdfs:seeAlso </cat/profile/more> ;\n  foaf:isPrimaryTopicOf </cat/profile/card> ;\n  solid:publicTypeIndex </cat/settings/public> .\n<#other> pim:storage </dog/> .\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/settings/prefs",
+        "headers": [
+          [
+            "accept",
+            "text/turtle, application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/ld+json"
+          ]
+        ],
+        "body": "{\"@id\": \"/cat/profile/card#me\", \"http://www.w3.org/ns/solid/terms#privateTypeIndex\": {\"@id\": \"private\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<http://www.w3.org/ns/pim/space#Storage>; rel=\"type\""
+          ],
+          [
+            "Content-Type",
+            "text/turtle; charset=utf-8"
+          ]
+        ]
+      }
+    }
+  ]
+}

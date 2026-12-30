@@ -17,10 +17,10 @@ on a host that the person controls. They build on
 [PurRDF](https://github.com/Blackcat-Informatics/purrdf), the RDF 1.2 toolkit of
 [Blackcat Informatics® Inc.](https://blackcatinformatics.ca/)
 
-**The four programs do not exist yet.** The first part of the personal server
-does, as a library that the table below lists. The repository has no release,
-and its crates are not on a registry. The [roadmap](#roadmap) states what the
-work aims for.
+**The four programs do not exist yet.** The first parts of the personal server
+and the Solid client do, as libraries that the table below lists. The repository
+has no release, and its crates are not on a registry. The [roadmap](#roadmap)
+states what the work aims for.
 
 | Letter | Subject |
 | --- | --- |
@@ -32,8 +32,11 @@ work aims for.
 | Crate | Content |
 | --- | --- |
 | [`purrack-atproto`](crates/purrack-atproto/README.md) | The AT Protocol data model, its identifiers and Lexicon validation |
+| [`purrack-exchange`](crates/purrack-exchange/README.md) | The clock and the random source that a host supplies, and typed HTTP header fields |
 | [`purrack-identity`](crates/purrack-identity/README.md) | AT Protocol accounts: DID documents, public keys, handles, the host that may write and `did:plc` operation logs |
 | [`purrack-repo`](crates/purrack-repo/README.md) | AT Protocol repositories: the tree of records, signed commits, CAR files, slices, proofs and storage in GTS |
+| [`purrack-solid`](crates/purrack-solid/README.md) | A Solid client that reads pods: profiles, storages, containers and type indexes |
+| [`purrack-testkit`](crates/purrack-testkit/README.md) | Test support: an HTTP exchange that answers from a file |
 | [`purrack-notify`](crates/purrack-notify/README.md) | Solid Notifications descriptions, subscription requests, channels and messages |
 | [`purrack-acl`](crates/purrack-acl/README.md) | Solid access control documents, WAC and ACP, read, written and evaluated locally |
 | [`purrack-write`](crates/purrack-write/README.md) | The requests that write to a Solid pod, N3 Patch documents and the checks made before a request is sent |
@@ -164,9 +167,11 @@ the citation record.
 | EU Digital Identity Wallet | The wallet for identity data and attestations that the European Union's eIDAS regulation defines |
 | GTS | The archive format that PurRDF reads and writes, in which content is addressed by its digest |
 | Lexicon | A schema of the AT Protocol, which names and describes the records of a collection or an endpoint |
+| Pod | A personal data store of Solid, whose resources lie in containers below the root of a storage |
 | Relay | An AT Protocol service that collects the changes of many personal data servers |
 | Solid | The specifications for personal data stores, called pods, that applications read and write with their owner's permission |
 | Space | An AT Protocol area for restricted records, with its own members and synchronization |
+| Type index | A Solid document that says where the resources of a class are |
 | WebID | A web address that identifies a person or an agent, and leads to a profile |
 | XRPC | The HTTP convention for calls between AT Protocol clients and servers |
 | Code terms | The choice of `MIT OR Apache-2.0 OR MulanPSL-2.0` that covers every file except documentation and the license texts |

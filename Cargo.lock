@@ -44,6 +44,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "purrack-exchange"
+version = "0.1.0"
+
+[[package]]
 name = "purrack-identity"
 version = "0.1.0"
 dependencies = [
@@ -67,6 +71,28 @@ dependencies = [
  "purrack-identity",
  "purrdf-gts",
  "purrdf-lex",
+]
+
+[[package]]
+name = "purrack-solid"
+version = "0.1.0"
+dependencies = [
+ "purrack-exchange",
+ "purrack-testkit",
+ "purrdf-iri",
+ "purrdf-rdf",
+ "purrdf-sparql-eval",
+ "purrdf-xsd",
+]
+
+[[package]]
+name = "purrack-testkit"
+version = "0.1.0"
+dependencies = [
+ "purrdf-core",
+ "purrdf-lex",
+ "purrdf-sparql-eval",
+ "purrdf-xsd",
 ]
 
 [[package]]
