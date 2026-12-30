@@ -22,7 +22,8 @@ The crate reads and writes text, and a caller carries it over its own exchange.
 A description and a channel must use the context of the protocol, [`CONTEXT`], and its member
 names. They can list other contexts beside it, which the crate does not apply. The crate does
 not expand JSON-LD, so it does not read another form of the same graph. A message is read by
-its member names, whatever its context. An object that repeats a member is refused.
+its member names, whatever its context. An object that the crate reads is refused if it
+repeats a member.
 
 The rules come from the
 [Solid Notifications Protocol](https://solidproject.org/TR/notifications-protocol), §§2 and 3.

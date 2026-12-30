@@ -73,7 +73,7 @@ pub enum DecodeError {
         field: String,
     },
     /// A member is present but is not one string, or not a list of strings if it can hold
-    /// several.
+    /// several. A list with a `null` in it is refused too, although JSON-LD drops the `null`.
     NotText {
         /// The member name.
         field: &'static str,
@@ -131,7 +131,7 @@ pub fn decode(text: &str) -> Result<Event, DecodeError> {
         });
     };
     Ok(Event {
-        id: required(&message, "id")?.to_owned(),
+        id: identifier(&message)?,
         kind,
         object: required(&message, "object")?.to_owned(),
         targets: texts(&message, "target")?,
@@ -185,8 +185,20 @@ fn optional(document: &Value, field: &'static str) -> Result<Option<String>, Dec
     }
 }
 
-/// The values of a member. JSON-LD treats one value and an array of that value alike, and
-/// treats `null` as an absent member.
+/// The `id` member. JSON-LD allows only a string for it, and no array.
+fn identifier(document: &Value) -> Result<String, DecodeError> {
+    let field = "id";
+    match document.get(field) {
+        None | Some(Value::Null) => Err(DecodeError::Missing { field }),
+        Some(value) => value
+            .as_str()
+            .map(str::to_owned)
+            .ok_or(DecodeError::NotText { field }),
+    }
+}
+
+/// The values of a member other than `id`. JSON-LD treats one value and an array of that value
+/// alike, and treats `null` as an absent member.
 fn values<'v>(document: &'v Value, field: &str) -> &'v [Value] {
     match document.get(field) {
         None | Some(Value::Null) => &[],
@@ -215,10 +227,11 @@ fn at_least_one(document: &Value, field: &'static str) -> Result<Vec<String>, De
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Refusal {
-    /// 415: the request is not `application/ld+json`, or its `Content-Type` has a quoted
-    /// string that does not end.
+    /// 415: the request is not `application/ld+json`, or the parameters of its `Content-Type`
+    /// are not valid.
     UnsupportedMediaType {
-        /// The media type as given, without its parameters.
+        /// The media type as given, or the whole `Content-Type` if its parameters are not
+        /// valid.
         media_type: String,
     },
     /// 415: the `profile` parameter does not list [`CONTEXT`].
@@ -257,10 +270,11 @@ impl Refusal {
 /// server does not recognize.
 ///
 /// # Errors
-/// [`Refusal::UnsupportedMediaType`] for a media type other than `application/ld+json`,
+/// [`Refusal::UnsupportedMediaType`] for a media type other than `application/ld+json` or for
+/// parameters that are not valid, such as a quoted string that does not end,
 /// [`Refusal::UnsupportedProfile`] for a `profile` list without [`CONTEXT`],
-/// [`Refusal::UnprocessableBody`] for a body that is not JSON, has another context, or lacks
-/// a type or a topic, and [`Refusal::UnsupportedChannel`] for a channel type not in `offered`.
+/// [`Refusal::UnprocessableBody`] for a body that is not JSON, has another context, repeats a
+/// member, lacks a type or a topic, or has a member that is not a string, and [`Refusal::UnsupportedChannel`] for a channel type not in `offered`.
 /// Each `profile` must list the context if the parameter is repeated. Other parameters are
 /// ignored.
 ///
@@ -274,19 +288,17 @@ pub fn check_subscription(
     let refuse_media_type = |media_type: &str| Refusal::UnsupportedMediaType {
         media_type: media_type.to_owned(),
     };
-    let parts = header_parts(content_type).ok_or_else(|| refuse_media_type(content_type))?;
-    let mut parts = parts.iter().map(|part| part.trim());
-    let media_type = parts.next().unwrap_or_default();
+    let end = content_type.find(';').unwrap_or(content_type.len());
+    let (media_type, rest) = content_type.split_at(end);
+    let media_type = media_type.trim();
     if !media_type.eq_ignore_ascii_case(JSON_LD) {
         return Err(refuse_media_type(media_type));
     }
-    for (name, value) in parts.filter_map(|part| part.split_once('=')) {
+    for (name, value) in parameters(rest).ok_or_else(|| refuse_media_type(content_type))? {
         if name.eq_ignore_ascii_case("profile")
             && !value.split_whitespace().any(|uri| uri == CONTEXT)
         {
-            return Err(Refusal::UnsupportedProfile {
-                profile: value.to_owned(),
-            });
+            return Err(Refusal::UnsupportedProfile { profile: value });
         }
     }
     let request =
@@ -299,22 +311,52 @@ pub fn check_subscription(
     Ok(request)
 }
 
-/// The parts of a header value between semicolons, with quoted strings replaced by their
-/// content, or `None` if a quoted string does not end. A backslash in a quoted string stands
+/// The parameters that follow a media type, with quoted strings replaced by their content, or
+/// `None` if they do not follow the grammar of RFC 9110. A backslash in a quoted string stands
 /// for the character after it, which can be a quote.
-fn header_parts(value: &str) -> Option<Vec<String>> {
-    let mut parts = Vec::new();
-    let mut part = String::new();
-    let mut quoted = false;
-    let mut characters = value.chars();
-    while let Some(character) = characters.next() {
-        match character {
-            '"' => quoted = !quoted,
-            '\\' if quoted => part.push(characters.next()?),
-            ';' if !quoted => parts.push(core::mem::take(&mut part)),
-            other => part.push(other),
+fn parameters(mut rest: &str) -> Option<Vec<(&str, String)>> {
+    const SPACE: [char; 2] = [' ', '\t'];
+    let mut found = Vec::new();
+    loop {
+        rest = rest.trim_start_matches(SPACE);
+        if rest.is_empty() {
+            return Some(found);
+        }
+        rest = rest.strip_prefix(';')?.trim_start_matches(SPACE);
+        // The grammar allows a semicolon with no parameter after it.
+        if rest.is_empty() || rest.starts_with(';') {
+            continue;
+        }
+        let (name, after) = rest.split_once('=').filter(|(name, _)| is_token(name))?;
+        let (value, after) = if let Some(quoted) = after.strip_prefix('"') {
+            unquote(quoted)?
+        } else {
+            let end = after.find([';', ' ', '\t']).unwrap_or(after.len());
+            let (value, after) = after.split_at(end);
+            (is_token(value).then(|| value.to_owned())?, after)
+        };
+        found.push((name, value));
+        rest = after;
+    }
+}
+
+/// Whether `text` is a token of RFC 9110.
+fn is_token(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c))
+}
+
+/// The content of a quoted string and the text after it, or `None` if it does not end.
+fn unquote(quoted: &str) -> Option<(String, &str)> {
+    let mut content = String::new();
+    let mut characters = quoted.chars();
+    loop {
+        match characters.next()? {
+            '"' => return Some((content, characters.as_str())),
+            '\\' => content.push(characters.next()?),
+            other => content.push(other),
         }
     }
-    parts.push(part);
-    (!quoted).then_some(parts)
 }

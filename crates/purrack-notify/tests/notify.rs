@@ -411,3 +411,48 @@ fn a_description_with_an_incomplete_record_is_refused() {
     );
     assert_eq!(read_description(&list), read_description(DESCRIPTION));
 }
+
+#[test]
+fn a_content_type_with_invalid_parameters_is_refused_with_415() {
+    let check = |content_type: &str| check_subscription(content_type, &body(CHANNEL), &[CHANNEL]);
+    for content_type in [
+        "\"application/ld+json\"".to_owned(),
+        "application/ld+json; profile =\"https://pod.test/bad\"".to_owned(),
+        format!("application/ld+json; profile=\"{CONTEXT}\" , text/turtle"),
+        "application/ld+json; charset".to_owned(),
+        "application/ld+json; note=\"a\\".to_owned(),
+    ] {
+        let refusal = check(&content_type).expect_err(&content_type);
+        assert_eq!(refusal.status(), 415, "{content_type}");
+    }
+    // A semicolon can stand without a parameter.
+    for content_type in [
+        "application/ld+json;",
+        "application/ld+json ; ; charset=utf-8 ",
+    ] {
+        assert!(check(content_type).is_ok(), "{content_type}");
+    }
+}
+
+#[test]
+fn an_identifier_in_an_array_is_refused() {
+    let listed = UPDATE.replace("\"urn:uuid:0f1e2d3c-0001\"", "[\"urn:uuid:0f1e2d3c-0001\"]");
+    assert_eq!(decode(&listed), Err(DecodeError::NotText { field: "id" }));
+}
+
+#[test]
+fn a_subscription_response_in_another_context_is_refused() {
+    let request = SubscriptionRequest {
+        channel_type: CHANNEL.to_owned(),
+        topics: vec!["https://pod.test/a".to_owned()],
+        send_to: None,
+        features: Features::default(),
+    };
+    let response = body(CHANNEL).replacen('{', "{\"id\": \"https://pod.test/channels/1\", ", 1);
+    assert!(read_subscription_response(&response, &request).is_ok());
+    let foreign = response.replace(CONTEXT, "https://pod.test/context");
+    assert_eq!(
+        read_subscription_response(&foreign, &request),
+        Err(DecodeError::UnknownContext)
+    );
+}

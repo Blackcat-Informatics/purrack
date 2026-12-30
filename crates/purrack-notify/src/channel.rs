@@ -6,7 +6,8 @@
 use purrdf_lex::json::{self, Object, Value};
 
 use crate::{
-    CONTEXT, DecodeError, at_least_one, optional, parse, refuse_repeats, required, texts, values,
+    CONTEXT, DecodeError, at_least_one, identifier, optional, parse, refuse_repeats, required,
+    texts, values,
 };
 
 /// What a description resource says about the notifications for a resource or a storage.
@@ -116,11 +117,12 @@ impl SubscriptionRequest {
 ///
 /// # Errors
 /// [`DecodeError`] when the text is not JSON or does not use the context, or when the
-/// document, a service or a channel lacks a required member or has one that is not a string.
+/// document, a service or a channel lacks a required member, repeats a member or has one that
+/// is not a string.
 pub fn read_description(text: &str) -> Result<Description, DecodeError> {
     let document = in_context(text)?;
     Ok(Description {
-        id: required(&document, "id")?.to_owned(),
+        id: identifier(&document)?,
         services: values(&document, "subscription")
             .iter()
             .map(service)
@@ -177,7 +179,7 @@ fn in_context(text: &str) -> Result<Value, DecodeError> {
 fn service(value: &Value) -> Result<Service, DecodeError> {
     refuse_repeats(value)?;
     Ok(Service {
-        id: required(value, "id")?.to_owned(),
+        id: identifier(value)?,
         channel_type: required(value, "channelType")?.to_owned(),
         features: texts(value, "feature")?,
     })
@@ -186,7 +188,7 @@ fn service(value: &Value) -> Result<Service, DecodeError> {
 fn channel(value: &Value) -> Result<Channel, DecodeError> {
     refuse_repeats(value)?;
     Ok(Channel {
-        id: required(value, "id")?.to_owned(),
+        id: identifier(value)?,
         channel_type: required(value, "type")?.to_owned(),
         topics: at_least_one(value, "topic")?,
         receive_from: optional(value, "receiveFrom")?,
