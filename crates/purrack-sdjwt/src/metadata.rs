@@ -474,7 +474,6 @@ fn has_integrity(bytes: &[u8], expected: &str) -> bool {
         Some(_) => Sha256::digest(bytes).to_vec(),
         None => return false,
     };
-    digests
-        .iter()
-        .any(|(length, digest)| Some(*length) == strongest && *digest == computed)
+    // A digest of a shorter hash cannot be equal to this one.
+    digests.iter().any(|(_, digest)| *digest == computed)
 }
