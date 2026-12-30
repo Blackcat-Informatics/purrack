@@ -66,7 +66,7 @@ pub enum PatchError {
         /// The name of the variable.
         name: String,
     },
-    /// A prefix is bound twice, is not a name, or has a namespace that N3 cannot write.
+    /// A prefix is bound to two namespaces, is not a name, or has a namespace that N3 cannot write.
     Prefix {
         /// The prefix name as given.
         name: String,
@@ -142,41 +142,62 @@ const SOLID: &str = "http://www.w3.org/ns/solid/terms#";
 impl Patch {
     /// Check the patch before it is sent.
     ///
-    /// The checks run in this order: triple terms, then the IRIs of every triple, then the
-    /// blank nodes of the inserts and deletes, then the variables of the inserts and deletes.
+    /// Each check covers the whole patch before the next one starts: triple terms, the kind
+    /// of the subject, IRIs, prefixes, blank nodes in the inserts and deletes, and variables
+    /// in the inserts and deletes. A triple term is thus reported before any other fault.
     ///
     /// # Errors
-    /// The first [`PatchError`] that a triple of the patch raises.
+    /// The first [`PatchError`] in that order.
     pub fn check(&self) -> Result<(), PatchError> {
+        let all = || {
+            self.conditions
+                .iter()
+                .chain(&self.inserts)
+                .chain(&self.deletes)
+                .flat_map(terms)
+                .chain([&self.subject])
+        };
+        refuse_triple_terms(all())?;
         check_subject(&self.subject)?;
-        let all = self
-            .conditions
-            .iter()
-            .chain(&self.inserts)
-            .chain(&self.deletes);
-        for triple in all.clone() {
-            check_terms(triple)?;
-        }
-        let named: BTreeSet<&str> = self.conditions.iter().flat_map(variables).collect();
-        for (section, triples) in [
+        refuse_unwritable_iris(all())?;
+        self.bound_prefixes()?;
+        let changes = [
             (Section::Inserts, &self.inserts),
             (Section::Deletes, &self.deletes),
-        ] {
-            for triple in triples {
-                if let Some(label) = blanks(triple).next() {
-                    return Err(PatchError::BlankNode {
-                        section,
-                        label: label.to_owned(),
-                    });
-                }
-                if let Some(name) = variables(triple).find(|name| !named.contains(name)) {
-                    return Err(PatchError::UnboundVariable {
-                        name: name.to_owned(),
-                    });
-                }
+        ];
+        for (section, triples) in changes {
+            if let Some(label) = triples.iter().flat_map(blanks).next() {
+                return Err(PatchError::BlankNode {
+                    section,
+                    label: label.to_owned(),
+                });
+            }
+        }
+        let named: BTreeSet<&str> = self.conditions.iter().flat_map(variables).collect();
+        for (_, triples) in changes {
+            let mut used = triples.iter().flat_map(variables);
+            if let Some(name) = used.find(|name| !named.contains(name)) {
+                return Err(PatchError::UnboundVariable {
+                    name: name.to_owned(),
+                });
             }
         }
         Ok(())
+    }
+
+    /// The prefixes that the N3 declares, `solid` first. Each name has one namespace.
+    fn bound_prefixes(&self) -> Result<Vec<(&str, &str)>, PatchError> {
+        let mut bound: Vec<(&str, &str)> = vec![("solid", SOLID)];
+        for (name, namespace) in &self.prefixes {
+            match bound.iter().find(|(known, _)| known == name) {
+                Some((_, known)) if known == namespace => {}
+                None if prefix_name_is_valid(name) && iri_is_writable(namespace) => {
+                    bound.push((name, namespace));
+                }
+                _ => return Err(PatchError::Prefix { name: name.clone() }),
+            }
+        }
+        Ok(bound)
     }
 
     /// Write the patch in N3, if [`check`](Self::check) passes.
@@ -191,18 +212,7 @@ impl Patch {
     /// As [`check`](Self::check).
     pub fn to_n3(&self) -> Result<String, PatchError> {
         self.check()?;
-        let mut prefixes: Vec<(&str, &str)> = vec![("solid", SOLID)];
-        for (name, namespace) in &self.prefixes {
-            // A name bound twice would make a later binding rename the earlier IRIs, so the
-            // second binding is refused. The reserved `solid` name keeps its own namespace.
-            if name == "solid" || prefixes.iter().any(|(bound, _)| bound == name) {
-                return Err(PatchError::Prefix { name: name.clone() });
-            }
-            if !prefix_name_is_valid(name) || !iri_is_writable(namespace) {
-                return Err(PatchError::Prefix { name: name.clone() });
-            }
-            prefixes.push((name, namespace));
-        }
+        let prefixes = self.bound_prefixes()?;
         let prefix_lines: Vec<String> = prefixes
             .iter()
             .map(|(name, namespace)| format!("@prefix {name}: <{namespace}>."))
@@ -253,11 +263,27 @@ impl Patch {
 /// Patch is recorded by [`crate::loss::refusal_ledger`]; this function records none.
 ///
 /// # Errors
-/// [`PatchError::TripleTerm`] if a triple has a triple term, and [`PatchError::Iri`] for an
-/// IRI that N3 cannot write.
+/// [`PatchError::TripleTerm`] if any triple has a triple term, and otherwise
+/// [`PatchError::Iri`] for an IRI that N3 cannot write.
 pub fn check_graph(triples: &[Triple]) -> Result<(), PatchError> {
-    for triple in triples {
-        check_terms(triple)?;
+    refuse_triple_terms(triples.iter().flat_map(terms))?;
+    refuse_unwritable_iris(triples.iter().flat_map(terms))
+}
+
+fn refuse_triple_terms<'a>(mut terms: impl Iterator<Item = &'a Term>) -> Result<(), PatchError> {
+    if terms.any(|term| matches!(term, Term::Triple(_))) {
+        return Err(PatchError::TripleTerm);
+    }
+    Ok(())
+}
+
+fn refuse_unwritable_iris<'a>(terms: impl Iterator<Item = &'a Term>) -> Result<(), PatchError> {
+    for term in terms {
+        if let Term::Iri(iri) = term
+            && !iri_is_writable(iri)
+        {
+            return Err(PatchError::Iri { iri: iri.clone() });
+        }
     }
     Ok(())
 }
@@ -266,25 +292,11 @@ pub fn check_graph(triples: &[Triple]) -> Result<(), PatchError> {
 /// cannot be named, and a triple term is the loss of a refused patch.
 fn check_subject(subject: &Term) -> Result<(), PatchError> {
     match subject {
-        Term::Iri(iri) if !iri_is_writable(iri) => Err(PatchError::Iri { iri: iri.clone() }),
         Term::Iri(_) | Term::Blank(_) => Ok(()),
         Term::Triple(_) => Err(PatchError::TripleTerm),
         Term::Literal(_) => Err(PatchError::Subject { kind: "a literal" }),
         Term::Variable(_) => Err(PatchError::Subject { kind: "a variable" }),
     }
-}
-
-fn check_terms(triple: &Triple) -> Result<(), PatchError> {
-    for term in [&triple.subject, &triple.predicate, &triple.object] {
-        match term {
-            Term::Triple(_) => return Err(PatchError::TripleTerm),
-            Term::Iri(iri) if !iri_is_writable(iri) => {
-                return Err(PatchError::Iri { iri: iri.clone() });
-            }
-            Term::Iri(_) | Term::Literal(_) | Term::Blank(_) | Term::Variable(_) => {}
-        }
-    }
-    Ok(())
 }
 
 /// Whether N3 writes the IRI between angle brackets: no space, no control character, and none
@@ -338,10 +350,10 @@ fn n3_term(term: &Term, prefixes: &[(&str, &str)]) -> Result<String, PatchError>
     }
 }
 
-/// A prefix name: an ASCII letter, then letters, digits, `_` or `-`.
+/// A prefix name: empty, or an ASCII letter and then letters, digits, `_` or `-`.
 fn prefix_name_is_valid(name: &str) -> bool {
     let mut chars = name.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+    chars.next().is_none_or(|c| c.is_ascii_alphabetic())
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 

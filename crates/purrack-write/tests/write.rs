@@ -640,12 +640,34 @@ fn a_prefix_bound_twice_or_a_local_name_with_a_leading_hyphen_is_refused() {
         bound_twice.to_n3(),
         Err(PatchError::Prefix { .. })
     ));
-    // Without the second binding, the namespace of the IRI is written as its prefix.
-    let once = Patch {
-        prefixes: vec![("n".to_owned(), "https://n.test/".to_owned())],
+    // The empty name is valid, and so is a repeat of the same namespace.
+    let solid = "http://www.w3.org/ns/solid/terms#";
+    let repeated = Patch {
+        prefixes: vec![
+            (String::new(), "https://terms.test/".to_owned()),
+            (String::new(), "https://terms.test/".to_owned()),
+            ("solid".to_owned(), solid.to_owned()),
+        ],
         ..valid()
     };
-    assert!(once.to_n3().is_ok());
+    let written = repeated.to_n3().expect("valid prefixes");
+    assert_eq!(
+        written.matches("@prefix : <https://terms.test/>.").count(),
+        1
+    );
+    assert_eq!(written.matches("@prefix solid:").count(), 1);
+    assert!(written.contains(" :status "), "{written}");
+    for (name, namespace) in [
+        ("n m", "https://n.test/"),
+        ("n", "https://n.test/> bad <"),
+        ("solid", "https://n.test/"),
+    ] {
+        let refused = Patch {
+            prefixes: vec![(name.to_owned(), namespace.to_owned())],
+            ..valid()
+        };
+        assert!(matches!(refused.check(), Err(PatchError::Prefix { .. })));
+    }
 
     let hyphen = Patch {
         conditions: vec![triple(
@@ -659,4 +681,41 @@ fn a_prefix_bound_twice_or_a_local_name_with_a_leading_hyphen_is_refused() {
     let written = hyphen.to_n3().expect("a patch with a valid IRI");
     assert!(written.contains("<https://n.test/-x>"), "{written}");
     assert!(!written.contains("n:-x"), "{written}");
+}
+
+#[test]
+fn a_triple_term_is_reported_before_a_fault_in_an_earlier_triple() {
+    let mut patch = valid();
+    let quoted = triple(iri(TARGET), "https://terms.test/status", iri(TARGET));
+    patch.conditions.insert(
+        0,
+        triple(iri("https://bad iri"), "https://terms.test/p", iri(TARGET)),
+    );
+    assert!(matches!(patch.check(), Err(PatchError::Iri { .. })));
+    patch.deletes.push(triple(
+        iri(TARGET),
+        "https://terms.test/p",
+        Term::Triple(Box::new(quoted)),
+    ));
+    assert_eq!(patch.check(), Err(PatchError::TripleTerm));
+    let graph = [patch.conditions, patch.deletes].concat();
+    assert_eq!(check_graph(&graph), Err(PatchError::TripleTerm));
+}
+
+#[test]
+fn the_most_specific_media_range_decides_the_graph_format() {
+    for (field, expected) in [
+        ("*/*", Some(GraphFormat::Turtle)),
+        ("text/*;q=0.5", Some(GraphFormat::Turtle)),
+        ("application/*", Some(GraphFormat::JsonLd)),
+        ("text/turtle;q=0, */*", Some(GraphFormat::JsonLd)),
+        ("*/*;q=0, application/ld+json", Some(GraphFormat::JsonLd)),
+        ("text/turtle, text/turtle;q=0", None),
+        ("*/*;q=0", None),
+        ("image/*", None),
+    ] {
+        assert_eq!(choose_graph_format(field).ok(), expected, "{field}");
+    }
+    // `Accept-Patch` has no ranges.
+    assert!(choose_patch_format("*/*").is_err());
 }

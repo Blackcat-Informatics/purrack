@@ -486,25 +486,38 @@ fn is_zero_quality(parameter: &str) -> bool {
         && value.chars().all(|c| c == '0' || c == '.')
 }
 
-/// Whether a server's `Accept-*` field names `media_type` with a quality above zero. The field
-/// lists media types separated by commas, each with optional parameters.
-fn accepts(field: &str, media_type: &str) -> bool {
-    field.split(',').any(|entry| {
-        let mut parts = entry.split(';');
-        let kind = parts.next().map_or("", str::trim);
-        kind.eq_ignore_ascii_case(media_type) && !parts.any(is_zero_quality)
-    })
+/// Whether a server's `Accept-*` field gives one of `ranges` a quality above zero.
+///
+/// `ranges` lists the names that cover a media type, the most specific first. The first of
+/// them in the field decides, so `text/turtle;q=0, */*` refuses Turtle. If the field repeats
+/// that name, a quality of zero in one of the entries refuses it.
+fn accepts(field: &str, ranges: &[&str]) -> bool {
+    ranges
+        .iter()
+        .find_map(|range| {
+            field
+                .split(',')
+                .filter_map(|entry| {
+                    let mut parts = entry.split(';');
+                    let name = parts.next()?.trim();
+                    name.eq_ignore_ascii_case(range)
+                        .then(|| !parts.any(is_zero_quality))
+                })
+                .reduce(|all, accepted| all && accepted)
+        })
+        .unwrap_or(false)
 }
 
 /// The patch format to send, chosen from a server's `Accept-Patch` field.
 ///
+/// `Accept-Patch` lists media types and no ranges, so `*/*` is not a match.
 /// The crate writes N3 Patch only, so the field must name `text/n3` with a quality above zero:
 /// a `q=0` parameter says the server does not accept that type.
 ///
 /// # Errors
 /// [`RequestError::PatchFormat`] if the field does not name `text/n3` at a quality above zero.
 pub fn choose_patch_format(accept_patch: &str) -> Result<&'static str, RequestError> {
-    if accepts(accept_patch, Format::N3Patch.media_type()) {
+    if accepts(accept_patch, &[Format::N3Patch.media_type()]) {
         Ok(Format::N3Patch.media_type())
     } else {
         Err(RequestError::PatchFormat {
@@ -515,15 +528,22 @@ pub fn choose_patch_format(accept_patch: &str) -> Result<&'static str, RequestEr
 
 /// The graph format to send, chosen from a server's `Accept-Put` or `Accept-Post` field.
 ///
-/// The crate writes Turtle and JSON-LD. The first of them, in that order, that the field names
-/// with a quality above zero is chosen.
+/// The crate writes Turtle and JSON-LD. The first of them, in that order, that the field
+/// accepts is chosen. The field lists media ranges, such as `text/*` and `*/*`, and the most
+/// specific range that covers a format decides.
 ///
 /// # Errors
-/// [`RequestError::GraphFormat`] if the field names neither format at a quality above zero.
+/// [`RequestError::GraphFormat`] if the field accepts neither format.
 pub fn choose_graph_format(accept: &str) -> Result<GraphFormat, RequestError> {
     [GraphFormat::Turtle, GraphFormat::JsonLd]
         .into_iter()
-        .find(|format| accepts(accept, format.media_type()))
+        .find(|format| {
+            let family = match format {
+                GraphFormat::Turtle => "text/*",
+                GraphFormat::JsonLd => "application/*",
+            };
+            accepts(accept, &[format.media_type(), family, "*/*"])
+        })
         .ok_or_else(|| RequestError::GraphFormat {
             accept: accept.to_owned(),
         })

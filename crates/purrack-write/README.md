@@ -8,8 +8,8 @@ The crate sends nothing. A caller passes each request to its exchange.
 
 - `Patch` holds an N3 Patch with one insert-delete section. `Patch::check` refuses a
   subject that N3 cannot name (a literal or a variable), a triple term in any position,
-  blank nodes in inserts or deletes, variables that no condition names, and IRIs that N3
-  cannot write. `Patch::to_n3` writes the patch only when `check` passes.
+  blank nodes in inserts or deletes, variables that no condition names, IRIs that N3
+  cannot write, and prefixes that are not valid or have two namespaces. `Patch::to_n3` writes the patch only when `check` passes.
 - `check_graph` refuses a graph with a triple term. It records no loss.
 - `put_graph` and `post_graph` write a graph in a `GraphFormat`, which is Turtle or JSON-LD
   and nothing else. The triples are checked for triple terms first. Only the checked triples
@@ -20,13 +20,16 @@ The crate sends nothing. A caller passes each request to its exchange.
   carries `If-Match` with a strong entity tag. A container path ends in a slash.
 - `patch_request` builds an N3 Patch request whose `Content-Type` is chosen from the
   server's `Accept-Patch` field. `choose_graph_format` chooses Turtle or JSON-LD from the
-  `Accept-Put` or `Accept-Post` field. A `q=0` parameter refuses a format in every field.
+  `Accept-Put` or `Accept-Post` field, where the most specific media range decides. A `q=0`
+  parameter refuses a format in every field.
 - `Outcome` names the status codes 409, 412 and 422 and the success codes.
 
 The `Content-Type` follows the Solid content rule: a request carries it whenever the caller
 supplies a representation, including a representation of zero bytes. A request with no content
-carries none, which covers a container creation and a delete. The conditional requests, the
-typed outcomes and the loss checks apply to every request that the crate builds.
+carries none, which covers a container creation and a delete. 
+A `POST` carries no condition, and the entity tag of a delete or a patch is optional. Only
+graphs and patches are checked for loss. `create`, `replace` and `create_in_container` send
+the caller's bytes as they are.
 
 The rules come from the Solid Protocol, Draft Community Group Report of 12 May 2024,
 §§2.1, 2.2 and 5.3.1. The example patch of §5.3.1 is the expected output of the test
@@ -45,8 +48,8 @@ format, or a `Patch` refusal that is a triple term. The other refusals concern s
 record no code. Check the ledger with `check_ledger_sound_in` and render it with
 `render_json_in`, both given the profile from `solid_profile`.
 
-A reifier is a triple whose object is a triple term, so it is refused as a triple term. A
-reifier without a triple term is not refused, and a patch may delete it.
+A reifier is the subject of an `rdf:reifies` triple, whose object is a triple term. That
+triple is refused. Other triples about the reifier hold no triple term and are not refused.
 
 Not in this crate: the transport, the Turtle and JSON-LD serializers, and a `Slug` header.
 The crate builds requests and does not send them.
