@@ -66,6 +66,11 @@ pub enum PatchError {
         /// The name of the variable.
         name: String,
     },
+    /// A prefix is bound twice, is not a name, or has a namespace that N3 cannot write.
+    Prefix {
+        /// The prefix name as given.
+        name: String,
+    },
     /// An IRI that N3 cannot write between angle brackets.
     Iri {
         /// The IRI as given.
@@ -93,6 +98,7 @@ impl fmt::Display for PatchError {
                     "the variable ?{name} is in a section but in no condition"
                 )
             }
+            Self::Prefix { name } => write!(f, "the prefix {name:?} cannot be written in N3"),
             Self::Iri { iri } => write!(f, "the IRI {iri:?} cannot be written in N3"),
             Self::TripleTerm => f.write_str("a triple term cannot be written as N3 Patch"),
             Self::Subject { kind } => {
@@ -187,9 +193,15 @@ impl Patch {
         self.check()?;
         let mut prefixes: Vec<(&str, &str)> = vec![("solid", SOLID)];
         for (name, namespace) in &self.prefixes {
-            if name != "solid" {
-                prefixes.push((name, namespace));
+            // A name bound twice would make a later binding rename the earlier IRIs, so the
+            // second binding is refused. The reserved `solid` name keeps its own namespace.
+            if name == "solid" || prefixes.iter().any(|(bound, _)| bound == name) {
+                return Err(PatchError::Prefix { name: name.clone() });
             }
+            if !prefix_name_is_valid(name) || !iri_is_writable(namespace) {
+                return Err(PatchError::Prefix { name: name.clone() });
+            }
+            prefixes.push((name, namespace));
         }
         let prefix_lines: Vec<String> = prefixes
             .iter()
@@ -326,13 +338,22 @@ fn n3_term(term: &Term, prefixes: &[(&str, &str)]) -> Result<String, PatchError>
     }
 }
 
+/// A prefix name: an ASCII letter, then letters, digits, `_` or `-`.
+fn prefix_name_is_valid(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
 /// The prefixed name of `iri`, by the longest namespace that gives a plain local part.
 fn prefixed(iri: &str, prefixes: &[(&str, &str)]) -> Option<String> {
     prefixes
         .iter()
         .filter_map(|(name, namespace)| {
             let local = iri.strip_prefix(namespace)?;
+            // A local name in N3 cannot begin with `-`.
             let plain = !local.is_empty()
+                && !local.starts_with('-')
                 && local
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');

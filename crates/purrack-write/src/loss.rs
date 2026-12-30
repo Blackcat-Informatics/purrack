@@ -120,6 +120,7 @@ pub fn refusal_ledger(format: Format, error: &PatchError) -> Option<LossLedger> 
         PatchError::BlankNode { .. }
         | PatchError::UnboundVariable { .. }
         | PatchError::Iri { .. }
+        | PatchError::Prefix { .. }
         | PatchError::Subject { .. } => None,
     }
 }

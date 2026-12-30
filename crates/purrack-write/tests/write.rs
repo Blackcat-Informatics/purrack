@@ -626,3 +626,37 @@ fn the_body_of_an_accepted_neighbour_is_the_one_the_caller_encodes_from_the_chec
         Some(format!("<{REIFIER}> <{RDF_REIFIES}> <https://a.test/o2> .\n").as_bytes())
     );
 }
+
+#[test]
+fn a_prefix_bound_twice_or_a_local_name_with_a_leading_hyphen_is_refused() {
+    let bound_twice = Patch {
+        prefixes: vec![
+            ("n".to_owned(), "https://n.test/".to_owned()),
+            ("n".to_owned(), "https://other.test/".to_owned()),
+        ],
+        ..valid()
+    };
+    assert!(matches!(
+        bound_twice.to_n3(),
+        Err(PatchError::Prefix { .. })
+    ));
+    // Without the second binding, the namespace of the IRI is written as its prefix.
+    let once = Patch {
+        prefixes: vec![("n".to_owned(), "https://n.test/".to_owned())],
+        ..valid()
+    };
+    assert!(once.to_n3().is_ok());
+
+    let hyphen = Patch {
+        conditions: vec![triple(
+            iri("https://n.test/-x"),
+            "https://terms.test/status",
+            Term::Variable("s".into()),
+        )],
+        prefixes: vec![("n".to_owned(), "https://n.test/".to_owned())],
+        ..valid()
+    };
+    let written = hyphen.to_n3().expect("a patch with a valid IRI");
+    assert!(written.contains("<https://n.test/-x>"), "{written}");
+    assert!(!written.contains("n:-x"), "{written}");
+}
