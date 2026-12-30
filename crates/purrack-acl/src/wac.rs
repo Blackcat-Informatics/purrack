@@ -297,7 +297,8 @@ impl Effective {
             .strip_prefix(root)
             .filter(|below| root.ends_with('/') && !below.split('/').any(is_dot_segment))
             .ok_or(DiscoveryError::OutsideRoot)?;
-        let mut current = resource.to_owned();
+        // A query names the same document as its path, so the walk starts from the path.
+        let mut current = path.to_owned();
         let mut inherited = false;
         loop {
             if let Some(document) = fetch(&current).map_err(DiscoveryError::Fetch)? {

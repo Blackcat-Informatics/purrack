@@ -325,3 +325,30 @@ fn a_value_cannot_add_statements_to_the_written_document() -> Outcome {
     assert!(matches!(acl.to_turtle(Target::Other), Err(Error::Write(_))));
     Ok(())
 }
+
+#[test]
+fn a_query_does_not_skip_the_container_that_controls_the_resource() -> Outcome {
+    // The container `work/` has its own document. The query must not make the walk skip it.
+    let fetched = |url: &str| {
+        let body = if url == "https://pod.example/work/" {
+            "<#p> a acl:Authorization ; acl:accessTo <./> ; acl:agent <https://bo.example/#me> ;
+               acl:mode acl:Read ."
+        } else {
+            "<#q> a acl:Authorization ; acl:default <./> ; acl:agentClass foaf:Agent ;
+               acl:mode acl:Read ."
+        };
+        (url == "https://pod.example/work/" || url == ROOT)
+            .then(|| document(url, body))
+            .transpose()
+    };
+    let found = Effective::discover("https://pod.example/work/?x=1", ROOT, fetched)?;
+    assert_eq!(found.source(), "https://pod.example/work/");
+    assert!(!found.is_inherited());
+    assert!(!ask(&found, Mode::Read, Some(ANA)).granted);
+
+    let root = Effective::discover("https://pod.example/?x=1", ROOT, |url| {
+        (url == ROOT).then(|| document(url, "")).transpose()
+    })?;
+    assert_eq!(root.source(), ROOT);
+    Ok(())
+}
