@@ -100,6 +100,16 @@ fn a_provider_that_cannot_serve_a_solid_client_is_refused() {
             member("token_endpoint"),
         ),
         (
+            "https://login.test/token",
+            "http://login.test/token",
+            member("token_endpoint"),
+        ),
+        (
+            "https://login.test/auth",
+            "http://login.test/auth",
+            member("authorization_endpoint"),
+        ),
+        (
             r#"["S256"]"#,
             r#""S256""#,
             member("code_challenge_methods_supported"),

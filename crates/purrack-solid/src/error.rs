@@ -26,7 +26,8 @@ pub enum ReadError {
         /// The text as it was given, with `***` in place of what can be userinfo.
         url: String,
     },
-    /// The URL is not one of HTTPS, which an access token needs.
+    /// The URL is not one of HTTPS, which a login provider, a token request and an access
+    /// token need.
     NotHttps {
         /// The URL.
         url: String,

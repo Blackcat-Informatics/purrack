@@ -79,11 +79,8 @@ impl<E: HttpExchange> Client<E> {
     /// [`LoginError::Read`], [`LoginError::Provider`], and [`FlowError::Redirected`] if the
     /// metadata comes from another address, since it decides where a code and a secret go.
     pub fn provider(&self, issuer: &str) -> Result<Provider, LoginError> {
-        if !purrack_oidc::is_https_url(issuer) {
-            return Err(LoginError::Read(ReadError::NotHttps {
-                url: without_userinfo(issuer),
-            }));
-        }
+        let named = http_url(issuer).map_err(LoginError::Read)?;
+        require_https(&named).map_err(LoginError::Read)?;
         let not_url = || ReadError::Url {
             url: without_userinfo(issuer),
         };
@@ -91,7 +88,6 @@ impl<E: HttpExchange> Client<E> {
         let url = url
             .and_then(|url| http_url(&url))
             .map_err(LoginError::Read)?;
-        require_https(&url).map_err(LoginError::Read)?;
         let headers = [("accept", "application/json")];
         let response = self.exchange_with(HttpMethod::Get, &url, &headers, &[]);
         let response = response.and_then(success).map_err(LoginError::Read)?;
