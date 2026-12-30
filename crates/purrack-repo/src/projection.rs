@@ -402,19 +402,21 @@ pub enum LabelError {
 
 /// The record paths that the labels hide at `observed`.
 ///
-/// Within each group of one source, subject and value, the token with the latest creation
-/// time is current, whatever order the tokens arrive in. A current token hides its subject
-/// unless it is negated or its expiry is at or before `observed`. A record is hidden while
-/// any source still hides it. The caller keeps every token, so the history stays.
+/// Only the tokens created at or before `observed` are known at that instant, so the others
+/// do not count. Within each group of one source, subject and value, the token with the
+/// latest creation time among those is current, whatever order the tokens arrive in. A
+/// current token hides its subject unless it is negated or its expiry is at or before
+/// `observed`. A record is hidden while any source still hides it. The caller keeps every
+/// token, so the history stays.
 ///
 /// # Errors
-/// [`LabelError::Tie`] if a group has two tokens with the latest creation time.
+/// [`LabelError::Tie`] if a group has two known tokens with the latest creation time.
 pub fn hidden_by_labels<'a>(
     tokens: &[LabelToken<'a>],
     observed: i64,
 ) -> Result<BTreeSet<&'a str>, LabelError> {
     let mut groups: BTreeMap<(&str, &str, &str), Vec<LabelToken<'a>>> = BTreeMap::new();
-    for token in tokens {
+    for token in tokens.iter().filter(|token| token.created <= observed) {
         groups
             .entry((token.source, token.subject, token.value))
             .or_default()

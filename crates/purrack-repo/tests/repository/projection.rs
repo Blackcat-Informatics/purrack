@@ -855,6 +855,49 @@ fn an_expired_label_stops_hiding_at_the_observation_time() {
     }
 }
 
+/// A token created after the observation time is not yet known, so it neither retracts an
+/// earlier hide nor hides a record, and it does not tie with a token that is known.
+#[test]
+fn a_token_made_after_the_observation_does_not_yet_count() {
+    let hide = LabelToken {
+        source: "moderation",
+        subject: "test.cat.note/1",
+        value: "spam",
+        created: 1,
+        negated: false,
+        expires: None,
+    };
+    let retraction = LabelToken {
+        negated: true,
+        created: 10,
+        ..hide
+    };
+    let hidden = BTreeSet::from(["test.cat.note/1"]);
+    for order in [[hide, retraction], [retraction, hide]] {
+        // Before the retraction the hide stands, and at it the retraction is known.
+        assert_eq!(hidden_by_labels(&order, 5), Ok(hidden.clone()));
+        assert_eq!(hidden_by_labels(&order, 9), Ok(hidden.clone()));
+        assert_eq!(hidden_by_labels(&order, 10), Ok(BTreeSet::new()));
+    }
+    // A hide made after the observation time does not hide the record at that time.
+    let later = LabelToken {
+        created: 10,
+        ..hide
+    };
+    assert_eq!(hidden_by_labels(&[later], 5), Ok(BTreeSet::new()));
+    assert_eq!(hidden_by_labels(&[later], 10), Ok(hidden.clone()));
+    // Two tokens that tie after the observation time do not block the known token.
+    let tie = LabelToken {
+        negated: true,
+        ..later
+    };
+    assert_eq!(hidden_by_labels(&[hide, later, tie], 5), Ok(hidden.clone()));
+    assert_eq!(
+        hidden_by_labels(&[hide, later, tie], 10),
+        Err(LabelError::Tie)
+    );
+}
+
 /// Two tokens with the latest creation time give no decision, whatever their order. A tie among
 /// older tokens does not block a newest token that is unique, and that token decides.
 #[test]
