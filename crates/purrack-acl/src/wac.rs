@@ -155,6 +155,9 @@ pub enum Target<'a> {
     /// The root container of a storage, by its URL.
     Root(&'a str),
     /// Any other resource. Without its document, it inherits from a container.
+    ///
+    /// Never use this for a root container: its document is then written without the
+    /// check for `acl:Control`, and can leave a storage that nobody controls.
     Other,
 }
 
@@ -279,7 +282,8 @@ impl Effective {
     /// root container of the storage.
     ///
     /// The walk ignores the query and the fragment of `resource`, so the document of the
-    /// path controls every query on it.
+    /// path controls every query on it. For the query this is an assumption of this crate:
+    /// WAC states no rule for it.
     ///
     /// `fetch` receives the URL of a resource or container, not of its document. It
     /// reads the `acl` link of that URL and returns the document, or `None` only if
