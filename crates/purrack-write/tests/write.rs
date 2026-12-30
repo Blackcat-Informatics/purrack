@@ -3,10 +3,15 @@
 
 //! Requests to a pod, built from synthetic inputs and checked before any is sent.
 
+use purrack_write::loss::{
+    SOLID_PATCH, SOURCE, TRIPLE_TERM_REFUSED, refusal_ledger, solid_profile,
+};
 use purrack_write::{
     Method, Outcome, Patch, PatchError, RequestError, Section, Term, Triple, check_graph,
-    choose_patch_format, create, create_container, delete, patch_request, replace,
+    choose_patch_format, create, create_container, create_in_container, delete, patch_request,
+    replace,
 };
+use purrdf_core::loss::{LossProfile, check_ledger_sound_in};
 
 const TARGET: &str = "https://pod.test/cat/notes/a";
 
@@ -81,7 +86,7 @@ fn two_invalid_patches_are_refused_and_the_valid_neighbour_is_sent() {
         iri("https://terms.test/o"),
     ));
     assert_eq!(
-        patch_request(TARGET, None, &blank),
+        patch_request(TARGET, None, &blank, "text/n3"),
         Err(RequestError::Patch(PatchError::BlankNode {
             section: Section::Inserts,
             label: "x".to_owned(),
@@ -95,13 +100,13 @@ fn two_invalid_patches_are_refused_and_the_valid_neighbour_is_sent() {
         Term::Variable("free".into()),
     ));
     assert_eq!(
-        patch_request(TARGET, None, &unbound),
+        patch_request(TARGET, None, &unbound, "text/n3"),
         Err(RequestError::Patch(PatchError::UnboundVariable {
             name: "free".to_owned(),
         }))
     );
 
-    let sent = patch_request(TARGET, Some("\"v1\""), &valid()).expect("the valid patch");
+    let sent = patch_request(TARGET, Some("\"v1\""), &valid(), "text/n3").expect("the valid patch");
     assert_eq!(sent.method, Method::Patch);
     assert!(
         sent.headers
@@ -223,4 +228,166 @@ fn the_patch_format_is_taken_from_the_servers_accept_patch_field() {
         choose_patch_format("application/sparql-update"),
         Err(RequestError::PatchFormat { .. })
     ));
+}
+
+#[test]
+fn a_triple_term_refusal_is_a_loss_that_only_the_extended_profile_accepts() {
+    let profile = solid_profile().expect("the Solid pair extends the builtin profile");
+    let ledger = refusal_ledger(&PatchError::TripleTerm).expect("a triple term is a loss");
+    assert!(check_ledger_sound_in(&profile, &ledger, SOURCE, SOLID_PATCH).is_ok());
+    assert!(
+        check_ledger_sound_in(&LossProfile::builtin(), &ledger, SOURCE, SOLID_PATCH).is_err(),
+        "the builtin profile does not register the Solid pair"
+    );
+    assert!(
+        ledger
+            .render_json_in(&profile)
+            .contains(TRIPLE_TERM_REFUSED),
+        "the rendered loss names its code"
+    );
+    assert!(
+        profile
+            .codes_for("turtle", "jsonld")
+            .any(|code| code == "rdf12-star-jsonld-rejected"),
+        "the builtin Turtle pair keeps its code"
+    );
+    assert!(
+        refusal_ledger(&PatchError::BlankNode {
+            section: Section::Inserts,
+            label: "b".to_owned(),
+        })
+        .is_none(),
+        "a syntax refusal records no loss"
+    );
+}
+
+#[test]
+fn a_reifier_with_a_triple_term_is_refused_and_its_neighbour_without_one_is_written() {
+    let rdf_reifies = "http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies";
+    let statement = triple(
+        iri("https://a.test/s"),
+        "https://a.test/p",
+        iri("https://a.test/o"),
+    );
+    let reifier = triple(
+        iri("https://a.test/r"),
+        rdf_reifies,
+        Term::Triple(Box::new(statement)),
+    );
+    let neighbour = triple(
+        iri("https://a.test/r"),
+        rdf_reifies,
+        iri("https://a.test/o2"),
+    );
+    assert_eq!(
+        check_graph(std::slice::from_ref(&reifier)),
+        Err(PatchError::TripleTerm)
+    );
+    assert_eq!(check_graph(std::slice::from_ref(&neighbour)), Ok(()));
+
+    let mut refused = valid();
+    refused.inserts.push(reifier);
+    let error = refused
+        .to_n3()
+        .expect_err("a patch with a reifier's triple term is refused");
+    assert_eq!(error, PatchError::TripleTerm);
+    assert!(refusal_ledger(&error).is_some());
+
+    let mut permitted = valid();
+    permitted.inserts.push(neighbour);
+    assert!(permitted.to_n3().is_ok(), "the neighbour is written");
+}
+
+#[test]
+fn a_patch_subject_that_n3_cannot_name_is_refused_before_anything_is_written() {
+    let mut literal = valid();
+    literal.subject = Term::Literal("\"patch\"".to_owned());
+    assert_eq!(
+        literal.to_n3(),
+        Err(PatchError::Subject { kind: "a literal" })
+    );
+
+    let mut variable = valid();
+    variable.subject = Term::Variable("p".to_owned());
+    assert_eq!(
+        variable.to_n3(),
+        Err(PatchError::Subject { kind: "a variable" })
+    );
+
+    let mut nested = valid();
+    nested.subject = Term::Triple(Box::new(triple(
+        iri(TARGET),
+        "https://terms.test/p",
+        iri("https://a.test/o"),
+    )));
+    let error = nested
+        .to_n3()
+        .expect_err("a triple-term subject is refused");
+    assert_eq!(error, PatchError::TripleTerm);
+    assert!(
+        refusal_ledger(&error).is_some(),
+        "a triple-term subject is recorded as a loss"
+    );
+}
+
+#[test]
+fn a_resource_is_created_by_post_in_a_container_and_the_recorded_exchange_is_the_one_sent() {
+    let container = "https://pod.test/cat/notes/";
+    let body = b"<#a> <https://a.test/p> <https://a.test/o>.".to_vec();
+    let sent = create_in_container(container, "text/turtle", body.clone()).expect("a POST");
+    assert_eq!(sent.method.as_str(), "POST");
+    assert_eq!(sent.target, container);
+    assert_eq!(
+        sent.headers,
+        vec![("content-type".to_owned(), "text/turtle".to_owned())]
+    );
+    assert_eq!(sent.body, Some(body));
+    assert_eq!(Outcome::from_status(201), Outcome::Written);
+    assert!(matches!(
+        create_in_container("https://pod.test/cat/notes", "text/turtle", Vec::new()),
+        Err(RequestError::ContainerPath { .. })
+    ));
+}
+
+#[test]
+fn the_patch_format_comes_from_accept_patch_and_a_refused_patch_carries_its_loss() {
+    let sent = patch_request(TARGET, None, &valid(), "text/turtle, text/n3;q=0.5")
+        .expect("the server accepts N3 Patch");
+    assert_eq!(
+        sent.headers.first(),
+        Some(&("content-type".to_owned(), "text/n3".to_owned()))
+    );
+    assert!(matches!(
+        patch_request(TARGET, None, &valid(), "text/turtle"),
+        Err(RequestError::PatchFormat { .. })
+    ));
+    assert!(
+        matches!(
+            patch_request(TARGET, None, &valid(), "text/n3;q=0"),
+            Err(RequestError::PatchFormat { .. })
+        ),
+        "a zero quality refuses the format"
+    );
+
+    let mut refused = valid();
+    refused.inserts.push(triple(
+        iri(TARGET),
+        "https://terms.test/p",
+        Term::Triple(Box::new(triple(
+            iri(TARGET),
+            "https://terms.test/q",
+            iri("https://a.test/o"),
+        ))),
+    ));
+    let error =
+        patch_request(TARGET, None, &refused, "text/n3").expect_err("a triple term is refused");
+    let ledger = error.loss().expect("the refusal is a loss");
+    let profile = solid_profile().expect("the Solid pair extends the builtin profile");
+    assert!(check_ledger_sound_in(&profile, &ledger, SOURCE, SOLID_PATCH).is_ok());
+    assert!(
+        ledger
+            .render_json_in(&profile)
+            .contains(TRIPLE_TERM_REFUSED),
+        "the loss reaches the caller with its code"
+    );
 }

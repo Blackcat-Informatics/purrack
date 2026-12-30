@@ -5,6 +5,9 @@
 
 use core::fmt;
 
+use purrdf_core::loss::LossLedger;
+
+use crate::loss::refusal_ledger;
 use crate::patch::{Patch, PatchError};
 
 /// The method of a request.
@@ -111,6 +114,23 @@ impl From<PatchError> for RequestError {
     }
 }
 
+impl RequestError {
+    /// The loss of a refused request, as a ledger of the pair from the RDF 1.2 dataset to the
+    /// Solid N3 Patch target, or `None` when the refusal is not a loss.
+    ///
+    /// The ledger is checked by [`crate::loss::solid_profile`], which registers its code.
+    #[must_use]
+    pub fn loss(&self) -> Option<LossLedger> {
+        match self {
+            Self::Patch(error) => refusal_ledger(error),
+            Self::MediaType { .. }
+            | Self::EntityTag { .. }
+            | Self::ContainerPath { .. }
+            | Self::PatchFormat { .. } => None,
+        }
+    }
+}
+
 /// The media type must be a `type/subtype` pair of tokens with no parameter.
 fn check_media_type(value: &str) -> Result<(), RequestError> {
     let token = |text: &str| {
@@ -206,6 +226,25 @@ pub fn create_container(target: &str) -> Result<WriteRequest, RequestError> {
     })
 }
 
+/// Create a resource in a container with `POST`, so that the server names it. The body is
+/// sent with its media type.
+///
+/// # Errors
+/// [`RequestError::ContainerPath`] if `container` does not end in a slash, and
+/// [`RequestError::MediaType`] if `content_type` is not a media type.
+pub fn create_in_container(
+    container: &str,
+    content_type: &str,
+    body: Vec<u8>,
+) -> Result<WriteRequest, RequestError> {
+    if !container.ends_with('/') {
+        return Err(RequestError::ContainerPath {
+            target: container.to_owned(),
+        });
+    }
+    with_body(Method::Post, container, Vec::new(), content_type, body)
+}
+
 /// Delete a resource, guarded by its strong entity tag if one is given.
 ///
 /// # Errors
@@ -226,36 +265,60 @@ pub fn delete(target: &str, etag: Option<&str>) -> Result<WriteRequest, RequestE
 
 /// Send an N3 Patch to a resource, guarded by its strong entity tag if one is given.
 ///
-/// The patch is checked, and written in N3, before the request exists.
+/// The format is chosen from the server's `Accept-Patch` field by [`choose_patch_format`], and
+/// its media type is the `Content-Type`. The patch is checked, and written in N3, before the
+/// request exists.
 ///
 /// # Errors
-/// [`RequestError::Patch`] for a refused patch, and [`RequestError::EntityTag`] for a weak or
-/// unquoted tag.
+/// [`RequestError::PatchFormat`] if the field names no N3 Patch, [`RequestError::Patch`] for
+/// a refused patch, and [`RequestError::EntityTag`] for a weak or unquoted tag.
 pub fn patch_request(
     target: &str,
     etag: Option<&str>,
     patch: &Patch,
+    accept_patch: &str,
 ) -> Result<WriteRequest, RequestError> {
+    let content_type = choose_patch_format(accept_patch)?;
     let body = patch.to_n3()?;
     let mut headers = Vec::new();
     if let Some(etag) = etag {
         check_entity_tag(etag)?;
         headers.push(("if-match".to_owned(), etag.to_owned()));
     }
-    with_body(Method::Patch, target, headers, "text/n3", body.into_bytes())
+    with_body(
+        Method::Patch,
+        target,
+        headers,
+        content_type,
+        body.into_bytes(),
+    )
+}
+
+/// Whether a media-type parameter is a quality of zero, which refuses the type. Any spelling of
+/// zero counts (`0`, `0.0`, `0.000`), and a parameter that is not `q` does not.
+fn is_zero_quality(parameter: &str) -> bool {
+    let Some((name, value)) = parameter.split_once('=') else {
+        return false;
+    };
+    let value = value.trim();
+    name.trim().eq_ignore_ascii_case("q")
+        && value.starts_with('0')
+        && value.chars().all(|c| c == '0' || c == '.')
 }
 
 /// The patch format to send, chosen from a server's `Accept-Patch` field.
 ///
 /// The field lists media types separated by commas, each with optional parameters. The crate
-/// writes N3 Patch only, so the field must name `text/n3`.
+/// writes N3 Patch only, so the field must name `text/n3` with a quality above zero: a
+/// `q=0` parameter says the server does not accept that type.
 ///
 /// # Errors
-/// [`RequestError::PatchFormat`] if the field does not name `text/n3`.
+/// [`RequestError::PatchFormat`] if the field does not name `text/n3` at a quality above zero.
 pub fn choose_patch_format(accept_patch: &str) -> Result<&'static str, RequestError> {
     let names_n3 = accept_patch.split(',').any(|media| {
-        let kind = media.split(';').next().map_or("", str::trim);
-        kind.eq_ignore_ascii_case("text/n3")
+        let mut parts = media.split(';');
+        let kind = parts.next().map_or("", str::trim);
+        kind.eq_ignore_ascii_case("text/n3") && !parts.any(is_zero_quality)
     });
     if names_n3 {
         Ok("text/n3")

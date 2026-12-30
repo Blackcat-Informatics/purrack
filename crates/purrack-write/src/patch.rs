@@ -73,6 +73,12 @@ pub enum PatchError {
     },
     /// A triple term, which N3 Patch cannot represent without losing it.
     TripleTerm,
+    /// The patch subject is a literal or a variable, which N3 Patch cannot name. The kind is
+    /// `"a literal"` or `"a variable"`.
+    Subject {
+        /// The kind of the term that was given as the subject.
+        kind: &'static str,
+    },
 }
 
 impl fmt::Display for PatchError {
@@ -89,6 +95,9 @@ impl fmt::Display for PatchError {
             }
             Self::Iri { iri } => write!(f, "the IRI {iri:?} cannot be written in N3"),
             Self::TripleTerm => f.write_str("a triple term cannot be written as N3 Patch"),
+            Self::Subject { kind } => {
+                write!(f, "the patch subject is {kind}, which N3 Patch cannot name")
+            }
         }
     }
 }
@@ -133,6 +142,7 @@ impl Patch {
     /// # Errors
     /// The first [`PatchError`] that a triple of the patch raises.
     pub fn check(&self) -> Result<(), PatchError> {
+        check_subject(&self.subject)?;
         let all = self
             .conditions
             .iter()
@@ -187,7 +197,7 @@ impl Patch {
             .collect();
         let head = format!(
             "{} a solid:InsertDeletePatch",
-            n3_term(&self.subject, &prefixes)
+            n3_term(&self.subject, &prefixes)?
         );
         let sections = [
             ("where", &self.conditions),
@@ -203,17 +213,15 @@ impl Patch {
             .map(|(name, _)| "solid:".len() + name.len())
             .max()
             .unwrap_or_default();
-        let section_lines: Vec<String> = present
-            .iter()
-            .map(|(name, triples)| {
-                let body: Vec<String> = triples
-                    .iter()
-                    .map(|triple| n3_triple(triple, &prefixes))
-                    .collect();
-                let label = format!("solid:{name}");
-                format!("  {label:<width$} {{ {} }}", body.join(" "))
-            })
-            .collect();
+        let mut section_lines: Vec<String> = Vec::with_capacity(present.len());
+        for (name, triples) in &present {
+            let body = triples
+                .iter()
+                .map(|triple| n3_triple(triple, &prefixes))
+                .collect::<Result<Vec<String>, PatchError>>()?;
+            let label = format!("solid:{name}");
+            section_lines.push(format!("  {label:<width$} {{ {} }}", body.join(" ")));
+        }
         // The prefix lines, one blank line, the subject, then each section after `;`.
         let mut out = prefix_lines.join("\n");
         out.push_str("\n\n");
@@ -229,8 +237,8 @@ impl Patch {
 
 /// Check a graph before it is written in a representation that cannot hold a triple term.
 ///
-/// The representations are Turtle, JSON-LD and N3 Patch. A graph with a triple term in any
-/// of its triples is refused for each of them, and the caller is told the loss.
+/// A graph with a triple term in any of its triples is refused. The loss of a refused N3
+/// Patch is recorded by [`crate::loss::refusal_ledger`]; this function records none.
 ///
 /// # Errors
 /// [`PatchError::TripleTerm`] if a triple has a triple term, and [`PatchError::Iri`] for an
@@ -240,6 +248,18 @@ pub fn check_graph(triples: &[Triple]) -> Result<(), PatchError> {
         check_terms(triple)?;
     }
     Ok(())
+}
+
+/// The patch subject names the patch resource: an IRI or a blank node. A literal or a variable
+/// cannot be named, and a triple term is the loss of a refused patch.
+fn check_subject(subject: &Term) -> Result<(), PatchError> {
+    match subject {
+        Term::Iri(iri) if !iri_is_writable(iri) => Err(PatchError::Iri { iri: iri.clone() }),
+        Term::Iri(_) | Term::Blank(_) => Ok(()),
+        Term::Triple(_) => Err(PatchError::TripleTerm),
+        Term::Literal(_) => Err(PatchError::Subject { kind: "a literal" }),
+        Term::Variable(_) => Err(PatchError::Subject { kind: "a variable" }),
+    }
 }
 
 fn check_terms(triple: &Triple) -> Result<(), PatchError> {
@@ -285,23 +305,24 @@ fn terms(triple: &Triple) -> impl Iterator<Item = &Term> {
     [&triple.subject, &triple.predicate, &triple.object].into_iter()
 }
 
-fn n3_triple(triple: &Triple, prefixes: &[(&str, &str)]) -> String {
-    format!(
+fn n3_triple(triple: &Triple, prefixes: &[(&str, &str)]) -> Result<String, PatchError> {
+    Ok(format!(
         "{} {} {}.",
-        n3_term(&triple.subject, prefixes),
-        n3_term(&triple.predicate, prefixes),
-        n3_term(&triple.object, prefixes)
-    )
+        n3_term(&triple.subject, prefixes)?,
+        n3_term(&triple.predicate, prefixes)?,
+        n3_term(&triple.object, prefixes)?
+    ))
 }
 
-fn n3_term(term: &Term, prefixes: &[(&str, &str)]) -> String {
+/// The N3 text of one term. A triple term has no N3 Patch form, so it is an error here rather
+/// than an empty token.
+fn n3_term(term: &Term, prefixes: &[(&str, &str)]) -> Result<String, PatchError> {
     match term {
-        Term::Iri(iri) => prefixed(iri, prefixes).unwrap_or_else(|| format!("<{iri}>")),
-        Term::Literal(literal) => literal.clone(),
-        Term::Blank(label) => format!("_:{label}"),
-        Term::Variable(name) => format!("?{name}"),
-        // Refused by `check` before any term is written.
-        Term::Triple(_) => String::new(),
+        Term::Iri(iri) => Ok(prefixed(iri, prefixes).unwrap_or_else(|| format!("<{iri}>"))),
+        Term::Literal(literal) => Ok(literal.clone()),
+        Term::Blank(label) => Ok(format!("_:{label}")),
+        Term::Variable(name) => Ok(format!("?{name}")),
+        Term::Triple(_) => Err(PatchError::TripleTerm),
     }
 }
 

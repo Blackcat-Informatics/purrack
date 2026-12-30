@@ -3,11 +3,12 @@
 
 #![doc = include_str!("../README.md")]
 
+pub mod loss;
 mod patch;
 mod request;
 
 pub use patch::{Patch, PatchError, Section, Term, Triple, check_graph};
 pub use request::{
     Method, Outcome, RequestError, WriteRequest, choose_patch_format, create, create_container,
-    delete, patch_request, replace,
+    create_in_container, delete, patch_request, replace,
 };

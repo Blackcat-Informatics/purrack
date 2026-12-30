@@ -58,6 +58,9 @@ dependencies = [
 [[package]]
 name = "purrack-write"
 version = "0.1.0"
+dependencies = [
+ "purrdf-core",
+]
 
 [[package]]
 name = "purrdf-aes"
