@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- Add `purrack-acl`: Solid access control documents in WAC and ACP, the search
+  for the document that controls a resource, and the local evaluation of both.
 - Add `purrack-repo`: the Merkle Search Tree of the AT Protocol, version 3
   commits, CAR files of whole repositories, slices whose changes are verified,
   proofs of a record or its absence, and the storage of the blocks in GTS files.
