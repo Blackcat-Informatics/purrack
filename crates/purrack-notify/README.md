@@ -28,14 +28,14 @@ the events of the channel. The host supplies a [`Connector`], which opens a WebS
 | Subject | Rule |
 | --- | --- |
 | Channel types | `WebSocketChannel2023` alone. Any other type is refused, and the host is not asked. A `WebhookChannel2023` needs no seam: the server sends each message to a listener that the caller owns, and the caller gives the body to [`decode`] |
-| Address | `receiveFrom` must be a `wss` URL without userinfo and fragment. An error does not repeat it, because the URL alone can give access to the channel |
+| Address | `receiveFrom` must be a `wss` URL with a host, and without userinfo, fragment or space. The crate does not check the port or an IP literal, so the host refuses those. An error does not repeat the URL, because the URL alone can give access to the channel |
 | Host | It completes the handshake, answers pings, and bounds the time of each wait and the length of a message. A host without a clock refuses with [`Unconnected::NoClock`] |
 | Refusal | A handshake that fails is a typed error. The crate does not try again |
 | Message that does not decode | It is one error in the sequence, and the messages after it are read |
 | Regular close | The sequence ends |
 | Failure | The last item is [`ReceiveError::Connection`]. The events before it stand, and later ones can be lost |
 | Reconnection | The host or the caller decides on it. The crate has no clock for a delay, and an ended channel can need a new subscription |
-| Authentication | The crate adds no credentials to the handshake. The address that a subscription returns is the only one it uses |
+| Authentication | The crate adds no credentials to the handshake. [`Channel::connect`] accepts any channel, including one from [`Description::channels`], which may need an authorization that the crate does not add |
 
 ## Documents
 
@@ -50,8 +50,10 @@ repeats a member.
 
 The rules come from the
 [Solid Notifications Protocol](https://solidproject.org/TR/notifications-protocol), §§2 and 3.
-The documents of the channel types are separate. The deployed server decides which types it
-offers, so the crate takes them from its caller. Only the connection of a channel depends on its type.
+The documents of the channel types are separate. The type `WebSocketChannel2023` is defined by
+[the WebSocket channel document](https://solid.github.io/notifications/websocket-channel-2023),
+Editor's Draft of 27 December 2022, and the connection of [`Channel::connect`] follows it. The
+deployed server decides which types it offers, so the crate takes them from its caller.
 
 The JSON reader and writer are `purrdf_lex::json`. The tests use synthetic documents. A test
 of [`purrack-solid`](../purrack-solid) reads a recording of Community Solid Server 7.3.1.

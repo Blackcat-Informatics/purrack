@@ -5,7 +5,9 @@
 
 use std::cell::RefCell;
 
-use purrack_notify::{Connection, Connector, Features, Kind, SubscriptionRequest, Unconnected};
+use purrack_notify::{
+    Connection, Connector, DecodeError, Features, Kind, SubscriptionRequest, Unconnected,
+};
 use purrack_solid::{Client, ReadError};
 use purrack_testkit::Replay;
 
@@ -215,5 +217,26 @@ fn a_description_in_expanded_json_ld_gives_its_channels_and_needs_the_type_of_a_
 
         let untyped = client.notification_descriptions("https://pod.test/untyped");
         assert!(matches!(untyped, Err(ReadError::Notification { .. })));
+    });
+}
+
+#[test]
+fn a_description_with_a_fault_is_refused_and_one_in_another_context_is_passed_over() {
+    with(include_str!("pod/notify-variants.json"), |client| {
+        let read =
+            |name: &str| client.notification_descriptions(&format!("https://pod.test/p_{name}"));
+        // A service that is not an IRI, or a blank node where an identifier is needed.
+        assert!(matches!(read("badid"), Err(ReadError::Document { .. })));
+        assert!(matches!(read("numid"), Err(ReadError::Document { .. })));
+        assert!(matches!(
+            read("blankservice"),
+            Err(ReadError::Notification { error, .. }) if *error == DecodeError::Missing { field: "id" }
+        ));
+        assert!(matches!(
+            read("badtype"),
+            Err(ReadError::Notification { .. })
+        ));
+        // Turtle about another subject uses no term of the protocol, so it is passed over.
+        assert_eq!(read("plain").expect("passed over"), []);
     });
 }

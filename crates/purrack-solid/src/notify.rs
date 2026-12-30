@@ -67,13 +67,15 @@ impl<E: HttpExchange> Client<E> {
         let text = json_ld_text(&response)?;
         match read_description(text) {
             Ok(description) => Ok(vec![description]),
-            // A document that needs an unknown context does not parse as RDF either.
-            Err(DecodeError::UnknownContext) => match response.dataset() {
-                Ok(dataset) => {
-                    descriptions(&dataset).map_err(|error| notification(&response, error))
+            // A document in another context is a description only if it uses the terms of the
+            // protocol. Such a document is read as RDF, and each fault is reported.
+            Err(DecodeError::UnknownContext) => {
+                if !text.contains(NAMESPACE) {
+                    return Ok(Vec::new());
                 }
-                Err(_) => Ok(Vec::new()),
-            },
+                let dataset = response.dataset()?;
+                descriptions(&dataset).map_err(|error| notification(&response, error))
+            }
             Err(error) => Err(notification(&response, error)),
         }
     }
@@ -165,26 +167,34 @@ fn notification(response: &Resource, error: DecodeError) -> ReadError {
 }
 
 /// Read the notification descriptions in the default graph of `dataset`: each subject with a
-/// `notify:subscription` or a `notify:channel`.
+/// `notify:subscription` or a `notify:channel`. A blank node in that place has no identifier,
+/// and a value that is not an IRI is refused.
 fn descriptions(dataset: &RdfDataset) -> Result<Vec<Description>, DecodeError> {
     let mut subjects: Vec<&str> = Vec::new();
     for quad in dataset.quad_refs().filter(|quad| quad.g.is_none()) {
-        if let (TermRef::Iri(subject), TermRef::Iri(predicate)) = (quad.s, quad.p)
-            && matches!(notify_term(predicate), Some("subscription" | "channel"))
-            && !subjects.contains(&subject)
-        {
-            subjects.push(subject);
+        let TermRef::Iri(predicate) = quad.p else {
+            continue;
+        };
+        if !matches!(notify_term(predicate), Some("subscription" | "channel")) {
+            continue;
+        }
+        match quad.s {
+            TermRef::Iri(subject) if !subjects.contains(&subject) => subjects.push(subject),
+            TermRef::Iri(_) => {}
+            _ => return Err(DecodeError::Missing { field: "id" }),
         }
     }
     subjects.sort_unstable();
     let description = |subject: &str| {
         let node = Node { dataset, subject };
+        node.check_values("subscription")?;
+        node.check_values("channel")?;
         Ok(Description {
             id: subject.to_owned(),
             services: node.each("subscription", |service| {
                 Ok(Service {
                     id: service.subject.to_owned(),
-                    channel_type: short_name(&service.one("channelType")?).to_owned(),
+                    channel_type: short_name(&service.iri("channelType")?).to_owned(),
                     features: service.names("feature"),
                 })
             })?,
@@ -240,6 +250,43 @@ impl<'a> Node<'a> {
         found
     }
 
+    /// Refuse a value of `term` that is not an IRI: a blank node is a service or channel
+    /// without an identifier, and a literal is not a resource.
+    fn check_values(self, term: &str) -> Result<(), DecodeError> {
+        self.check_objects(|predicate| notify_term(predicate) == Some(term))
+    }
+
+    fn check_objects(self, matches: impl Fn(&str) -> bool) -> Result<(), DecodeError> {
+        let quads = self.dataset.quad_refs().filter(|quad| quad.g.is_none());
+        for quad in quads {
+            let (TermRef::Iri(subject), TermRef::Iri(predicate)) = (quad.s, quad.p) else {
+                continue;
+            };
+            if subject != self.subject || !matches(predicate) {
+                continue;
+            }
+            match quad.o {
+                TermRef::Iri(_) => {}
+                TermRef::Blank { .. } => return Err(DecodeError::Missing { field: "id" }),
+                _ => {
+                    return Err(DecodeError::NotText {
+                        field: "subscription",
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The one IRI that `term` gives, which is refused if it is a literal or a blank node.
+    fn iri(self, term: &'static str) -> Result<String, DecodeError> {
+        self.check_values(term)?;
+        self.values(term)
+            .first()
+            .map(|value| (*value).to_owned())
+            .ok_or(DecodeError::Missing { field: term })
+    }
+
     fn values(self, term: &str) -> Vec<&'a str> {
         self.objects(|predicate| notify_term(predicate) == Some(term))
     }
@@ -276,14 +323,11 @@ impl<'a> Node<'a> {
         }
     }
 
-    fn one(self, field: &'static str) -> Result<String, DecodeError> {
-        self.optional(field)?.ok_or(DecodeError::Missing { field })
-    }
-
     /// The one type of a channel. Types outside the namespace of the protocol do not count,
     /// unless no other is there.
     fn channel_type(self) -> Result<String, DecodeError> {
         let field = "type";
+        self.check_objects(|predicate| predicate == rdf::TYPE)?;
         let types = self.objects(|predicate| predicate == rdf::TYPE);
         let known: Vec<_> = types.iter().filter_map(|name| notify_term(name)).collect();
         match (&known[..], &types[..]) {
