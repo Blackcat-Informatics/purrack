@@ -26,6 +26,8 @@ pub const MAX_METADATA_BYTES: usize = 256 * 1024;
 /// and the members of the objects that it searches.
 const MAX_WORK: usize = 16 * 1024 * 1024;
 
+const INTEGRITY: &str = "vct#integrity";
+
 /// Why a credential has no usable type, or breaks the rules of its type.
 ///
 /// A number that belongs to a document counts from the type of the credential up. One that
@@ -141,11 +143,22 @@ pub struct ClaimMetadata {
 }
 
 /// The rules of a type, together with those of every type that it extends.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TypeMetadata {
     types: Vec<String>,
+    /// The document of the first type, to check what another credential says about it.
+    document: Vec<u8>,
     display: Option<Value>,
     claims: Vec<ClaimMetadata>,
+}
+
+/// Shows the types alone.
+impl fmt::Debug for TypeMetadata {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TypeMetadata")
+            .field("types", &self.types)
+            .finish_non_exhaustive()
+    }
 }
 
 impl TypeMetadata {
@@ -163,10 +176,10 @@ impl TypeMetadata {
         mut fetch: impl FnMut(&str) -> Option<Vec<u8>>,
     ) -> Result<Self, TypeError> {
         let mut name = types_of(claims)?.swap_remove(0).to_owned();
-        let integrity = "vct#integrity";
-        let mut expected = text(claims, integrity).map_err(|_wrong| TypeError::Claim(integrity))?;
+        let mut expected = text(claims, INTEGRITY).map_err(|()| TypeError::Claim(INTEGRITY))?;
         let mut types: Vec<String> = Vec::new();
         let mut documents = Vec::new();
+        let mut first = None;
         loop {
             let index = types.len();
             if types.contains(&name) {
@@ -191,6 +204,7 @@ impl TypeMetadata {
             let parent = text(&document, "extends").map_err(|_wrong| wrong)?;
             expected = text(&document, "extends#integrity").map_err(|_wrong| wrong)?;
             documents.push(document);
+            first.get_or_insert(bytes);
             match parent {
                 Some(parent) => name = parent,
                 None => break,
@@ -205,6 +219,7 @@ impl TypeMetadata {
         }
         Ok(Self {
             types,
+            document: first.unwrap_or_default(),
             display,
             claims: rules.claims,
         })
@@ -234,6 +249,9 @@ impl TypeMetadata {
     /// Check a credential that came from its issuer, as its holder. The holder has every
     /// disclosure, so a mandatory claim that it does not see is absent.
     ///
+    /// The credential must have the type that this metadata was read for. The number in
+    /// [`TypeError::OtherType`] and [`TypeError::Integrity`] is then 0.
+    ///
     /// # Errors
     /// [`TypeError`] for the first claim that breaks a rule. The credential is then refused.
     pub fn check_credential(&self, credential: &Credential) -> Result<(), TypeError> {
@@ -241,7 +259,8 @@ impl TypeMetadata {
     }
 
     /// Check the claims that a verifier sees. A mandatory claim that the holder keeps hidden
-    /// is no fault, so its absence counts only if nothing is hidden beside it.
+    /// is no fault, so its absence counts only if nothing is hidden beside it, or if the holder
+    /// must not be able to hide it.
     ///
     /// # Errors
     /// As for [`check_credential`](Self::check_credential).
@@ -251,11 +270,20 @@ impl TypeMetadata {
     }
 
     fn check(&self, claims: &Value, shape: &Shape, complete: bool) -> Result<(), TypeError> {
+        let root = claims.as_object().ok_or(TypeError::NoType)?;
+        if types_of(root)?.first().copied() != self.types.first().map(String::as_str) {
+            return Err(TypeError::OtherType(0));
+        }
+        let expected = text(root, INTEGRITY).map_err(|()| TypeError::Claim(INTEGRITY))?;
+        if expected.is_some_and(|expected| !has_integrity(&self.document, &expected)) {
+            return Err(TypeError::Integrity(0));
+        }
         let mut work = MAX_WORK;
         for (index, claim) in self.claims.iter().enumerate() {
             let mut selected = vec![Element::Shown(claims, String::new())];
             let mut absent = false;
-            for step in &claim.path {
+            for (place, step) in claim.path.iter().enumerate() {
+                let is_last = place + 1 == claim.path.len();
                 let mut next = Vec::new();
                 for element in selected {
                     let Element::Shown(value, path) = element else {
@@ -268,8 +296,11 @@ impl TypeMetadata {
                             // The lookup can pass every member.
                             spend(&mut work, object.len())?;
                             let found = object.get(name);
-                            absent |=
-                                found.is_none() && (complete || !shape.closed.contains(&path));
+                            // One that nobody may hide is not hidden, so the issuer broke a rule.
+                            let is_excused = !complete
+                                && shape.closed.contains(&path)
+                                && !(is_last && claim.hiding == Hiding::Never);
+                            absent |= found.is_none() && !is_excused;
                             found.map(|value| Element::below(value, &path, name))
                         }
                         PathStep::Index(at) => {

@@ -18,5 +18,8 @@ purrdf-lex.workspace = true
 thin-rust-base64.workspace = true
 thin-rust-sha2.workspace = true
 
+[dev-dependencies]
+thin-rust-ed25519.workspace = true
+
 [lints]
 workspace = true

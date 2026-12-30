@@ -20,7 +20,7 @@ use purrack_sdjwt::{
     MAX_TEXT_BYTES, MAX_TYPES, PathStep, Policy, SdJwt, SdJwtError, SignError, SigningKey,
     TypeError, TypeMetadata, types_of,
 };
-use purrdf_lex::json::{Object, Value};
+use purrdf_lex::json::{self, Object, Value};
 use thin_rust_sha2::Sha256;
 
 const SHOP: &str = "https://shop.test";
@@ -517,7 +517,7 @@ fn no_debug_output_shows_a_claim() {
     let text = issued.to_text();
     let hidden = text.split('~').nth(1).unwrap();
     for secret in ["Ada", "Paris", "n-secret", hidden] {
-        assert!(!shown.contains(secret), "{secret} in {shown}");
+        assert!(!shown.contains(secret));
     }
 }
 
@@ -694,7 +694,10 @@ fn check(
     let document = format!(r#"{{"vct":"t","claims":[{rule}]}}"#);
     let rules = metadata(r#"{"vct":"t"}"#, &[("t", &document)]).unwrap();
     let policy = policy(ACCEPT);
-    let held = issue(claims, hideable).unwrap().accept(&policy).unwrap();
+    let mut claims = value(claims).as_object().unwrap().clone();
+    claims.push("vct", "t");
+    let claims = json::write_compact(&Value::Object(claims));
+    let held = issue(&claims, hideable).unwrap().accept(&policy).unwrap();
     let sent = held.present(shown).unwrap();
     let seen = SdJwt::parse(sent.as_str())
         .unwrap()
@@ -718,6 +721,17 @@ fn a_credential_keeps_the_rules_of_its_type() {
         (r#"{"path":["name"],"mandatory":true}"#, Ok(()), Ok(())),
         (r#"{"path":["age"],"mandatory":true}"#, missing, Ok(())),
         (r#"{"path":["age"]}"#, Ok(()), Ok(())),
+        // Left out or hidden, the issuer broke one of the two rules.
+        (
+            r#"{"path":["name"],"mandatory":true,"sd":"never"}"#,
+            hiding,
+            missing,
+        ),
+        (
+            r#"{"path":["age","year"],"mandatory":true,"sd":"never"}"#,
+            missing,
+            Ok(()),
+        ),
         // Nothing is hidden in this object, so both can tell.
         (
             r#"{"path":["open","b"],"mandatory":true}"#,
@@ -784,4 +798,123 @@ fn the_work_of_a_check_has_a_limit() {
         .collect();
     let limit = Err(TypeError::Limit);
     assert_eq!(check(&claims, &[], &[], &rules.join(",")), [limit; 2]);
+}
+
+#[test]
+fn metadata_checks_only_a_credential_of_its_type() {
+    let document = r#"{"vct":"a"}"#;
+    let rules = metadata(r#"{"vct":"a"}"#, &[("a", document)]).unwrap();
+    let policy = policy(ACCEPT);
+    let good = integrity("sha256", &Sha256::digest(document.as_bytes()));
+    let bad = integrity("sha256", &Sha256::digest(b"other"));
+    for (claims, expected) in [
+        (r#"{"vct":"a"}"#.to_owned(), Ok(())),
+        (format!(r#"{{"vct":"a","vct#integrity":"{good}"}}"#), Ok(())),
+        (
+            format!(r#"{{"vct":"a","vct#integrity":"{bad}"}}"#),
+            Err(TypeError::Integrity(0)),
+        ),
+        (r#"{"vct":"b"}"#.to_owned(), Err(TypeError::OtherType(0))),
+        // The first type decides which metadata counts.
+        (
+            r#"{"vct":"b","aka_vcts":["a"]}"#.to_owned(),
+            Err(TypeError::OtherType(0)),
+        ),
+        ("{}".to_owned(), Err(TypeError::NoType)),
+    ] {
+        let issued = issue(&claims, &[]).unwrap();
+        let seen = issued.verify(&policy, SHOP, KeyBinding::NotRequired);
+        assert_eq!(
+            rules.check_presentation(&seen.unwrap()),
+            expected,
+            "{claims}"
+        );
+        let held = issued.accept(&policy).unwrap();
+        assert_eq!(rules.check_credential(&held), expected, "{claims}");
+    }
+}
+
+#[test]
+fn a_holder_signs_only_for_a_key_that_the_verifier_sees() {
+    let hidden = encode(r#"["salt","cnf",{"kid":"holder"}]"#);
+    let payload = format!(r#"{{"_sd":["{}"]}}"#, digest(&hidden));
+    let issued = SdJwt::parse(&credential(&payload, &[&hidden])).unwrap();
+    let held = issued.accept(&policy(ACCEPT)).unwrap();
+    let challenge = Challenge {
+        audience: SHOP,
+        nonce: "n",
+        now: policy(ACCEPT).now,
+    };
+    let bind = |shown: &[&str]| {
+        let sent = held.present(shown).unwrap();
+        sent.bind(&challenge, &Key("holder")).map(|_| ())
+    };
+    assert_eq!(bind(&[]), Err(SdJwtError::Claim { name: "cnf" }));
+    assert_eq!(bind(&["/cnf"]), Ok(()));
+}
+
+/// A real key. The words of the other tests cannot show that the exact bytes are signed.
+struct Ed25519(thin_rust_ed25519::SigningKey);
+
+impl SigningKey for Ed25519 {
+    fn algorithm(&self) -> &'static str {
+        "Ed25519"
+    }
+
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, SignError> {
+        Ok(self.0.sign(message).to_bytes().to_vec())
+    }
+}
+
+#[test]
+fn real_signatures_of_an_issuer_and_a_holder_hold() {
+    let issuer = Ed25519(thin_rust_ed25519::SigningKey::from_bytes(&[1; 32]));
+    let holder = Ed25519(thin_rust_ed25519::SigningKey::from_bytes(&[2; 32]));
+    let signs = |key: &Ed25519, signed: &Jws<'_>| {
+        let signature =
+            thin_rust_ed25519::Signature::from_bytes(signed.signature().try_into().unwrap());
+        let public = key.0.verifying_key();
+        public.verify_strict(signed.message(), &signature).is_ok()
+    };
+    let is_issuer = |signed: &Jws<'_>| signs(&issuer, signed);
+    let policy = Policy {
+        algorithms: &["Ed25519"],
+        ..policy(&is_issuer)
+    };
+    let sealed = Issuance {
+        kind: "dc+sd-jwt",
+        header: Object::new(),
+        claims: value(PERSON).as_object().unwrap().clone(),
+        hideable: &["/name", "/home/town"],
+    }
+    .sign(&issuer, &Host(Cell::new(0)))
+    .unwrap();
+    let challenge = Challenge {
+        audience: SHOP,
+        nonce: "n",
+        now: policy.now,
+    };
+    let held = sealed.accept(&policy).unwrap();
+    let sent = held.present(&["/name"]).unwrap();
+    let sent = sent.bind(&challenge, &holder).unwrap();
+    let check = |text: &str, key: &Ed25519| {
+        let is_holder = |proof: &Jws<'_>, _: &Value| signs(key, proof);
+        let binding = KeyBinding::Required {
+            nonce: "n",
+            max_age: 60,
+            holder: &is_holder,
+        };
+        let seen = SdJwt::parse(text)?.verify(&policy, SHOP, binding)?;
+        Ok(seen.claims().contains_key("name"))
+    };
+    assert_eq!(check(&sent, &holder), Ok(true));
+    assert_eq!(check(&sent, &issuer), Err(SdJwtError::HolderSignature));
+    // Another payload under the same signature.
+    let (_, after) = sent.split_once('.').unwrap();
+    let (payload, _) = after.split_once('.').unwrap();
+    let other = encode(&decode(payload).replace("issuer.test", "forger.test"));
+    assert_eq!(
+        check(&sent.replacen(payload, &other, 1), &holder),
+        Err(SdJwtError::IssuerSignature)
+    );
 }

@@ -11,7 +11,9 @@
   signatures. A holder and a verifier check a credential against the metadata of
   its type, by draft 28 of SD-JWT VC.
 - Add `purrack-attestation`: person identification data of the EUDI Wallet as
-  SD-JWT credentials, by PID Rulebook 1.7, and the kinds of attestations.
+  SD-JWT credentials, by Implementing Regulation (EU) 2024/2977 and PID Rulebook
+  1.7, and the kinds of attestations by ETSI TS 119 472-1. A check of its own
+  covers the rules that the errata of the Commission withdraw.
 - Add `purrack-solid`: a Solid client that reads a WebID profile, its storage,
   containers, type indexes, the field `WAC-Allow` and the access control document
   that a resource's `acl` link names, and the walk to the WAC document that

@@ -108,7 +108,10 @@ impl Issuance<'_> {
         let mut text = sign(header, &claims, key)?;
         // What a verifier does with the result is done here once, before anyone relies on it.
         let signed = Jws::read(&text, &[key.algorithm()])?;
-        process(signed.into_claims(), disclosures.iter().map(String::as_str))?;
+        process(
+            signed.into_parts().1,
+            disclosures.iter().map(String::as_str),
+        )?;
         text.push('~');
         for disclosure in &disclosures {
             text.push_str(disclosure);

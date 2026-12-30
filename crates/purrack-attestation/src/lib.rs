@@ -6,5 +6,7 @@
 mod attestation;
 mod pid;
 
-pub use attestation::{Attestation, AttestationError, Kind};
-pub use pid::{PID_TYPE, Picture, PictureRule, Pid, PidText, Sex, check_issued};
+pub use attestation::{
+    Attestation, AttestationError, Kind, check_credential, check_issuance, check_published_text,
+};
+pub use pid::{PID_TYPE, Picture, Pid, PidText, Sex, check_picture};

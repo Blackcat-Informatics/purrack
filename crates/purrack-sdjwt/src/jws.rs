@@ -86,8 +86,9 @@ impl<'a> Jws<'a> {
         self.header.get(name).and_then(Value::as_str)
     }
 
-    pub(crate) fn into_claims(self) -> Object {
-        self.claims
+    /// The header and the claims.
+    pub(crate) fn into_parts(self) -> (Object, Object) {
+        (self.header, self.claims)
     }
 }
 

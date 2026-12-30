@@ -84,6 +84,7 @@ impl fmt::Debug for KeyBinding<'_> {
 /// The claims of a presentation that holds.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Verified {
+    header: Object,
     claims: Object,
     shape: Shape,
     bound: bool,
@@ -104,6 +105,12 @@ impl Verified {
     #[must_use]
     pub const fn claims(&self) -> &Object {
         &self.claims
+    }
+
+    /// The header that the issuer signed, which can name its certificate.
+    #[must_use]
+    pub const fn protected_header(&self) -> &Object {
+        &self.header
     }
 
     pub(crate) const fn shape(&self) -> &Shape {
@@ -128,7 +135,8 @@ impl SdJwt {
         audience: &str,
         binding: KeyBinding<'_>,
     ) -> Result<Verified, SdJwtError> {
-        let Processed { claims, shape, .. } = self.check(policy)?;
+        let (header, processed) = self.check(policy)?;
+        let Processed { claims, shape, .. } = processed;
         // A credential for certain verifiers names them.
         if let Some(named) = claims.get("aud") {
             check_audience(named, audience)?;
@@ -167,14 +175,15 @@ impl SdJwt {
             }
         };
         Ok(Verified {
+            header,
             claims,
             shape,
             bound,
         })
     }
 
-    /// The checks that a holder and a verifier share.
-    pub(crate) fn check(&self, policy: &Policy<'_>) -> Result<Processed, SdJwtError> {
+    /// The checks that a holder and a verifier share. Gives the header and the claims.
+    pub(crate) fn check(&self, policy: &Policy<'_>) -> Result<(Object, Processed), SdJwtError> {
         let signed = Jws::read(self.signed(), policy.algorithms)?;
         let kind = signed.header("typ").ok_or(SdJwtError::Type)?;
         if !policy.types.contains(&kind) {
@@ -183,13 +192,14 @@ impl SdJwt {
         if !(policy.issuer)(&signed) {
             return Err(SdJwtError::IssuerSignature);
         }
-        let processed = process(signed.into_claims(), self.disclosures())?;
+        let (header, claims) = signed.into_parts();
+        let processed = process(claims, self.disclosures())?;
         let mut required = policy.required.iter();
         if let Some(absent) = required.position(|name| !processed.claims.contains_key(name)) {
             return Err(SdJwtError::Required(absent));
         }
         check_times(&processed.claims, policy)?;
-        Ok(processed)
+        Ok((header, processed))
     }
 }
 

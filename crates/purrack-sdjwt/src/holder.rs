@@ -23,6 +23,7 @@ pub struct Credential {
     /// What each disclosure reveals, in the order of the disclosures.
     pointers: Vec<String>,
     shape: Shape,
+    header: Object,
 }
 
 /// Shows no claim.
@@ -81,12 +82,13 @@ impl SdJwt {
         if self.key_binding().is_some() {
             return Err(SdJwtError::KeyBinding);
         }
-        let processed = self.check(policy)?;
+        let (header, processed) = self.check(policy)?;
         Ok(Credential {
             issued: self,
             claims: Value::Object(processed.claims),
             pointers: processed.pointers,
             shape: processed.shape,
+            header,
         })
     }
 }
@@ -96,6 +98,12 @@ impl Credential {
     #[must_use]
     pub const fn claims(&self) -> &Value {
         &self.claims
+    }
+
+    /// The header that the issuer signed, which can name its certificate.
+    #[must_use]
+    pub const fn protected_header(&self) -> &Object {
+        &self.header
     }
 
     pub(crate) const fn shape(&self) -> &Shape {
@@ -134,9 +142,10 @@ impl Credential {
                 text.push('~');
             }
         }
+        let is_shown = !self.shape.hideable.contains("/cnf") || is_needed("/cnf");
         Ok(Presentation {
             text,
-            has_key: self.claims.get("cnf").is_some(),
+            has_key: is_shown && self.claims.get("cnf").is_some(),
         })
     }
 }

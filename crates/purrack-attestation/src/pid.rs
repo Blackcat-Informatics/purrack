@@ -5,12 +5,13 @@
 
 use core::fmt;
 
+use purrack_sdjwt::types_of;
 use purrdf_iri::parse_uri;
 use purrdf_lex::json::{Object, Value};
 use purrdf_xsd::rfc3339::parse_date;
 use thin_rust_base64::{Whitespace, decode_to_slice, decoded_len};
 
-use crate::attestation::{AttestationError, Kind, check_kind};
+use crate::attestation::{AttestationError, require};
 
 /// The type of person identification data that is common to the Union.
 pub const PID_TYPE: &str = "urn:eudi:pid:1";
@@ -263,15 +264,6 @@ impl Picture {
     }
 }
 
-/// Whether a provider must include `picture`. The law sets the day from which it must.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PictureRule {
-    /// It must, with an empty text for a person who opts out.
-    Required,
-    /// It can leave the claim out.
-    Optional,
-}
-
 /// The person identification data that a holder shows. Each value is `None` when the holder
 /// hides it or the provider left it out.
 #[derive(Clone, Copy)]
@@ -317,15 +309,27 @@ impl<'a> Pid<'a> {
     }
 }
 
-/// Check the claims of person identification data before a provider signs them, or after a
-/// wallet receives them with every disclosure.
+/// Check that `picture` is there: a portrait, or an empty text for a person who opts out.
+///
+/// The law makes the claim mandatory from a later day than the others, so
+/// [`check_issuance`](crate::check_issuance) does not ask for it.
 ///
 /// # Errors
-/// [`AttestationError::Missing`] for the first mandatory claim that is absent. The others are
-/// as for [`Attestation::new`](crate::Attestation::new).
-pub fn check_issued(claims: &Object, picture: PictureRule) -> Result<(), AttestationError> {
-    check_kind(Kind::Pid, claims)?;
-    let mandatory = [
+/// [`AttestationError::Missing`] or [`AttestationError::Form`].
+pub fn check_picture(claims: &Object) -> Result<(), AttestationError> {
+    let name = "picture";
+    let value = claims.get(name).ok_or(AttestationError::Missing(name))?;
+    Picture::read(value).ok_or(AttestationError::Form(name))?;
+    Ok(())
+}
+
+/// Check that the mandatory claims are there, and that the holder can hide each claim by
+/// itself. The forms are checked already.
+pub(crate) fn check_complete(
+    claims: &Object,
+    is_hideable: &dyn Fn(&str) -> bool,
+) -> Result<(), AttestationError> {
+    for name in [
         "family_name",
         "given_name",
         "birthdate",
@@ -333,15 +337,14 @@ pub fn check_issued(claims: &Object, picture: PictureRule) -> Result<(), Attesta
         "nationalities",
         "issuing_authority",
         "issuing_country",
-        "exp",
-    ];
-    let picture = (picture == PictureRule::Required).then_some("picture");
-    for name in mandatory.into_iter().chain(picture) {
-        if !claims.contains_key(name) {
-            return Err(AttestationError::Missing(name));
-        }
+    ] {
+        require(claims, name)?;
     }
-    check_forms(claims)?;
+    // A domestic type states the common one, so that a request for that finds it.
+    let types = types_of(claims).map_err(AttestationError::Type)?;
+    if !types.contains(&PID_TYPE) {
+        return Err(AttestationError::Missing("aka_vcts"));
+    }
     let has_place = ["country", "region", "locality"]
         .iter()
         .any(|name| member(claims, Some("place_of_birth"), name).is_some());
@@ -352,11 +355,28 @@ pub fn check_issued(claims: &Object, picture: PictureRule) -> Result<(), Attesta
     if nationalities.is_none_or(Vec::is_empty) {
         return Err(AttestationError::Missing("nationalities"));
     }
+
+    let whole = ["place_of_birth", "nationalities", "sex", "picture"];
+    let whole = whole.map(|name| (None, name, name));
+    let texts = TEXTS.iter().filter_map(|(claim, parent, name, path, _)| {
+        // The place of birth is one attribute, and an address is several. The law does not
+        // name the trust anchor.
+        let is_own = *parent != Some("place_of_birth") && *claim != PidText::TrustAnchor;
+        is_own.then_some((*parent, *name, *path))
+    });
+    for (parent, name, path) in whole.into_iter().chain(texts) {
+        let pointer =
+            parent.map_or_else(|| format!("/{name}"), |parent| format!("/{parent}/{name}"));
+        if member(claims, parent, name).is_some() && !is_hideable(&pointer) {
+            return Err(AttestationError::NotHideable(path));
+        }
+    }
     Ok(())
 }
 
-/// Check the form of each claim that is there.
+/// Check that the key of the holder is there, and the form of each claim that is there.
 pub(crate) fn check_forms(claims: &Object) -> Result<(), AttestationError> {
+    require(claims, "cnf")?;
     let check = |name: &'static str, holds: &dyn Fn(&Value) -> bool| match claims.get(name) {
         Some(value) if !holds(value) => Err(AttestationError::Form(name)),
         _ => Ok(()),
@@ -410,7 +430,12 @@ fn has_form(text: &str, form: Form) -> bool {
         Form::Email => text
             .rsplit_once('@')
             .is_some_and(|(name, host)| !name.is_empty() && !host.is_empty()),
-        Form::Url => parse_uri(text).is_ok_and(|url| url.scheme().is_some()),
+        Form::Url => {
+            ["https://", "http://"].iter().any(|scheme| {
+                text.strip_prefix(scheme)
+                    .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+            }) && parse_uri(text).is_ok()
+        }
     }
 }
 

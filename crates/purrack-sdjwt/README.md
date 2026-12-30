@@ -27,7 +27,7 @@ under the signature of the issuer.
 | --- | --- |
 | Signatures | The crate has no signature code. A [`SigningKey`] signs, and the checks in [`Policy`] and [`KeyBinding`] verify. The check of the issuer also decides that the key belongs to that issuer |
 | Algorithms and types | [`Policy`] lists what is accepted. The algorithm `none` is always refused |
-| Required claims | [`Policy::required`] lists the claims that decide whether the credential is valid. An issuer can hide such a claim, and a holder can then leave it out, so a verifier must name each one that it needs. That includes `exp`, `nbf` and `aud`: each is checked when it is there |
+| Required claims | [`Policy::required`] lists the claims that decide whether the credential is valid. An issuer can hide such a claim, and a holder can then leave it out, so a verifier must name each one that it needs. That includes `exp`, `nbf` and `aud`: each is checked when it is there. It also includes `status` and `vct#integrity`, which nobody misses when a holder leaves them out |
 | Key binding | The verifier states whether it needs the proof before it sees a presentation |
 | Nonce | The verifier makes it, and accepts it once |
 | Time and random bytes | The caller passes the time, and an [`Entropy`](purrack_exchange::Entropy) of the host gives the salts |
@@ -43,7 +43,8 @@ under the signature of the issuer.
 - A time is a whole number of seconds. A fraction is refused.
 - A text has at most [`MAX_TEXT_BYTES`] bytes and [`MAX_DISCLOSURES`] disclosures, and its
   claims nest at most 64 deep, with the disclosures in their places.
-- No error and no `Debug` output repeats a claim, a salt, a nonce or a signature.
+- No error and no `Debug` output repeats a salt, a nonce, a signature or a claim, except the
+  types in [`TypeMetadata`].
 
 The crate does not read the JSON serialization of RFC 9901, section 8, and it adds no decoy
 digests. It accepts decoys from others. It does not check the status of a credential.
@@ -62,7 +63,11 @@ show that the issuer may issue it.
 - A type can add to the claim rules that it inherits. It can change neither `always` nor
   `never`, and it cannot make a mandatory claim optional.
 - A claim that a verifier does not see is no fault of the issuer if anything is hidden beside
-  it. The holder has every disclosure and checks without this exception.
+  it. The holder has every disclosure and checks without this exception. The exception also
+  does not cover a mandatory claim that nobody may hide: the issuer left it out or let the
+  holder hide it, and both break a rule.
+- Metadata checks only a credential whose `vct` it was read for, and compares the
+  `vct#integrity` of that credential too.
 - The number in a path counts the elements as the issuer wrote them, with the hidden ones.
 - The texts and pictures for display are given out as they are. The crate does not check them.
 
