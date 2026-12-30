@@ -3,7 +3,9 @@
 
 //! Notifications through the client, over recorded exchanges of a synthetic pod.
 
-use purrack_notify::{Features, SubscriptionRequest};
+use std::cell::RefCell;
+
+use purrack_notify::{Connection, Connector, Features, Kind, SubscriptionRequest, Unconnected};
 use purrack_solid::{Client, ReadError};
 use purrack_testkit::Replay;
 
@@ -120,5 +122,98 @@ fn a_target_that_is_no_notification_description_is_passed_over_and_a_malformed_l
             refusal,
             ReadError::Status(ref response) if response.status().code() == 422
         ));
+    });
+}
+
+/// A host whose one connection gives the messages of a recording and then closes.
+struct Recorded(RefCell<Vec<String>>);
+
+struct Socket(std::vec::IntoIter<String>);
+
+impl Connector for Recorded {
+    type Connection = Socket;
+
+    fn connect(&self, _: &str) -> Result<Socket, Unconnected> {
+        Ok(Socket(self.0.take().into_iter()))
+    }
+}
+
+impl Connection for Socket {
+    fn receive(&mut self) -> Result<Option<String>, String> {
+        Ok(self.0.next())
+    }
+}
+
+#[test]
+fn a_recording_of_community_solid_server_runs_from_discovery_to_its_messages() {
+    const NOTE: &str = "https://pod.test/notes/a";
+    const SERVICE: &str = "https://pod.test/.notifications/WebSocketChannel2023/";
+    let file = include_str!("pod/notify-community-server.json");
+    with(file, |client| {
+        // The storage description is expanded JSON-LD. The `describedby` target is RDF about
+        // the note, and is no notification description.
+        let descriptions = client.notification_descriptions(NOTE);
+        let descriptions = descriptions.expect("the descriptions");
+        assert_eq!(descriptions.len(), 1);
+        assert_eq!(descriptions[0].id, "https://pod.test/");
+        let services = descriptions[0].services.iter();
+        let services: Vec<_> = services
+            .map(|service| (service.id.as_str(), service.channel_type.as_str()))
+            .collect();
+        let hook = "https://pod.test/.notifications/WebhookChannel2023/";
+        assert_eq!(services, [(SERVICE, CHANNEL), (hook, "WebhookChannel2023")]);
+        assert_eq!(
+            descriptions[0].services[0].features,
+            ["accept", "endAt", "rate", "startAt", "state"]
+        );
+
+        // The answer has the context of the server, and the full IRI of the type.
+        let channel = client.subscribe(SERVICE, &request(NOTE));
+        let channel = channel.expect("the channel");
+        assert_eq!(channel.channel_type, CHANNEL);
+
+        let recording = purrdf_lex::json::read(file).expect("JSON");
+        let messages = recording.get("messages").and_then(|list| list.as_array());
+        let messages = messages.expect("the messages").iter();
+        let messages = messages.map(|text| text.as_str().expect("a text").to_owned());
+        let host = Recorded(RefCell::new(messages.collect()));
+        let events = channel.connect(&host).expect("a connection");
+        let events: Vec<_> = events
+            .map(|event| event.map(|event| (event.kind, event.object, event.state.is_some())))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                Ok((Kind::Update, NOTE.to_owned(), true)),
+                Ok((Kind::Delete, NOTE.to_owned(), false)),
+            ]
+        );
+
+        let hook = SubscriptionRequest {
+            channel_type: "WebhookChannel2023".to_owned(),
+            ..request(NOTE)
+        };
+        let refusal = client.subscribe(SERVICE, &hook).expect_err("a refusal");
+        assert!(matches!(
+            refusal,
+            ReadError::Status(ref response) if response.status().code() == 422
+        ));
+    });
+}
+
+#[test]
+fn a_description_in_expanded_json_ld_gives_its_channels_and_needs_the_type_of_a_service() {
+    with(include_str!("pod/notify-expanded.json"), |client| {
+        let descriptions = client.notification_descriptions("https://pod.test/open");
+        let descriptions = descriptions.expect("the descriptions");
+        let channel = &descriptions[0].channels[0];
+        assert_eq!(channel.id, "https://pod.test/channels/1");
+        assert_eq!(channel.channel_type, CHANNEL);
+        assert_eq!(channel.topics, ["https://pod.test/open"]);
+        assert_eq!(channel.receive_from.as_deref(), Some("wss://pod.test/1"));
+        assert_eq!(channel.features.rate.as_deref(), Some("PT1M"));
+
+        let untyped = client.notification_descriptions("https://pod.test/untyped");
+        assert!(matches!(untyped, Err(ReadError::Notification { .. })));
     });
 }

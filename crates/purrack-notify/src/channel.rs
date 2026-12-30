@@ -6,8 +6,8 @@
 use purrdf_lex::json::{self, Object, Value};
 
 use crate::{
-    CONTEXT, DecodeError, at_least_one, identifier, optional, parse, refuse_repeats, required,
-    texts, values,
+    CONTEXT, DecodeError, at_least_one, identifier, is_known_context, optional, parse,
+    refuse_repeats, required, short_name, texts, values,
 };
 
 /// What a description resource says about the notifications for a resource or a storage.
@@ -26,9 +26,9 @@ pub struct Description {
 pub struct Service {
     /// The URL that a subscription request is sent to.
     pub id: String,
-    /// The type of the channels it creates.
+    /// The type of the channels it creates, in its [short form](short_name).
     pub channel_type: String,
-    /// The names of the features that a request can set.
+    /// The names of the features that a request can set, in their [short form](short_name).
     pub features: Vec<String>,
 }
 
@@ -53,7 +53,7 @@ pub struct Features {
 pub struct Channel {
     /// The identifier of the channel.
     pub id: String,
-    /// The channel type.
+    /// The channel type, in its [short form](short_name).
     pub channel_type: String,
     /// The resources that its messages are about.
     pub topics: Vec<String>,
@@ -112,7 +112,8 @@ impl SubscriptionRequest {
 
 /// Read a description resource from its JSON-LD text.
 ///
-/// The document must use [`CONTEXT`] and its member names. Another JSON-LD form of the same
+/// The document must use [`CONTEXT`] or
+/// [`COMMUNITY_SERVER_CONTEXT`](crate::COMMUNITY_SERVER_CONTEXT) and its member names. Another JSON-LD form of the same
 /// graph is not read.
 ///
 /// # Errors
@@ -154,7 +155,7 @@ pub fn read_subscription_response(
     request: &SubscriptionRequest,
 ) -> Result<Channel, DecodeError> {
     let channel = read_channel(text)?;
-    if channel.channel_type != request.channel_type {
+    if channel.channel_type != short_name(&request.channel_type) {
         return Err(DecodeError::NotRequested { field: "type" });
     }
     if !request
@@ -169,7 +170,7 @@ pub fn read_subscription_response(
 
 fn in_context(text: &str) -> Result<Value, DecodeError> {
     let document = parse(text)?;
-    if values(&document, "@context").iter().any(|c| *c == CONTEXT) {
+    if values(&document, "@context").iter().any(is_known_context) {
         Ok(document)
     } else {
         Err(DecodeError::UnknownContext)
@@ -180,8 +181,11 @@ fn service(value: &Value) -> Result<Service, DecodeError> {
     refuse_repeats(value)?;
     Ok(Service {
         id: identifier(value)?,
-        channel_type: required(value, "channelType")?.to_owned(),
-        features: texts(value, "feature")?,
+        channel_type: short_name(required(value, "channelType")?).to_owned(),
+        features: texts(value, "feature")?
+            .iter()
+            .map(|name| short_name(name).to_owned())
+            .collect(),
     })
 }
 
@@ -189,7 +193,7 @@ fn channel(value: &Value) -> Result<Channel, DecodeError> {
     refuse_repeats(value)?;
     Ok(Channel {
         id: identifier(value)?,
-        channel_type: required(value, "type")?.to_owned(),
+        channel_type: short_name(required(value, "type")?).to_owned(),
         topics: at_least_one(value, "topic")?,
         receive_from: optional(value, "receiveFrom")?,
         send_to: optional(value, "sendTo")?,
@@ -208,14 +212,14 @@ fn features(value: &Value) -> Result<Features, DecodeError> {
     })
 }
 
-/// Read the body of a subscription request, in which every context must be [`CONTEXT`].
+/// Read the body of a subscription request, in which every context must be a known one.
 pub(crate) fn read_request(text: &str) -> Result<SubscriptionRequest, DecodeError> {
     let body = in_context(text)?;
-    if values(&body, "@context").iter().any(|c| *c != CONTEXT) {
+    if !values(&body, "@context").iter().all(is_known_context) {
         return Err(DecodeError::UnknownContext);
     }
     Ok(SubscriptionRequest {
-        channel_type: required(&body, "type")?.to_owned(),
+        channel_type: short_name(required(&body, "type")?).to_owned(),
         topics: at_least_one(&body, "topic")?,
         send_to: optional(&body, "sendTo")?,
         features: features(&body)?,
