@@ -7,6 +7,8 @@ The steps of a [Solid-OIDC](https://solidproject.org/TR/2022/oidc-20220328) logi
 `DPoP` proofs of its requests and the checks of the ID token that it gives. The crate
 opens no connection and holds no key. The caller sends each request.
 
+- [`client_id_document`] writes the Client ID Document of Solid-OIDC, section 5.1, from the
+  [`ClientIdentity`] that the host supplies. The host serves it at its client identifier.
 - [`Provider`] reads the metadata of a login provider.
 - [`Login`] makes the URL for the browser, with a code challenge of
   [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636), and reads the URL at which the
@@ -25,9 +27,11 @@ opens no connection and holds no key. The caller sends each request.
 
 | Subject | Rule |
 | --- | --- |
+| Client ID Document | The client identifier must be the address at which the document is served. That address and each address in the document is HTTPS. The scopes must have `openid` and `webid` |
 | Provider | It must list the scope `webid` and name itself as the issuer that was asked, in the same spelling. If it lists its algorithms for proofs or challenges, `ES256` and `S256` must be among them |
 | Return of the browser | The state is compared first, and an answer to another login has no effect. An issuer that [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207) names must be the right one, and must be there if the provider says that it always is |
 | Resource challenge | [`authorization_server`] reads `as_uri` from a `DPoP` challenge, so the caller can log in at the server that the resource names |
+| Grant | A grant keeps its issuer. A request to any other provider is refused, so a code, a refresh token or a secret goes only to the provider it belongs to |
 | Agents | The grant `client_credentials` works only with a provider that lists it. Solid-OIDC does not define it |
 | Tokens | Only a token of the type `DPoP` is accepted. A provider that needs its nonce gives [`FlowError::NonceNeeded`], and the caller sends the request once more |
 | Algorithm | `ES256` alone. Some Solid servers offer other algorithms for a token and refuse them for a resource |

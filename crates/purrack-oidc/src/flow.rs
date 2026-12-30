@@ -202,16 +202,21 @@ impl Login {
             return Err(refusal(&code));
         }
         let code = parameter(query, "code")?.filter(|code| !code.is_empty());
-        Ok(Grant(Kind::Code {
-            code: code.ok_or(FlowError::Answer { part: "code" })?,
-            redirect: self.redirect.clone(),
-            verifier: self.verifier.clone(),
-        }))
+        Ok(Grant(
+            Kind::Code {
+                code: code.ok_or(FlowError::Answer { part: "code" })?,
+                redirect: self.redirect.clone(),
+                verifier: self.verifier.clone(),
+            },
+            self.issuer.clone(),
+        ))
     }
 }
 
 /// What a client gives the token endpoint for a token.
-pub struct Grant(Kind);
+///
+/// A grant is for one issuer, and [`Grant::request`] refuses any other provider.
+pub struct Grant(Kind, String);
 
 enum Kind {
     Code {
@@ -234,10 +239,13 @@ impl fmt::Debug for Grant {
 }
 
 impl Grant {
-    /// Use a refresh token. The proof needs the key of the login that gave it.
+    /// Use a refresh token of `provider`. The proof needs the key of the login that gave it.
     #[must_use]
-    pub fn refresh(token: &str) -> Self {
-        Self(Kind::Refresh(token.to_owned()))
+    pub fn refresh(provider: &Provider, token: &str) -> Self {
+        Self(
+            Kind::Refresh(token.to_owned()),
+            provider.issuer().to_owned(),
+        )
     }
 
     /// Use the secret of the application alone, for an agent or a service without
@@ -248,15 +256,24 @@ impl Grant {
     /// [`FlowError::NoAgents`] if the provider does not list the grant.
     pub fn agent(provider: &Provider) -> Result<Self, FlowError> {
         if provider.serves_agents() {
-            Ok(Self(Kind::Agent))
+            Ok(Self(Kind::Agent, provider.issuer().to_owned()))
         } else {
             Err(FlowError::NoAgents)
         }
     }
 
-    /// The token request, to send as a POST with a proof for its URL.
-    #[must_use]
-    pub fn request(&self, provider: &Provider, application: Application<'_>) -> TokenRequest {
+    /// The token request for `provider`, to send as a POST with a proof for its URL.
+    ///
+    /// # Errors
+    /// [`FlowError::NotOurs`] if `provider` is not the issuer of this grant.
+    pub fn request(
+        &self,
+        provider: &Provider,
+        application: Application<'_>,
+    ) -> Result<TokenRequest, FlowError> {
+        if provider.issuer() != self.1 {
+            return Err(FlowError::NotOurs { part: "issuer" });
+        }
         let mut parameters = match &self.0 {
             Kind::Code {
                 code,
@@ -283,11 +300,11 @@ impl Grant {
         if authorization.is_none() {
             parameters.push(("client_id", application.id));
         }
-        TokenRequest {
+        Ok(TokenRequest {
             url: provider.token_endpoint().to_owned(),
             authorization,
             body: form(&parameters),
-        }
+        })
     }
 }
 

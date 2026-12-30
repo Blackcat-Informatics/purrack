@@ -1,0 +1,63 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/private/note",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ],
+          [
+            "authorization",
+            "DPoP a2"
+          ],
+          [
+            "dpop",
+            "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6Imw4dEZyaHgtMzR0VjNoUklDUkRZOXpDa0RscEJoRjQyVVFVZldWQVdCRnMiLCJ5IjoiOVZFNGpmX09rX282NHpiVFRsY3VOSmFqSG10NnY5VERWclUwQ2R2R1JEQSIsImNydiI6IlAtMjU2In19.eyJqdGkiOiJBZ0lDQWdJQ0FnSUNBZ0lDIiwiaHRtIjoiR0VUIiwiaHR1IjoiaHR0cHM6Ly9wb2QudGVzdC9wcml2YXRlL25vdGUiLCJpYXQiOjE1MDAsImF0aCI6IkxEcENTZGR3Y0FXR1NkdllJdHl2ZVZkWWI4NUNqUHNzcUl1VWRCN2Fpd2MifQ.ffz0Iedfe9oJmD7BDIxwDf6U-wlY31wzoJzMisL3PDiiFSsJbhQiMRUmQxPWiv4vF-j2edkxf9MGQF2wmNOgGQ"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "DPoP-Nonce",
+            "n1, n2"
+          ]
+        ],
+        "body": "first"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/private/note",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ],
+          [
+            "authorization",
+            "DPoP a2"
+          ],
+          [
+            "dpop",
+            "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6Imw4dEZyaHgtMzR0VjNoUklDUkRZOXpDa0RscEJoRjQyVVFVZldWQVdCRnMiLCJ5IjoiOVZFNGpmX09rX282NHpiVFRsY3VOSmFqSG10NnY5VERWclUwQ2R2R1JEQSIsImNydiI6IlAtMjU2In19.eyJqdGkiOiJBd01EQXdNREF3TURBd01EIiwiaHRtIjoiR0VUIiwiaHR1IjoiaHR0cHM6Ly9wb2QudGVzdC9wcml2YXRlL25vdGUiLCJpYXQiOjE1MDAsImF0aCI6IkxEcENTZGR3Y0FXR1NkdllJdHl2ZVZkWWI4NUNqUHNzcUl1VWRCN2Fpd2MifQ.gizl5ix_qIkbfUpofA0DsulPPW-sT84tS1ud_nYsVaM-c6_J34UnP0HOLIQgWOP6iluMYJhiBAf9xDVQo1Z1TQ"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body": "second"
+      }
+    }
+  ]
+}

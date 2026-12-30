@@ -134,7 +134,8 @@ fn a_login_carries_the_challenge_and_its_code_request_the_verifier() {
     let request = login
         .finish(&back)
         .expect("a grant")
-        .request(&provider(), PUBLIC);
+        .request(&provider(), PUBLIC)
+        .expect("a request");
     assert_eq!(request.url, "https://login.test/token");
     assert_eq!(request.authorization, None);
     assert_eq!(
@@ -177,14 +178,17 @@ fn an_agent_and_a_refresh_use_the_secret_in_the_header_alone() {
     let provider = provider();
     let request = Grant::agent(&provider)
         .expect("a grant")
-        .request(&provider, application);
+        .request(&provider, application)
+        .expect("a request");
     // The text is `a%3Ab:p%2Bq`.
     assert_eq!(
         request.authorization.as_deref(),
         Some("Basic YSUzQWI6cCUyQnE=")
     );
     assert_eq!(request.body, "grant_type=client_credentials&scope=webid");
-    let request = Grant::refresh("r/1").request(&provider, application);
+    let request = Grant::refresh(&provider, "r/1")
+        .request(&provider, application)
+        .expect("a request");
     assert_eq!(request.body, "grant_type=refresh_token&refresh_token=r%2F1");
     assert!(!format!("{application:?} {request:?}").contains("p+q"));
 
@@ -219,4 +223,19 @@ fn only_a_token_that_is_bound_to_the_key_is_accepted() {
         code: "invalid_grant".to_owned(),
     };
     assert_eq!(refusal("invalid_grant"), Err(refused));
+}
+
+#[test]
+fn a_grant_is_refused_by_any_other_issuer() {
+    let grant = Grant::agent(&provider()).expect("a grant");
+    let other = Provider::read(
+        &METADATA.replace(
+            r#""issuer":"https://login.test/""#,
+            r#""issuer":"https://b.test/""#,
+        ),
+        "https://b.test/",
+    )
+    .expect("the metadata");
+    let refused = grant.request(&other, PUBLIC);
+    assert_eq!(refused.err(), Some(FlowError::NotOurs { part: "issuer" }));
 }

@@ -12,7 +12,7 @@ use std::cell::Cell;
 use purrack_exchange::{Clock, Entropy, Unavailable, UnixTime};
 use purrack_oidc::{
     Application, Expected, FlowError, Grant, Login, ProofKey, PublicKey, SignError, TokenError,
-    TokenRules,
+    TokenRules, Tokens,
 };
 use purrack_solid::{Client, LoginError, ReadError, Session};
 use purrack_testkit::Replay;
@@ -206,4 +206,18 @@ fn an_issuer_with_a_password_is_not_shown_in_an_error() {
         Err(LoginError::Read(ReadError::Url { .. }))
     ));
     assert!(!shown.contains("hunter2"), "{shown}");
+}
+
+#[test]
+fn a_nonce_that_a_proof_cannot_carry_is_not_kept_for_later_requests() {
+    // The first answer gives two values, which a proof cannot carry. The next proof has none.
+    let replay = Replay::from_json(include_str!("pod/login-nonce.json")).expect("exchanges");
+    let tokens = Tokens::read(true, r#"{"access_token":"a2","token_type":"DPoP"}"#);
+    let session = Session::new(&replay, &tokens.expect("a token"), Key, draws_after(1));
+    let session = session.allow(NOTE).expect("an origin");
+    let client = Client::new(session);
+    assert_eq!(client.get(NOTE).expect("the first").body(), b"first");
+    assert_eq!(client.get(NOTE).expect("the second").body(), b"second");
+    drop(client);
+    assert_eq!(replay.finish(), Ok(()));
 }

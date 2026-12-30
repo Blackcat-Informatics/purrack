@@ -94,7 +94,9 @@ impl<E: HttpExchange> Client<E> {
         key: &impl ProofKey,
         host: &(impl Clock + Entropy),
     ) -> Result<Tokens, LoginError> {
-        let request = grant.request(provider, application);
+        let request = grant
+            .request(provider, application)
+            .map_err(LoginError::Flow)?;
         let url = http_url(&request.url).map_err(LoginError::Read)?;
         let mut nonce: Option<String> = None;
         loop {
