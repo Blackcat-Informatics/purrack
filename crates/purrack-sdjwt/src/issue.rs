@@ -18,7 +18,7 @@ use crate::parse::SdJwt;
 
 /// The claims that decide whether a credential is valid, by RFC 9901, section 9.7, and by the
 /// draft of SD-JWT VC. Nothing in them can be hidden. The claim `aud` has a rule of its own.
-const VISIBLE: [&str; 8] = [
+pub const NEVER_HIDEABLE: [&str; 8] = [
     "iss",
     "exp",
     "nbf",
@@ -89,7 +89,7 @@ impl Issuance<'_> {
             if claims.pointer(pointer).is_none() {
                 return Err(missing);
             }
-            if VISIBLE.contains(&top.as_ref()) || pointer == "/aud" {
+            if NEVER_HIDEABLE.contains(&top.as_ref()) || pointer == "/aud" {
                 return Err(SdJwtError::MustStayVisible(index));
             }
             places.insert((path.len(), pointer), missing);

@@ -212,17 +212,10 @@ fn a_provider_signs_only_complete_data() {
     assert_eq!(check_picture(&person("picture", None)), missing);
     let opted_out = person("picture", Some(r#""""#));
     assert_eq!(check_picture(&opted_out), Ok(()));
-    // A domestic type can add claims, and need not add an age.
-    let domestic = |types: &str| {
-        let mut claims = person("vct", Some(r#""urn:eudi:pid:de:1""#));
-        claims.push("aka_vcts".to_owned(), json::read(types).unwrap());
-        check_issuance(Kind::Pid, &issuance(claims))
-    };
-    assert_eq!(domestic(r#"["urn:eudi:pid:1"]"#), Ok(()));
     let unrelated = Err(AttestationError::Missing("aka_vcts"));
-    assert_eq!(domestic(r#"["urn:eudi:pid:de:0"]"#), unrelated);
+    let foreign = domestic(object(PERSON), r#"["urn:eudi:pid:de:0"]"#);
+    assert_eq!(check_issuance(Kind::Pid, &issuance(foreign)), unrelated);
     assert_eq!(check("vct", Some(r#""urn:eudi:pid:de:1""#)), unrelated);
-    assert_eq!(check("tax_class", Some("4")), Ok(()));
 
     // The holder must be able to hide each claim by itself.
     for (name, path) in [
@@ -290,8 +283,16 @@ fn a_claim_in_another_form_is_refused_on_both_sides() {
         ("cnf", r#"{"kid":"k"}"#, "cnf"),
         // A private key.
         ("cnf", r#"{"jwk":{"kty":"EC","d":"AA"}}"#, "cnf"),
+        ("cnf", r#"{"jwk":{"kty":"AKP","priv":"AA"}}"#, "cnf"),
+        // A shared secret, and no key.
+        ("cnf", r#"{"jwk":{"kty":"oct"}}"#, "cnf"),
+        ("cnf", r#"{"jwk":{"kty":"x","k":"AA"}}"#, "cnf"),
+        ("cnf", r#"{"jwk":{}}"#, "cnf"),
+        ("status", "1", "status"),
+        ("iat", r#""now""#, "iat"),
+        ("sub", "1", "sub"),
+        ("jti", "1", "jti"),
         ("vct#integrity", "1", "vct#integrity"),
-        ("adm_exp", r#""soon""#, "adm_exp"),
         ("oneTime", "true", "oneTime"),
         ("shortLived", "true", "shortLived"),
     ] {
@@ -314,6 +315,14 @@ fn take(kind: Kind, claims: Object) -> Result<Kind, AttestationError> {
     Ok(taken.kind())
 }
 
+/// `claims` with a domestic type that states these other types.
+fn domestic(mut claims: Object, types: &str) -> Object {
+    claims.remove("vct");
+    claims.push("vct".to_owned(), Value::from("urn:eudi:pid:de:1"));
+    claims.push("aka_vcts".to_owned(), json::read(types).unwrap());
+    claims
+}
+
 /// An attestation of an age, with these claims too.
 fn age(more: &str) -> Object {
     object(&format!(
@@ -324,8 +333,8 @@ fn age(more: &str) -> Object {
 
 #[test]
 fn an_attestation_keeps_to_its_kind() {
-    let qualified = r#","category":"urn:etsi:esi:eaa:eu:qualified""#;
-    let public = r#","category":"urn:etsi:esi:eaa:eu:pub""#;
+    let qualified = r#","shortLived":null,"category":"urn:etsi:esi:eaa:eu:qualified""#;
+    let public = r#","shortLived":null,"category":"urn:etsi:esi:eaa:eu:pub""#;
     for (kind, own, others) in [
         (Kind::Qualified, qualified, [public, r#","category":"x""#]),
         (Kind::PublicSector, public, [qualified, r#","category":1"#]),
@@ -345,7 +354,6 @@ fn an_attestation_keeps_to_its_kind() {
     for claims in [
         age(""),
         age(r#","aka_vcts":["urn:eudi:pid:1"]"#),
-        person("category", Some(r#""urn:etsi:esi:eaa:eu:qualified""#)),
         person("vct", Some(r#""urn:eudi:pid:""#)),
         person("attestation_legal_category", Some(r#""QEAA""#)),
         person("attestation_legal_category", Some("1")),
@@ -372,7 +380,7 @@ fn an_age_that_the_wallet_computes_is_no_claim_of_the_provider() {
 
 #[test]
 fn an_issuer_states_what_its_kind_needs() {
-    let qualified = r#","category":"urn:etsi:esi:eaa:eu:qualified""#;
+    let qualified = r#","sub":"s","category":"urn:etsi:esi:eaa:eu:qualified""#;
     let check = |kind, more: &str| check_issuance(kind, &issuance(age(more)));
     let with = |more: &str| check(Kind::Qualified, &format!("{qualified}{more}"));
     let missing = |name| Err(AttestationError::Missing(name));
@@ -380,16 +388,18 @@ fn an_issuer_states_what_its_kind_needs() {
     assert_eq!(with(status), Ok(()));
     assert_eq!(with(r#","shortLived":null,"oneTime":null"#), Ok(()));
     assert_eq!(with(""), missing("status"));
+    let unknown = take(Kind::Qualified, age(qualified));
+    assert_eq!(unknown.unwrap_err(), AttestationError::Missing("status"));
     assert_eq!(
         with(&format!(r#"{status},"shortLived":null"#)),
         Err(AttestationError::NotAllowed("status"))
     );
     assert_eq!(check(Kind::PublicSector, status), missing("category"));
     assert_eq!(check(Kind::NonQualified, ""), Ok(()));
-    let half = check(Kind::NonQualified, r#","adm_nbf":1"#);
-    assert_eq!(half, missing("adm_exp"));
-    let half = check(Kind::NonQualified, r#","adm_exp":1"#);
-    assert_eq!(half, missing("adm_nbf"));
+    let mut other_format = issuance(age(""));
+    other_format.kind = "JWT";
+    let error = Err(AttestationError::Form("typ"));
+    assert_eq!(check_issuance(Kind::NonQualified, &other_format), error);
     let aimed = check(Kind::NonQualified, r#","aud":"https://shop.test""#);
     assert_eq!(aimed, Err(AttestationError::NotAllowed("aud")));
 
@@ -422,21 +432,24 @@ fn an_issuer_states_what_its_kind_needs() {
 fn a_disputed_rule_refuses_nothing_unless_the_caller_asks_for_it() {
     let missing = |name| Err(AttestationError::Missing(name));
     let text = |kind, one: &Issuance<'_>| check_published_text(kind, &one.header, &one.claims);
-    let whole = issuance(object(PERSON));
+    let whole = issuance(lawful());
     assert_eq!(text(Kind::Pid, &whole), Ok(()));
 
-    let plain = person("vct#integrity", None);
+    let mut plain = lawful();
+    plain.remove("vct#integrity");
     assert_eq!(take(Kind::Pid, plain.clone()), Ok(Kind::Pid));
     let plain = issuance(plain);
     assert_eq!(check_issuance(Kind::Pid, &plain), Ok(()));
     assert_eq!(text(Kind::Pid, &plain), missing("vct#integrity"));
 
     for name in ["x5u", "x5t#S256"] {
-        let mut one = issuance(object(PERSON));
+        let mut one = issuance(lawful());
         one.header.remove(name);
         assert_eq!(check_issuance(Kind::Pid, &one), Ok(()));
         assert_eq!(text(Kind::Pid, &one), missing(name));
-        assert_eq!(text(Kind::NonQualified, &one), Ok(()));
+        let mut other = issuance(age(""));
+        other.header.remove(name);
+        assert_eq!(text(Kind::NonQualified, &other), Ok(()));
         one.header.push(name.to_owned(), Value::from(""));
         let error = Err(AttestationError::Form(name));
         assert_eq!(check_issuance(Kind::Pid, &one), error);
@@ -453,4 +466,237 @@ fn a_disputed_rule_refuses_nothing_unless_the_caller_asks_for_it() {
     // A verifier accepts a domestic type that does not state the common one.
     let domestic = person("vct", Some(r#""urn:eudi:pid:de:1""#));
     assert_eq!(take(Kind::Pid, domestic), Ok(Kind::Pid));
+}
+
+#[test]
+fn a_claim_of_no_common_attribute_needs_a_domestic_type() {
+    let common = r#"["urn:eudi:pid:1"]"#;
+    for (name, value) in [
+        ("tax_class", "4"),
+        ("category", r#""resident""#),
+        ("address", r#"{"country":"IT","floor":"3"}"#),
+        ("place_of_birth", r#"{"country":"IT","hospital":"A"}"#),
+    ] {
+        let claims = person(name, Some(value));
+        let error = Err(AttestationError::Domestic);
+        assert_eq!(
+            check_issuance(Kind::Pid, &issuance(claims.clone())),
+            error,
+            "{name}"
+        );
+        // A verifier leaves the fault to the provider and reads the claims that it knows.
+        assert_eq!(take(Kind::Pid, claims.clone()), Ok(Kind::Pid));
+        let own = issuance(domestic(claims, common));
+        assert_eq!(check_issuance(Kind::Pid, &own), Ok(()), "{name}");
+    }
+    let technical = r#"{"iat":1789000000,"jti":"j","sub":"s","evidence":[],"oneTime":null,
+        "status":{}}"#;
+    let mut claims = object(PERSON);
+    for (name, value) in object(technical).iter() {
+        claims.push(name.to_owned(), value.clone());
+    }
+    assert_eq!(check_issuance(Kind::Pid, &issuance(claims)), Ok(()));
+}
+
+const EVERY: [Kind; 3] = [Kind::Qualified, Kind::PublicSector, Kind::NonQualified];
+
+/// A short-lived attestation of `kind`, with these claims too.
+fn named(kind: Kind, more: &str) -> Issuance<'static> {
+    let category = match kind {
+        Kind::Qualified => r#","shortLived":null,"category":"urn:etsi:esi:eaa:eu:qualified""#,
+        Kind::PublicSector => r#","shortLived":null,"category":"urn:etsi:esi:eaa:eu:pub""#,
+        _ => "",
+    };
+    issuance(age(&format!("{category}{more}")))
+}
+
+#[test]
+fn an_attestation_names_its_parties_as_its_kind_allows() {
+    let form = AttestationError::Form;
+    let refused = AttestationError::NotAllowed;
+    let missing = AttestationError::Missing;
+    // The last column says whether a verifier sees the fault.
+    let special = &EVERY[..2];
+    let other = &EVERY[2..];
+    for (kinds, more, expected, is_seen) in [
+        (&EVERY[..], r#","sub":"s""#, None, true),
+        (&EVERY, r#","also_known_as":"p""#, None, true),
+        (other, "", None, true),
+        (special, "", Some(missing("sub")), false),
+        (
+            &EVERY,
+            r#","sub":"s","also_known_as":"p""#,
+            Some(refused("also_known_as")),
+            true,
+        ),
+        (
+            &EVERY,
+            r#","also_known_as":7"#,
+            Some(form("also_known_as")),
+            true,
+        ),
+        (
+            &EVERY,
+            r#","sub":"s","issuing_authority":[]"#,
+            Some(form("issuing_authority")),
+            true,
+        ),
+        (
+            &EVERY,
+            r#","sub":"s","issuing_country":"de""#,
+            Some(form("issuing_country")),
+            true,
+        ),
+        (
+            &EVERY,
+            r#","sub":"s","iss_reg_id":1"#,
+            Some(form("iss_reg_id")),
+            true,
+        ),
+        (
+            special,
+            r#","sub":"s","subAttrs":{"sub_id":"t","attrs":[]}"#,
+            Some(refused("subAttrs")),
+            true,
+        ),
+        (
+            other,
+            r#","subAttrs":{"sub_id":"t","attrs":[]}"#,
+            None,
+            true,
+        ),
+        (
+            other,
+            r#","subAttrs":{"sub_aka":"t","attrs":[]}"#,
+            None,
+            true,
+        ),
+        (
+            other,
+            r#","subAttrs":{"attrs":[]}"#,
+            Some(missing("subAttrs.sub_id")),
+            false,
+        ),
+        (
+            other,
+            r#","subAttrs":{"sub_id":"t"}"#,
+            Some(missing("subAttrs.attrs")),
+            false,
+        ),
+    ] {
+        for kind in kinds {
+            let one = named(*kind, more);
+            let expected = expected.map_or(Ok(()), Err);
+            assert_eq!(check_issuance(*kind, &one), expected, "{kind:?} {more}");
+            let taken = take(*kind, one.claims);
+            let expected = if is_seen { expected } else { Ok(()) };
+            assert_eq!(taken.map(|_| ()), expected, "{kind:?} {more}");
+        }
+    }
+}
+
+#[test]
+fn the_attributes_of_another_entity_name_it_once() {
+    for value in [
+        "1",
+        r#"{"sub_id":1,"attrs":[]}"#,
+        r#"{"sub_aka":1,"attrs":[]}"#,
+        r#"{"sub_id":"t","attrs":1}"#,
+        r#"{"sub_id":"t","sub_aka":"u","attrs":[]}"#,
+    ] {
+        let one = named(Kind::NonQualified, &format!(r#","subAttrs":{value}"#));
+        let error = AttestationError::Form("subAttrs");
+        assert_eq!(check_issuance(Kind::NonQualified, &one), Err(error));
+        assert_eq!(take(Kind::NonQualified, one.claims), Err(error));
+    }
+}
+
+/// A certificate in the header names the issuer.
+#[test]
+fn no_claim_repeats_what_a_qualified_certificate_says() {
+    for (name, value) in [
+        ("issuing_authority", "A"),
+        ("issuing_country", "DE"),
+        ("iss_reg_id", "R"),
+    ] {
+        for kind in EVERY {
+            let mut one = named(kind, &format!(r#","sub":"s","{name}":"{value}""#));
+            assert_eq!(check_issuance(kind, &one), Ok(()));
+            one.header
+                .push("x5c".to_owned(), json::read(r#"["AA=="]"#).unwrap());
+            let is_special = kind != Kind::NonQualified;
+            let expected = if is_special {
+                Err(AttestationError::NotAllowed(name))
+            } else {
+                Ok(())
+            };
+            assert_eq!(check_issuance(kind, &one), expected, "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn no_holder_can_hide_a_technical_claim() {
+    for (pointers, name) in [
+        (&["/aka_vcts"][..], "aka_vcts"),
+        (&["/aka_vcts/0"], "aka_vcts"),
+        (&["/cnf/jwk"], "cnf"),
+        (&["/vct#integrity"], "vct#integrity"),
+    ] {
+        let mut one = issuance(domestic(object(PERSON), r#"["urn:eudi:pid:1"]"#));
+        let all = one.hideable.iter().chain(pointers).copied();
+        one.hideable = all.collect::<Vec<_>>().leak();
+        let error = Err(AttestationError::Hideable(name));
+        assert_eq!(check_issuance(Kind::Pid, &one), error);
+    }
+}
+
+#[test]
+fn the_published_text_has_two_ends_for_a_period_and_no_claim_of_the_rulebook() {
+    let text = |kind, one: &Issuance<'_>| check_published_text(kind, &one.header, &one.claims);
+    for (more, expected) in [
+        (r#","adm_nbf":1"#, Err(AttestationError::Missing("adm_exp"))),
+        (r#","adm_exp":1"#, Err(AttestationError::Missing("adm_nbf"))),
+        (
+            r#","adm_nbf":1,"adm_exp":"soon""#,
+            Err(AttestationError::Form("adm_exp")),
+        ),
+        (r#","adm_nbf":1,"adm_exp":2"#, Ok(())),
+    ] {
+        let one = issuance(age(more));
+        assert_eq!(check_issuance(Kind::NonQualified, &one), Ok(()));
+        assert_eq!(take(Kind::NonQualified, age(more)), Ok(Kind::NonQualified));
+        assert_eq!(text(Kind::NonQualified, &one), expected);
+    }
+    for (name, value, path) in [
+        ("trust_anchor", r#""https://a.test""#, "trust_anchor"),
+        (
+            "attestation_legal_category",
+            r#""PID""#,
+            "attestation_legal_category",
+        ),
+        (
+            "address",
+            r#"{"house_number":"1a"}"#,
+            "address.house_number",
+        ),
+    ] {
+        let mut claims = lawful();
+        claims.remove(name);
+        claims.push(name.to_owned(), json::read(value).unwrap());
+        let one = issuance(claims.clone());
+        assert_eq!(check_issuance(Kind::Pid, &one), Ok(()));
+        let error = Err(AttestationError::NotAllowed(path));
+        assert_eq!(text(Kind::Pid, &one), error);
+        let own = issuance(domestic(claims, r#"["urn:eudi:pid:1"]"#));
+        assert_eq!(text(Kind::Pid, &own), Ok(()));
+    }
+}
+
+/// `PERSON` without what only the Rulebook defines.
+fn lawful() -> Object {
+    let mut claims = person("address", Some(r#"{"country":"IT"}"#));
+    claims.remove("trust_anchor");
+    claims.remove("attestation_legal_category");
+    claims
 }

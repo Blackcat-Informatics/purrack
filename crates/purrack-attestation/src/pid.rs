@@ -1,17 +1,29 @@
 // SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
-//! Person identification data as SD-JWT VC, by the PID Rulebook, chapters 2 and 4.
+//! Person identification data as SD-JWT VC, by the Annex of Implementing Regulation (EU)
+//! 2024/2977, and by the PID Rulebook for the claims that the Annex does not name.
 
 use core::fmt;
 
-use purrack_sdjwt::types_of;
+use purrack_sdjwt::{NEVER_HIDEABLE, types_of};
 use purrdf_iri::parse_uri;
 use purrdf_lex::json::{Object, Value};
 use purrdf_xsd::rfc3339::parse_date;
 use thin_rust_base64::{Whitespace, decode_to_slice, decoded_len};
 
 use crate::attestation::{AttestationError, require};
+
+/// The claims of the common type that say nothing about the person, besides
+/// [`NEVER_HIDEABLE`].
+const TECHNICAL: [&str; 6] = ["sub", "iat", "jti", "oneTime", "shortLived", "evidence"];
+
+/// The claims at the top that only the Rulebook defines. It also defines
+/// `address.house_number`.
+const RULEBOOK: [&str; 2] = ["trust_anchor", "attestation_legal_category"];
+
+/// The claims with a form of their own.
+const WHOLE: [&str; 4] = ["place_of_birth", "nationalities", "sex", "picture"];
 
 /// The type of person identification data that is common to the Union.
 pub const PID_TYPE: &str = "urn:eudi:pid:1";
@@ -325,10 +337,7 @@ pub fn check_picture(claims: &Object) -> Result<(), AttestationError> {
 
 /// Check that the mandatory claims are there, and that the holder can hide each claim by
 /// itself. The forms are checked already.
-pub(crate) fn check_complete(
-    claims: &Object,
-    is_hideable: &dyn Fn(&str) -> bool,
-) -> Result<(), AttestationError> {
+pub(crate) fn check_complete(claims: &Object, hideable: &[&str]) -> Result<(), AttestationError> {
     for name in [
         "family_name",
         "given_name",
@@ -345,6 +354,9 @@ pub(crate) fn check_complete(
     if !types.contains(&PID_TYPE) {
         return Err(AttestationError::Missing("aka_vcts"));
     }
+    if types == [PID_TYPE] && !is_common(claims) {
+        return Err(AttestationError::Domestic);
+    }
     let has_place = ["country", "region", "locality"]
         .iter()
         .any(|name| member(claims, Some("place_of_birth"), name).is_some());
@@ -356,20 +368,61 @@ pub(crate) fn check_complete(
         return Err(AttestationError::Missing("nationalities"));
     }
 
-    let whole = ["place_of_birth", "nationalities", "sex", "picture"];
-    let whole = whole.map(|name| (None, name, name));
+    let whole = WHOLE.map(|name| (None, name, name));
     let texts = TEXTS.iter().filter_map(|(claim, parent, name, path, _)| {
-        // The place of birth is one attribute, and an address is several. The law does not
-        // name the trust anchor.
+        // The place of birth is one attribute, and an address is several. The trust anchor
+        // says nothing about the person. The law does not name the house number, which would
+        // show a part of the address in each presentation.
         let is_own = *parent != Some("place_of_birth") && *claim != PidText::TrustAnchor;
         is_own.then_some((*parent, *name, *path))
     });
     for (parent, name, path) in whole.into_iter().chain(texts) {
         let pointer =
             parent.map_or_else(|| format!("/{name}"), |parent| format!("/{parent}/{name}"));
-        if member(claims, parent, name).is_some() && !is_hideable(&pointer) {
+        if member(claims, parent, name).is_some() && !hideable.contains(&pointer.as_str()) {
             return Err(AttestationError::NotHideable(path));
         }
+    }
+    Ok(())
+}
+
+/// Whether every claim is one that the common type has.
+fn is_common(claims: &Object) -> bool {
+    let is_text = |parent: Option<&str>, name: &str| {
+        let mut rows = TEXTS.iter();
+        rows.any(|row| row.1 == parent && row.2 == name)
+    };
+    claims.iter().all(|(name, value)| {
+        let name: &str = name;
+        match name {
+            "address" | "place_of_birth" => value.as_object().is_none_or(|parts| {
+                let mut parts = parts.iter();
+                parts.all(|(part, _)| is_text(Some(name), part))
+            }),
+            _ => {
+                let mut others = NEVER_HIDEABLE
+                    .iter()
+                    .chain(&TECHNICAL)
+                    .chain(&RULEBOOK)
+                    .chain(&WHOLE);
+                is_text(None, name) || others.any(|other| *other == name)
+            }
+        }
+    })
+}
+
+/// Refuse what the Rulebook adds to the common type, because the law asks for a domestic type.
+pub(crate) fn check_published_text(claims: &Object) -> Result<(), AttestationError> {
+    if types_of(claims).map_err(AttestationError::Type)? != [PID_TYPE] {
+        return Ok(());
+    }
+    for name in RULEBOOK {
+        if claims.contains_key(name) {
+            return Err(AttestationError::NotAllowed(name));
+        }
+    }
+    if member(claims, Some("address"), "house_number").is_some() {
+        return Err(AttestationError::NotAllowed("address.house_number"));
     }
     Ok(())
 }
@@ -441,6 +494,6 @@ fn has_form(text: &str, form: Form) -> bool {
 
 /// Whether `text` has the form of an alpha-2 code. The list of codes changes, and a place of
 /// birth can be in a country that has none any more, so the code itself is not checked.
-fn is_country(text: &str) -> bool {
+pub(crate) fn is_country(text: &str) -> bool {
     text.len() == 2 && text.bytes().all(|byte| byte.is_ascii_uppercase())
 }

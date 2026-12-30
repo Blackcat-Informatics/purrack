@@ -3,7 +3,7 @@
 
 use core::fmt;
 
-use purrack_sdjwt::{Credential, Issuance, TypeError, Verified, types_of};
+use purrack_sdjwt::{Credential, Issuance, NEVER_HIDEABLE, TypeError, Verified, types_of};
 use purrdf_lex::json::{Object, Value};
 
 use crate::pid::{self, Pid};
@@ -48,6 +48,11 @@ pub enum AttestationError {
     Form(&'static str),
     /// The holder cannot keep this claim hidden by itself.
     NotHideable(&'static str),
+    /// The holder can hide this claim, or a part of it, and must not be able to.
+    Hideable(&'static str),
+    /// A claim that the common type of person identification data does not have. A domestic
+    /// type can define it.
+    Domestic,
 }
 
 impl fmt::Display for AttestationError {
@@ -59,6 +64,8 @@ impl fmt::Display for AttestationError {
             Self::NotAllowed(name) => write!(f, "the claim `{name}` is not allowed"),
             Self::Form(name) => write!(f, "`{name}` does not have its form"),
             Self::NotHideable(name) => write!(f, "the holder cannot hide the claim `{name}`"),
+            Self::Hideable(name) => write!(f, "the holder can hide the claim `{name}`"),
+            Self::Domestic => f.write_str("a claim needs a domestic type"),
         }
     }
 }
@@ -91,11 +98,12 @@ impl Attestation {
     /// # Errors
     /// [`AttestationError`] for a type or a category of another kind, for a technical claim or
     /// a header parameter that is absent or wrong, and for a visible claim of person
-    /// identification data that breaks its form. An issuer cannot let the holder hide a
-    /// technical claim. The absence of any other claim is no error, because the holder can
-    /// hide it.
+    /// identification data that breaks its form. No issuer may let the holder hide a technical claim, so
+    /// a qualified or public-sector attestation without `status` and `shortLived` is refused.
+    /// The absence of a claim that the holder can hide is no error.
     pub fn new(kind: Kind, seen: Verified) -> Result<Self, AttestationError> {
-        check(kind, seen.protected_header(), seen.claims())?;
+        let header = seen.protected_header();
+        check(kind, typ(header), header, seen.claims())?;
         Ok(Self { kind, seen })
     }
 
@@ -121,11 +129,18 @@ impl Attestation {
 /// Check an attestation of `kind` before its issuer signs it.
 ///
 /// # Errors
-/// As for [`Attestation::new`], and also for a mandatory claim that is absent, and for person
-/// identification data that the holder cannot hide claim by claim.
+/// As for [`Attestation::new`], and also for a mandatory claim that is absent, for a claim
+/// whose hiding breaks a rule, and for person identification data of the common type with a
+/// claim that needs a domestic type.
 pub fn check_issuance(kind: Kind, issuance: &Issuance<'_>) -> Result<(), AttestationError> {
-    let is_hideable = |pointer: &str| issuance.hideable.contains(&pointer);
-    check_complete(kind, &issuance.header, &issuance.claims, &is_hideable)
+    let typ = Some(issuance.kind);
+    let Issuance {
+        header,
+        claims,
+        hideable,
+        ..
+    } = issuance;
+    check_complete(kind, typ, header, claims, hideable)
 }
 
 /// Check a credential that a wallet accepted from its issuer, as an attestation of `kind`.
@@ -135,29 +150,40 @@ pub fn check_issuance(kind: Kind, issuance: &Issuance<'_>) -> Result<(), Attesta
 pub fn check_credential(kind: Kind, credential: &Credential) -> Result<(), AttestationError> {
     let no_type = AttestationError::Type(TypeError::NoType);
     let claims = credential.claims().as_object().ok_or(no_type)?;
-    let is_hideable = |pointer: &str| credential.hideable().any(|known| known == pointer);
-    check_complete(kind, credential.protected_header(), claims, &is_hideable)
+    let hideable: Vec<_> = credential.hideable().collect();
+    let header = credential.protected_header();
+    check_complete(kind, typ(header), header, claims, &hideable)
 }
 
 /// Check what only the published text of the law and of the ETSI specification asks for.
 ///
-/// The Commission advises against these rules, and its conformance tests do not apply them.
-/// Its advice has no legal effect. So no other check here asks for them, and an issuer that
-/// keeps to the published text calls this too.
+/// The Commission or its PID Rulebook advises otherwise, without legal effect, and its
+/// conformance tests follow that advice. So no other check here asks for these rules, and an
+/// issuer that keeps to the published text calls this too.
 ///
 /// # Errors
-/// [`AttestationError::Missing`] for `vct#integrity`, and for `x5u` or `x5t#S256` in the
-/// header of person identification data.
+/// [`AttestationError`] if
+/// - `vct#integrity` is absent, or `x5u` or `x5t#S256` in the header of person identification
+///   data,
+/// - one of `adm_nbf` and `adm_exp` is absent and the other is not, or one is no time,
+/// - person identification data of the common type has a claim that only the Rulebook defines.
 pub fn check_published_text(
     kind: Kind,
     header: &Object,
     claims: &Object,
 ) -> Result<(), AttestationError> {
     require(claims, "vct#integrity")?;
+    for (name, other) in [("adm_nbf", "adm_exp"), ("adm_exp", "adm_nbf")] {
+        if claims.contains_key(name) {
+            require(claims, other)?;
+        }
+        check_form(claims, name, is_time)?;
+    }
     if kind == Kind::Pid {
         for name in CERTIFICATE {
             require(header, name)?;
         }
+        pid::check_published_text(claims)?;
     }
     Ok(())
 }
@@ -165,66 +191,84 @@ pub fn check_published_text(
 /// The header parameters that name the certificate of the issuer.
 const CERTIFICATE: [&str; 2] = ["x5u", "x5t#S256"];
 
+/// The claims that name the issuer, which its qualified certificate names too.
+const ISSUER: [&str; 3] = ["issuing_authority", "issuing_country", "iss_reg_id"];
+
 /// Check what is known when nothing is hidden.
 fn check_complete(
     kind: Kind,
+    typ: Option<&str>,
     header: &Object,
     claims: &Object,
-    is_hideable: &dyn Fn(&str) -> bool,
+    hideable: &[&str],
 ) -> Result<(), AttestationError> {
-    check(kind, header, claims)?;
+    check(kind, typ, header, claims)?;
+    for name in NEVER_HIDEABLE {
+        let is_in = |pointer: &str| {
+            let rest = pointer.strip_prefix('/')?.strip_prefix(name)?;
+            Some(rest.is_empty() || rest.starts_with('/'))
+        };
+        if hideable.iter().any(|pointer| is_in(pointer) == Some(true)) {
+            return Err(AttestationError::Hideable(name));
+        }
+    }
     if kind.category().is_some() {
         require(claims, "category")?;
-        if !claims.contains_key("shortLived") {
-            require(claims, "status")?;
+        if !claims.contains_key("also_known_as") {
+            require(claims, "sub")?;
+        }
+    }
+    if let Some(other) = claims.get("subAttrs") {
+        if other.get("sub_id").is_none() && other.get("sub_aka").is_none() {
+            return Err(AttestationError::Missing("subAttrs.sub_id"));
+        }
+        if other.get("attrs").is_none() {
+            return Err(AttestationError::Missing("subAttrs.attrs"));
         }
     }
     if kind == Kind::Pid {
         // `date_of_issuance` and `date_of_expiry` say this for a person.
         for name in ["adm_nbf", "adm_exp"] {
-            if claims.contains_key(name) {
-                return Err(AttestationError::NotAllowed(name));
-            }
+            refuse(claims, name)?;
         }
-    }
-    if claims.contains_key("adm_nbf") != claims.contains_key("adm_exp") {
-        let is_start = claims.contains_key("adm_nbf");
-        let absent = if is_start { "adm_exp" } else { "adm_nbf" };
-        return Err(AttestationError::Missing(absent));
-    }
-    if kind == Kind::Pid {
-        pid::check_complete(claims, is_hideable)?;
+        pid::check_complete(claims, hideable)?;
     }
     Ok(())
 }
 
 /// Check what an issuer and a verifier can both see.
-fn check(kind: Kind, header: &Object, claims: &Object) -> Result<(), AttestationError> {
+fn check(
+    kind: Kind,
+    typ: Option<&str>,
+    header: &Object,
+    claims: &Object,
+) -> Result<(), AttestationError> {
+    if typ != Some("dc+sd-jwt") {
+        return Err(AttestationError::Form("typ"));
+    }
     check_kind(kind, claims)?;
-    let check = |name: &'static str, holds: fn(&Value) -> bool| match claims.get(name) {
-        Some(value) if !holds(value) => Err(AttestationError::Form(name)),
-        _ => Ok(()),
-    };
     for name in ["nbf", "exp"] {
         require(claims, name)?;
     }
-    check("vct#integrity", |value| value.as_str().is_some())?;
-    for name in ["nbf", "exp", "adm_nbf", "adm_exp"] {
-        check(name, |value| value.as_u64().is_some())?;
+    for name in ["nbf", "exp", "iat"] {
+        check_form(claims, name, is_time)?;
+    }
+    for name in ["vct#integrity", "sub", "jti"] {
+        check_form(claims, name, is_text)?;
     }
     for name in ["oneTime", "shortLived"] {
-        check(name, |value| matches!(value, Value::Null))?;
+        check_form(claims, name, |value| matches!(value, Value::Null))?;
     }
-    check("cnf", |value| {
-        let key = value.get("jwk").and_then(Value::as_object);
-        key.is_some_and(|key| !key.contains_key("d"))
+    check_form(claims, "cnf", |value| {
+        value.get("jwk").is_some_and(is_public_key)
     })?;
-    check("status", |value| value.as_object().is_some())?;
-    if claims.contains_key("aud") {
-        return Err(AttestationError::NotAllowed("aud"));
-    }
-    if claims.contains_key("shortLived") && claims.contains_key("status") {
-        return Err(AttestationError::NotAllowed("status"));
+    check_form(claims, "status", |value| value.as_object().is_some())?;
+    refuse(claims, "aud")?;
+    if claims.contains_key("shortLived") {
+        refuse(claims, "status")?;
+    } else if kind.category().is_some() {
+        // No issuer may let the holder hide it, so its absence is a fault for a verifier too.
+        require(claims, "status")?;
     }
     for name in CERTIFICATE {
         if let Some(value) = header.get(name) {
@@ -235,9 +279,61 @@ fn check(kind: Kind, header: &Object, claims: &Object) -> Result<(), Attestation
         }
     }
     if kind == Kind::Pid {
-        pid::check_forms(claims)?;
+        pid::check_forms(claims)
+    } else {
+        check_parties(kind, header, claims)
     }
-    Ok(())
+}
+
+/// Check the claims about the issuer and the subjects, which are others for PID.
+fn check_parties(kind: Kind, header: &Object, claims: &Object) -> Result<(), AttestationError> {
+    for name in ["issuing_authority", "iss_reg_id", "also_known_as"] {
+        check_form(claims, name, is_text)?;
+    }
+    check_form(claims, "issuing_country", |value| {
+        value.as_str().is_some_and(pid::is_country)
+    })?;
+    if claims.contains_key("sub") {
+        refuse(claims, "also_known_as")?;
+    }
+    if kind.category().is_some() {
+        // All attributes are about the one subject.
+        refuse(claims, "subAttrs")?;
+        if header.contains_key("x5c") {
+            for name in ISSUER {
+                refuse(claims, name)?;
+            }
+        }
+    }
+    check_form(claims, "subAttrs", |value| {
+        let has_form = |name, holds: fn(&Value) -> bool| value.get(name).is_none_or(holds);
+        value.as_object().is_some()
+            && has_form("sub_id", is_text)
+            && has_form("sub_aka", is_text)
+            && has_form("attrs", |value| value.as_array().is_some())
+            && !(value.get("sub_id").is_some() && value.get("sub_aka").is_some())
+    })
+}
+
+fn typ(header: &Object) -> Option<&str> {
+    header.get("typ")?.as_str()
+}
+
+fn is_text(value: &Value) -> bool {
+    value.as_str().is_some()
+}
+
+fn is_time(value: &Value) -> bool {
+    value.as_u64().is_some()
+}
+
+/// Whether `key` is a JWK that shows no secret: neither a private key nor a symmetric one.
+fn is_public_key(key: &Value) -> bool {
+    let kind = key.get("kty").and_then(Value::as_str);
+    let has_secret = ["d", "k", "priv"]
+        .iter()
+        .any(|name| key.get(name).is_some());
+    kind.is_some_and(|kind| kind != "oct") && !has_secret
 }
 
 pub(crate) fn require(claims: &Object, name: &'static str) -> Result<(), AttestationError> {
@@ -245,6 +341,25 @@ pub(crate) fn require(claims: &Object, name: &'static str) -> Result<(), Attesta
     is_there
         .then_some(())
         .ok_or(AttestationError::Missing(name))
+}
+
+fn refuse(claims: &Object, name: &'static str) -> Result<(), AttestationError> {
+    let is_absent = !claims.contains_key(name);
+    is_absent
+        .then_some(())
+        .ok_or(AttestationError::NotAllowed(name))
+}
+
+/// Check that the claim `name` holds if it is there.
+fn check_form(
+    claims: &Object,
+    name: &'static str,
+    holds: impl Fn(&Value) -> bool,
+) -> Result<(), AttestationError> {
+    match claims.get(name) {
+        Some(value) if !holds(value) => Err(AttestationError::Form(name)),
+        _ => Ok(()),
+    }
 }
 
 /// Check that the types and the stated categories fit `kind`.
@@ -258,8 +373,9 @@ fn check_kind(kind: Kind, claims: &Object) -> Result<(), AttestationError> {
         Kind::Pid => types.first().is_some_and(|name| is_pid(name)),
         _ => !types.iter().any(|name| is_pid(name)),
     };
-    let category_fits = claims
-        .get("category")
+    // The law excludes this claim from PID, so a domestic type can give it another meaning.
+    let category = claims.get("category").filter(|_| kind != Kind::Pid);
+    let category_fits = category
         .is_none_or(|category| category.as_str().is_some() && category.as_str() == kind.category());
     // The PID Rulebook gives this claim the value `PID`, and nothing gives it another.
     let label_fits = claims

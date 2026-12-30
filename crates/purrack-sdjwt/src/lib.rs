@@ -15,7 +15,7 @@ mod verify;
 
 pub use error::SdJwtError;
 pub use holder::{Challenge, Credential, Presentation};
-pub use issue::Issuance;
+pub use issue::{Issuance, NEVER_HIDEABLE};
 pub use jws::{Jws, SignError, SigningKey};
 pub use metadata::{
     ClaimMetadata, Hiding, MAX_METADATA_BYTES, MAX_TYPES, PathStep, TypeError, TypeMetadata,
