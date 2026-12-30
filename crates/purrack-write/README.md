@@ -11,8 +11,11 @@ The crate sends nothing. A caller passes each request to its exchange.
   blank nodes in inserts or deletes, variables that no condition names, and IRIs that N3
   cannot write. `Patch::to_n3` writes the patch only when `check` passes.
 - `check_graph` refuses a graph with a triple term. It records no loss.
-- `put_graph` and `post_graph` write a graph in a `Format` (Turtle or JSON-LD). The graph is
-  checked before its body is attached, so a refused graph builds no request.
+- `put_graph` and `post_graph` write a graph in a `Format` (Turtle or JSON-LD). The `triples`
+  are checked before the body is attached, so refused `triples` build no request. The check
+  covers `triples` only: the crate does not parse or compare the body, so a caller that passes
+  a body which encodes a triple term, with `triples` that hold none, is not refused. The
+  caller must pass the serialization of exactly `triples`.
 - `create`, `replace`, `create_container`, `create_in_container` (a `POST` to a container)
   and `delete` build the other requests. A create carries `If-None-Match: *`; an update
   carries `If-Match` with a strong entity tag. A container path ends in a slash.

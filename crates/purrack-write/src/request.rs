@@ -270,8 +270,12 @@ pub fn replace(
     with_body(Method::Put, target, headers, content_type, body)
 }
 
-/// Create or replace a graph with `PUT` in `format`. The graph is checked for triple terms
-/// before its body is attached, so a refused graph builds no request.
+/// Create or replace a graph with `PUT` in `format`. The `triples` are checked for triple terms
+/// before `body` is attached, so a refused `triples` builds no request.
+///
+/// The check covers `triples` only. The caller must pass `body` as the serialization of exactly
+/// `triples`: the crate neither parses nor compares `body`. A body that encodes a triple term,
+/// with `triples` that hold none, is sent.
 ///
 /// # Errors
 /// [`RequestError::Graph`] if a triple term is in the graph, [`RequestError::EntityTag`] for a
@@ -294,8 +298,9 @@ pub fn put_graph(
     with_body(Method::Put, target, headers, format.media_type(), body)
 }
 
-/// Create a graph in a container with `POST`, so that the server names it. The graph is checked
-/// for triple terms before its body is attached.
+/// Create a graph in a container with `POST`, so that the server names it. The `triples` are
+/// checked for triple terms before `body` is attached. As for [`put_graph`], the check covers
+/// `triples` only, and `body` must be the serialization of exactly `triples`.
 ///
 /// # Errors
 /// [`RequestError::ContainerPath`] if `container` does not end in a slash, and
