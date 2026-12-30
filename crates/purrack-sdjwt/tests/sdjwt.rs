@@ -74,6 +74,12 @@ fn digest(disclosure: &str) -> String {
     String::from_utf8(out.to_vec()).unwrap()
 }
 
+fn decode(text: &str) -> String {
+    let mut out = vec![0; thin_rust_base64::decoded_url_len(text.as_bytes()).unwrap()];
+    thin_rust_base64::decode_url_to_slice(text.as_bytes(), &mut out).unwrap();
+    String::from_utf8(out).unwrap()
+}
+
 fn verify(text: &str, policy: &Policy<'_>) -> Result<Value, SdJwtError> {
     let seen = SdJwt::parse(text)?.verify(policy, SHOP, KeyBinding::NotRequired)?;
     Ok(Value::Object(seen.claims().clone()))
@@ -149,6 +155,45 @@ fn a_holder_shows_a_nested_claim_and_nothing_else() {
         held.present(&["/name", "/age"]).unwrap_err(),
         SdJwtError::NoSuchClaim(1)
     );
+}
+
+/// Every list of digests in `value`.
+fn digests(value: &Value, found: &mut Vec<Vec<String>>) {
+    if let Some(object) = value.as_object() {
+        if let Some(list) = object.get("_sd").and_then(Value::as_array) {
+            let texts = list.iter().map(|one| one.as_str().unwrap().to_owned());
+            found.push(texts.collect());
+        }
+        object.values().for_each(|value| digests(value, found));
+    }
+    let items = value.as_array().into_iter().flatten();
+    items.for_each(|value| digests(value, found));
+}
+
+#[test]
+fn the_order_of_the_digests_does_not_show_the_order_of_the_claims() {
+    // Lists in the signed claims, in a visible object and in a hidden one.
+    let claims = r#"{"a":1,"b":2,"c":3,"d":4,"e":5,"open":{"a":1,"b":2,"c":3,"d":4,"e":5},
+        "shut":{"a":1,"b":2,"c":3,"d":4,"e":5}}"#;
+    let names = ["a", "b", "c", "d", "e"];
+    let mut hideable: Vec<_> = ["", "/open", "/shut"]
+        .iter()
+        .flat_map(|at| names.map(|name| format!("{at}/{name}")))
+        .collect();
+    hideable.push("/shut".into());
+    let hideable: Vec<_> = hideable.iter().map(String::as_str).collect();
+    let text = issue(claims, &hideable).unwrap().to_text();
+    let mut found = Vec::new();
+    for part in text.split('~').filter(|part| !part.is_empty()) {
+        let part = part.split('.').nth(1).unwrap_or(part);
+        digests(&value(&decode(part)), &mut found);
+    }
+    let mut lengths: Vec<_> = found.iter().map(Vec::len).collect();
+    lengths.sort_unstable();
+    assert_eq!(lengths, [5, 5, 6]);
+    for list in found {
+        assert!(list.is_sorted(), "{list:?}");
+    }
 }
 
 #[test]
