@@ -249,23 +249,31 @@ impl<E: HttpExchange> Client<E> {
     }
 
     /// Find the WAC document that controls a resource: its own, or else the nearest one of
-    /// a container below `root`, the root container of the storage. The walk is the one of
-    /// [`Effective::discover`], with each step read by [`Client::access_control`].
+    /// the containers from its parent up to and including `root`, the root container of the
+    /// storage. The walk is the one of [`Effective::discover`], with each step read by
+    /// [`Client::access_control`].
+    ///
+    /// Both URLs are taken in the spelling that the client sends, so the source that the
+    /// walk reports matches the rules of the document. The source is the URL asked for at
+    /// each step, not the URL that answered after a redirect.
     ///
     /// The caller evaluates a request with [`Effective::evaluate`], which uses no network. A
     /// document in another language stops the walk with an error. Skipping it would pass over
     /// the rules of another access model.
     ///
     /// # Errors
-    /// [`DiscoveryError::OutsideRoot`] and [`DiscoveryError::NoRootDocument`] as for
-    /// [`Effective::discover`]. [`DiscoveryError::Fetch`] carries the [`ReadError`] of a step,
-    /// including [`ReadError::NotWac`] for a document in Access Control Policy.
+    /// [`DiscoveryError::Fetch`] with a [`ReadError`] if either URL is not an HTTP URL that
+    /// the client accepts, or if a step fails, including [`ReadError::NotWac`] for a document
+    /// in Access Control Policy. [`DiscoveryError::OutsideRoot`] and
+    /// [`DiscoveryError::NoRootDocument`] as for [`Effective::discover`].
     pub fn wac_effective(
         &self,
         url: &str,
         root: &str,
     ) -> Result<Effective, DiscoveryError<ReadError>> {
-        Effective::discover(url, root, |candidate| {
+        let url = http_url(url).map_err(DiscoveryError::Fetch)?;
+        let root = http_url(root).map_err(DiscoveryError::Fetch)?;
+        Effective::discover(url.as_str(), root.as_str(), |candidate| {
             let Some(control) = self.access_control(candidate)? else {
                 return Ok(None);
             };
