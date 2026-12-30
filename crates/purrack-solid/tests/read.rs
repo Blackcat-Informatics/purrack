@@ -95,6 +95,25 @@ fn a_storage_named_only_in_a_named_graph_is_not_a_claim_of_the_profile() {
 }
 
 #[test]
+fn a_webid_walks_up_to_the_storage_that_names_itself() {
+    // The card and its container are no storage. The storage names itself by a link that
+    // has no anchor, so the walk from the WebID reaches it, and its fragment is not sent.
+    with(include_str!("pod/profile-walk.json"), |client| {
+        let storage = client.storage_of(&at("profile/card#me"));
+        assert_eq!(storage.expect("an answer").as_deref(), Some(POD));
+    });
+}
+
+#[test]
+fn a_webid_at_the_root_is_answered_by_the_storage_itself() {
+    // The storage's own response names it by an unanchored link, so no walk is needed.
+    with(include_str!("pod/storage-root.json"), |client| {
+        let storage = client.storage_of(&format!("{POD}#me"));
+        assert_eq!(storage.expect("an answer").as_deref(), Some(POD));
+    });
+}
+
+#[test]
 fn a_walk_gives_up_after_its_limit_of_requests() {
     with(include_str!("pod/walk-limit.json"), |client| {
         let url = "https://deep.test/s0/s1/s2/s3/s4/s5/s6/s7/s8/s9/s10/s11/s12/s13/s14/s15/s16/s17/s18/s19/s20/s21/s22/s23/s24/s25/s26/s27/s28/s29/s30/s31/s32/s33/s34/s35/s36/s37/s38/s39/x";
