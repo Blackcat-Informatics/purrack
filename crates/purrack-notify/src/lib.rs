@@ -233,18 +233,26 @@ pub fn check_subscription(
     channel: &str,
     offered: &[&str],
 ) -> Result<(), Refusal> {
-    let mut parts = content_type.split(';').map(str::trim);
+    let mut parts = split_outside_quotes(content_type, ';').into_iter();
     let media_type = parts.next().unwrap_or_default();
     if !media_type.eq_ignore_ascii_case(JSON_LD) {
         return Err(Refusal::UnsupportedMediaType {
             media_type: media_type.to_owned(),
         });
     }
-    for (name, value) in parts.filter_map(|part| part.split_once('=')) {
-        let profile = value.trim_matches('"');
-        if name.eq_ignore_ascii_case("profile") && profile != CONTEXT {
+    for part in parts {
+        let Some((name, value)) = part.split_once('=') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("profile") {
+            continue;
+        }
+        // JSON-LD gives `profile` as a space-separated list. One known URI satisfies it, and
+        // a list with no known URI is refused.
+        let value = value.trim().trim_matches('"');
+        if !value.split_whitespace().any(|uri| uri == CONTEXT) {
             return Err(Refusal::UnsupportedProfile {
-                profile: profile.to_owned(),
+                profile: value.to_owned(),
             });
         }
     }
@@ -254,4 +262,23 @@ pub fn check_subscription(
         });
     }
     Ok(())
+}
+
+/// Splits `text` at each `separator` that lies outside a quoted string.
+fn split_outside_quotes(text: &str, separator: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut quoted = false;
+    let mut start = 0;
+    for (at, character) in text.char_indices() {
+        match character {
+            '"' => quoted = !quoted,
+            c if c == separator && !quoted => {
+                parts.push(text.get(start..at).unwrap_or_default().trim());
+                start = at + c.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    parts.push(text.get(start..).unwrap_or_default().trim());
+    parts
 }

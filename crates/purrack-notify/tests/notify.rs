@@ -146,14 +146,27 @@ fn a_message_with_several_types_needs_exactly_one_known_kind() {
 }
 
 #[test]
-fn a_profile_other_than_the_context_is_refused_with_415() {
-    let check = |profile: &str| {
-        let content_type = format!("application/ld+json; profile=\"{profile}\"");
-        check_subscription(&content_type, CHANNEL, &[CHANNEL])
-    };
-    assert_eq!(check(CONTEXT), Ok(()));
-    let refusal = check("https://pod.test/other").expect_err("an unknown profile");
+fn a_profile_must_name_the_context_among_its_uris() {
+    let check = |content_type: &str| check_subscription(content_type, CHANNEL, &[CHANNEL]);
+    assert_eq!(
+        check(&format!("application/ld+json; profile=\"{CONTEXT}\"")),
+        Ok(())
+    );
+    // JSON-LD gives profile as a list, so a supported URI in it satisfies the request.
+    let list = format!(
+        "application/ld+json; profile=\"http://www.w3.org/ns/json-ld#compacted {CONTEXT}\""
+    );
+    assert_eq!(check(&list), Ok(()));
+    // A list without the context is refused, even when it names one other URI.
+    let refusal = check("application/ld+json; profile=\"https://pod.test/other\"")
+        .expect_err("an unknown profile");
     assert_eq!(refusal.status(), 415);
+    let mixed_unknown =
+        check("application/ld+json; profile=\"https://pod.test/a https://pod.test/b\"")
+            .expect_err("no known profile in the list");
+    assert_eq!(mixed_unknown.status(), 415);
+    // A quoted semicolon does not start a new parameter, and other parameters are ignored.
+    assert_eq!(check("application/ld+json; note=\"x; profile=y\""), Ok(()));
 }
 
 const DESCRIPTION: &str = r#"{
