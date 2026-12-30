@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- Add `purrack-write`: the conditional requests that create, replace, patch and
+  delete resources in a Solid pod, with typed refusals. It sends nothing.
 - Add `purrack-repo`: the Merkle Search Tree of the AT Protocol, version 3
   commits, CAR files of whole repositories, slices whose changes are verified,
   proofs of a record or its absence, and the storage of the blocks in GTS files.
