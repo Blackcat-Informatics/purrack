@@ -521,7 +521,10 @@ fn an_inherited_rule_is_found_through_the_walk_past_a_document_that_is_absent() 
         // The same resource in another spelling reaches the same document and grant, since the
         // walk takes its URLs in the spelling that the client sends.
         let spelled = client
-            .wac_effective("https://POD.test:443/cat/inner/x", POD)
+            .wac_effective(
+                "https://POD.test:443/cat/inner/x",
+                "https://POD.test:443/cat/",
+            )
             .expect("the same document");
         assert_eq!(spelled.source(), at("inner/"));
         assert!(spelled.evaluate(Mode::Read, request(), &groups).granted);
