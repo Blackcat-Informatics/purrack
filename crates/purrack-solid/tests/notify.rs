@@ -103,6 +103,12 @@ fn a_target_that_is_no_notification_description_is_passed_over_and_a_malformed_l
             .expect_err("a malformed Link line");
         assert!(matches!(malformed, ReadError::LinkField { .. }));
 
+        // A target that is passed over does not hide a malformed line beside it.
+        let hidden = client
+            .notification_descriptions("https://pod.test/cat/mixed")
+            .expect_err("a malformed Link line beside an ordinary description");
+        assert!(matches!(hidden, ReadError::LinkField { .. }));
+
         // A refusal keeps the code that the service gave, in its status error.
         let refusal = client
             .subscribe(

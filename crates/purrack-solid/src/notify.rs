@@ -26,7 +26,7 @@ impl<E: HttpExchange> Client<E> {
     /// parse is an error. The result is empty if no target is a notification description.
     ///
     /// # Errors
-    /// [`ReadError::LinkField`] if a line of `Link` is malformed and no target is named, any
+    /// [`ReadError::LinkField`] if a line of `Link` is malformed and no description is found, any
     /// [`ReadError`] of getting a target, including [`ReadError::Status`] for a target that
     /// answers with a failure, and [`ReadError::Notification`] for a notification description
     /// that does not parse.
@@ -36,17 +36,17 @@ impl<E: HttpExchange> Client<E> {
         targets.extend(resource.related(STORAGE_DESCRIPTION)?);
         targets.sort();
         targets.dedup();
-        if let (true, Some(error)) = (targets.is_empty(), resource.link_faults().first()) {
-            return Err(ReadError::LinkField {
-                url: resource.url().to_owned(),
-                error: *error,
-            });
-        }
         let mut found = Vec::new();
         for target in &targets {
             if let Some(description) = self.description(target)? {
                 found.push(description);
             }
+        }
+        if let (true, Some(error)) = (found.is_empty(), resource.link_faults().first()) {
+            return Err(ReadError::LinkField {
+                url: resource.url().to_owned(),
+                error: *error,
+            });
         }
         Ok(found)
     }
