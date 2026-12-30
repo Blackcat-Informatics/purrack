@@ -61,6 +61,14 @@ After a change of dependencies, run `cargo raf-census discovery-skills` and look
 for guidance in the source of each new crate. Record an approved skill in
 `raf-skills.ttl`.
 
+`raf-deps.ttl` holds the policy for the dependencies of this workspace. The same
+tool reads it and names the places where a crate of ours could replace a
+dependency. No gate runs this scan:
+
+```sh
+cargo raf-census deps scan
+```
+
 ## Establish the origin
 
 Contributors are responsible for the provenance and licensing of everything
