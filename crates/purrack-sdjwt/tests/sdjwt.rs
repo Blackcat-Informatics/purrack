@@ -16,8 +16,9 @@ use std::cell::Cell;
 use common::{ACCEPT, NOW, credential, encode, policy, signed, value};
 use purrack_exchange::{Entropy, Unavailable, UnixTime};
 use purrack_sdjwt::{
-    Challenge, Issuance, Jws, KeyBinding, MAX_DISCLOSURES, MAX_TEXT_BYTES, Policy, SdJwt,
-    SdJwtError, SignError, SigningKey,
+    Challenge, Hiding, Issuance, Jws, KeyBinding, MAX_DISCLOSURES, MAX_METADATA_BYTES,
+    MAX_TEXT_BYTES, MAX_TYPES, PathStep, Policy, SdJwt, SdJwtError, SignError, SigningKey,
+    TypeError, TypeMetadata, types_of,
 };
 use purrdf_lex::json::{Object, Value};
 use thin_rust_sha2::Sha256;
@@ -518,4 +519,269 @@ fn no_debug_output_shows_a_claim() {
     for secret in ["Ada", "Paris", "n-secret", hidden] {
         assert!(!shown.contains(secret), "{secret} in {shown}");
     }
+}
+
+/// Read the metadata for a credential with these claims from these documents.
+fn metadata(claims: &str, documents: &[(&str, &str)]) -> Result<TypeMetadata, TypeError> {
+    let claims = value(claims);
+    TypeMetadata::read(claims.as_object().unwrap(), |name| {
+        let found = documents.iter().find(|(of, _)| *of == name)?;
+        Some(found.1.as_bytes().to_vec())
+    })
+}
+
+fn integrity(hash: &str, digest: &[u8]) -> String {
+    let mut out = vec![0; thin_rust_base64::encoded_len(digest.len()).unwrap()];
+    thin_rust_base64::encode_to_slice(digest, &mut out).unwrap();
+    format!("{hash}-{}", String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn a_type_inherits_the_rules_of_the_type_that_it_extends() {
+    let base = r#"{"vct":"base","display":[{"name":"Base"}],"claims":[
+        {"path":["name"],"mandatory":true,"display":[{"label":"Name"},{"label":"Nom"}]},
+        {"path":["langs",null],"sd":"always"},
+        {"path":["langs",0]}]}"#;
+    let child = format!(
+        r#"{{"vct":"child","extends":"base","extends#integrity":"{}","claims":[
+            {{"path":["name"],"sd":"always","display":[{{"label":"Naam"}}]}},
+            {{"path":["age"]}}]}}"#,
+        integrity("sha256", &Sha256::digest(base.as_bytes()))
+    );
+    let documents = [("child", child.as_str()), ("base", base)];
+    let read = metadata(r#"{"vct":"child"}"#, &documents).unwrap();
+    assert_eq!(read.chain(), ["child", "base"]);
+    assert_eq!(read.display(), Some(&value(r#"[{"name":"Base"}]"#)));
+    let claims: Vec<_> = read
+        .claims()
+        .iter()
+        .map(|claim| (claim.path.as_slice(), claim.mandatory, claim.hiding))
+        .collect();
+    let name = |text: &str| PathStep::Name(text.into());
+    assert_eq!(
+        claims,
+        [
+            (&[name("name")][..], true, Hiding::Always),
+            (&[name("langs"), PathStep::All], false, Hiding::Always),
+            (&[name("langs"), PathStep::Index(0)], false, Hiding::Allowed),
+            (&[name("age")], false, Hiding::Allowed),
+        ]
+    );
+    assert_eq!(
+        read.claims()[0].display,
+        Some(value(r#"[{"label":"Naam"}]"#))
+    );
+
+    // What a child cannot take back.
+    for (inherited, own) in [
+        (r#""mandatory":true"#, r#""mandatory":false"#),
+        (r#""sd":"always""#, r#""sd":"never""#),
+        (r#""sd":"never""#, r#""sd":"allowed""#),
+    ] {
+        let base = format!(r#"{{"vct":"base","claims":[{{"path":["a"],{inherited}}}]}}"#);
+        let child =
+            format!(r#"{{"vct":"child","extends":"base","claims":[{{"path":["a"],{own}}}]}}"#);
+        let documents = [("child", child.as_str()), ("base", base.as_str())];
+        assert_eq!(
+            metadata(r#"{"vct":"child"}"#, &documents),
+            Err(TypeError::Weakened(0)),
+            "{own}"
+        );
+    }
+}
+
+#[test]
+fn metadata_that_does_not_belong_to_the_type_is_refused() {
+    let plain = r#"{"vct":"a"}"#;
+    let long = format!(r#"{{"vct":"a","x":"{}"}}"#, "x".repeat(MAX_METADATA_BYTES));
+    for (document, error) in [
+        (r#"{"vct":"b"}"#, TypeError::OtherType(0)),
+        (r#"{"vct":"a","extends":"a"}"#, TypeError::Circular),
+        (r#"{"vct":"a","extends":"b"}"#, TypeError::Unavailable(1)),
+        (r#"{"vct":"a","extends":1}"#, TypeError::Document(0)),
+        (r#"{"vct":"a","vct":"a"}"#, TypeError::Document(0)),
+        (r#"["a"]"#, TypeError::Document(0)),
+        (long.as_str(), TypeError::Document(0)),
+    ] {
+        assert_eq!(metadata(plain, &[("a", document)]), Err(error));
+    }
+    for claim in [
+        "{}",
+        r#"{"path":[]}"#,
+        r#"{"path":[-1]}"#,
+        r#"{"path":[1.5]}"#,
+        r#"{"path":[["a"]]}"#,
+        r#"{"path":["a"],"mandatory":"yes"}"#,
+        r#"{"path":["a"],"sd":"maybe"}"#,
+        r#"{"path":["a"],"sd":null}"#,
+        "1",
+    ] {
+        let document = format!(r#"{{"vct":"a","claims":[{claim}]}}"#);
+        assert_eq!(
+            metadata(plain, &[("a", &document)]),
+            Err(TypeError::Document(0)),
+            "{claim}"
+        );
+    }
+    // A chain without an end.
+    let claims = value(r#"{"vct":"0"}"#);
+    let mut next = 0;
+    let endless = TypeMetadata::read(claims.as_object().unwrap(), |name| {
+        next += 1;
+        Some(format!(r#"{{"vct":"{name}","extends":"{next}"}}"#).into_bytes())
+    });
+    assert_eq!(endless, Err(TypeError::TooManyTypes));
+    assert_eq!(next, MAX_TYPES);
+
+    let types = |claims: &str| {
+        let claims = value(claims);
+        types_of(claims.as_object().unwrap()).map(|types| types.join(" "))
+    };
+    assert_eq!(
+        types(r#"{"vct":"a","aka_vcts":["b","c"]}"#),
+        Ok("a b c".into())
+    );
+    for wrong in ["[]", r#"["a"]"#, r#"["b",1]"#, r#""b""#] {
+        assert_eq!(
+            types(&format!(r#"{{"vct":"a","aka_vcts":{wrong}}}"#)),
+            Err(TypeError::Claim("aka_vcts")),
+            "{wrong}"
+        );
+    }
+    assert_eq!(types(r#"{"vct":1}"#), Err(TypeError::NoType));
+}
+
+#[test]
+fn the_strongest_digest_of_a_document_decides() {
+    let document = r#"{"vct":"a"}"#;
+    let bytes = document.as_bytes();
+    let short = integrity("sha256", &Sha256::digest(bytes));
+    let middle = integrity("sha384", &thin_rust_sha2::Sha384::digest(bytes));
+    let strong = integrity("sha512", &thin_rust_sha2::Sha512::digest(bytes));
+    let other = integrity("sha512", &thin_rust_sha2::Sha512::digest(b"other"));
+    let check = |expected: &str| {
+        let claims = format!(r#"{{"vct":"a","vct#integrity":"{expected}"}}"#);
+        metadata(&claims, &[("a", document)]).map(|_| ())
+    };
+    for good in [
+        short.clone(),
+        middle.clone(),
+        format!("{short}?option"),
+        format!("{other} {strong}"),
+        format!("md5-AAAA {short}"),
+    ] {
+        assert_eq!(check(&good), Ok(()), "{good}");
+    }
+    for bad in [
+        String::new(),
+        "md5-AAAA".into(),
+        format!("{short} {other}"),
+        format!("{middle} {other}"),
+        short.replace("sha256", "sha384"),
+    ] {
+        assert_eq!(check(&bad), Err(TypeError::Integrity(0)), "{bad}");
+    }
+}
+
+/// Check the credential with `claims`, first as its holder and then as a verifier who sees
+/// `shown`, against one rule.
+fn check(
+    claims: &str,
+    hideable: &[&str],
+    shown: &[&str],
+    rule: &str,
+) -> [Result<(), TypeError>; 2] {
+    let document = format!(r#"{{"vct":"t","claims":[{rule}]}}"#);
+    let rules = metadata(r#"{"vct":"t"}"#, &[("t", &document)]).unwrap();
+    let policy = policy(ACCEPT);
+    let held = issue(claims, hideable).unwrap().accept(&policy).unwrap();
+    let sent = held.present(shown).unwrap();
+    let seen = SdJwt::parse(sent.as_str())
+        .unwrap()
+        .verify(&policy, SHOP, KeyBinding::NotRequired)
+        .unwrap();
+    [
+        rules.check_credential(&held),
+        rules.check_presentation(&seen),
+    ]
+}
+
+#[test]
+fn a_credential_keeps_the_rules_of_its_type() {
+    let claims = r#"{"name":"Ada","open":{"a":1},"list":[{"x":1},{"x":2},{"y":3}],"none":[]}"#;
+    let hideable = ["/name", "/list/0", "/list/2", "/list/1/x"];
+    let missing = Err(TypeError::Missing(0));
+    let hiding = Err(TypeError::Hideable(0));
+    let path = Err(TypeError::Path(0));
+    for (rule, holder, verifier) in [
+        // The verifier cannot tell a hidden claim from an absent one.
+        (r#"{"path":["name"],"mandatory":true}"#, Ok(()), Ok(())),
+        (r#"{"path":["age"],"mandatory":true}"#, missing, Ok(())),
+        (r#"{"path":["age"]}"#, Ok(()), Ok(())),
+        // Nothing is hidden in this object, so both can tell.
+        (
+            r#"{"path":["open","b"],"mandatory":true}"#,
+            missing,
+            missing,
+        ),
+        // The places are those of the issuer.
+        (r#"{"path":["list",2],"mandatory":true}"#, Ok(()), Ok(())),
+        (r#"{"path":["list",3],"mandatory":true}"#, missing, missing),
+        (
+            r#"{"path":["list",2,"y"],"mandatory":true}"#,
+            Ok(()),
+            Ok(()),
+        ),
+        (
+            r#"{"path":["list",null,"x"],"mandatory":true}"#,
+            missing,
+            Ok(()),
+        ),
+        (
+            r#"{"path":["none",null,"x"],"mandatory":true}"#,
+            Ok(()),
+            Ok(()),
+        ),
+        (r#"{"path":["name"],"sd":"always"}"#, Ok(()), Ok(())),
+        (r#"{"path":["name"],"sd":"never"}"#, hiding, Ok(())),
+        (r#"{"path":["open"],"sd":"always"}"#, hiding, hiding),
+        (r#"{"path":["open"],"sd":"never"}"#, Ok(()), Ok(())),
+        (r#"{"path":["list",0],"sd":"never"}"#, hiding, hiding),
+        (r#"{"path":["list",1],"sd":"never"}"#, Ok(()), Ok(())),
+        (r#"{"path":["list",1],"sd":"always"}"#, hiding, hiding),
+        (r#"{"path":["list",2],"sd":"always"}"#, Ok(()), Ok(())),
+        (r#"{"path":["list",null],"sd":"never"}"#, hiding, hiding),
+        // A part of a hidden element is not itself hidden.
+        (r#"{"path":["list",0,"x"],"sd":"always"}"#, hiding, Ok(())),
+        (r#"{"path":["open",0]}"#, path, path),
+        (r#"{"path":["open",null]}"#, path, path),
+        (r#"{"path":["list","x"]}"#, path, path),
+    ] {
+        assert_eq!(
+            check(claims, &hideable, &[], rule),
+            [holder, verifier],
+            "{rule}"
+        );
+    }
+    // The element at the place 1 keeps its place when the one before it is visible.
+    let rule = r#"{"path":["list",1,"x"],"sd":"always","mandatory":true}"#;
+    assert_eq!(
+        check(claims, &hideable, &["/list/0", "/list/1/x"], rule),
+        [Ok(()), Ok(())]
+    );
+}
+
+#[test]
+fn the_work_of_a_check_has_a_limit() {
+    // Each rule searches the whole object for a member that is not there.
+    let members: Vec<_> = (0..5_000).map(|n| format!(r#""{n}":0"#)).collect();
+    let rules = vec![r#"{"path":["x"]}"#; 5_000].join(",");
+    let claims = format!("{{{}}}", members.join(","));
+    // Equal paths are one rule.
+    assert_eq!(check(&claims, &[], &[], &rules), [Ok(()), Ok(())]);
+    let rules: Vec<_> = (0..5_000)
+        .map(|n| format!(r#"{{"path":["x{n}"]}}"#))
+        .collect();
+    let limit = Err(TypeError::Limit);
+    assert_eq!(check(&claims, &[], &[], &rules.join(",")), [limit; 2]);
 }

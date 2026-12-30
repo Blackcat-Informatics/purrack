@@ -1,0 +1,421 @@
+// SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+// SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+//! Person identification data as SD-JWT VC, by the PID Rulebook, chapters 2 and 4.
+
+use core::fmt;
+
+use purrdf_iri::parse_uri;
+use purrdf_lex::json::{Object, Value};
+use purrdf_xsd::rfc3339::parse_date;
+use thin_rust_base64::{Whitespace, decode_to_slice, decoded_len};
+
+use crate::attestation::{AttestationError, Kind, check_kind};
+
+/// The type of person identification data that is common to the Union.
+pub const PID_TYPE: &str = "urn:eudi:pid:1";
+
+/// What the common type and every domestic type begin with.
+pub(crate) const NAMESPACE: &str = "urn:eudi:pid:";
+
+/// A claim whose value is a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PidText {
+    /// `family_name`
+    FamilyName,
+    /// `given_name`
+    GivenName,
+    /// `birthdate`, as `YYYY-MM-DD`
+    Birthdate,
+    /// `place_of_birth.country`, as two letters
+    BirthCountry,
+    /// `place_of_birth.region`
+    BirthRegion,
+    /// `place_of_birth.locality`
+    BirthLocality,
+    /// `address.formatted`
+    Address,
+    /// `address.country`, as two letters
+    AddressCountry,
+    /// `address.region`
+    AddressRegion,
+    /// `address.locality`
+    AddressLocality,
+    /// `address.postal_code`
+    AddressPostalCode,
+    /// `address.street_address`
+    AddressStreet,
+    /// `address.house_number`
+    AddressHouseNumber,
+    /// `birth_family_name`
+    BirthFamilyName,
+    /// `birth_given_name`
+    BirthGivenName,
+    /// `email`
+    Email,
+    /// `phone_number`, as `+` and digits
+    PhoneNumber,
+    /// `personal_administrative_number`
+    PersonalAdministrativeNumber,
+    /// `issuing_authority`
+    IssuingAuthority,
+    /// `issuing_country`, as two letters
+    IssuingCountry,
+    /// `issuing_jurisdiction`, as a country and a subdivision of it
+    IssuingJurisdiction,
+    /// `document_number`
+    DocumentNumber,
+    /// `date_of_issuance`, as `YYYY-MM-DD`
+    DateOfIssuance,
+    /// `date_of_expiry`, as `YYYY-MM-DD`: the end of the administrative validity, and not of
+    /// this credential
+    DateOfExpiry,
+    /// `trust_anchor`, as a URL
+    TrustAnchor,
+}
+
+/// The form of a text.
+#[derive(Clone, Copy)]
+enum Form {
+    Any,
+    Date,
+    Country,
+    Subdivision,
+    Phone,
+    Email,
+    Url,
+}
+
+/// Each text with the object around it, its name there, its name in an error and its form.
+type Row = (
+    PidText,
+    Option<&'static str>,
+    &'static str,
+    &'static str,
+    Form,
+);
+
+const TEXTS: [Row; 25] = {
+    use PidText as T;
+    const fn top(claim: T, name: &'static str, form: Form) -> Row {
+        (claim, None, name, name, form)
+    }
+    const BIRTH: Option<&str> = Some("place_of_birth");
+    const HOME: Option<&str> = Some("address");
+    [
+        top(T::FamilyName, "family_name", Form::Any),
+        top(T::GivenName, "given_name", Form::Any),
+        top(T::Birthdate, "birthdate", Form::Date),
+        (
+            T::BirthCountry,
+            BIRTH,
+            "country",
+            "place_of_birth.country",
+            Form::Country,
+        ),
+        (
+            T::BirthRegion,
+            BIRTH,
+            "region",
+            "place_of_birth.region",
+            Form::Any,
+        ),
+        (
+            T::BirthLocality,
+            BIRTH,
+            "locality",
+            "place_of_birth.locality",
+            Form::Any,
+        ),
+        (
+            T::Address,
+            HOME,
+            "formatted",
+            "address.formatted",
+            Form::Any,
+        ),
+        (
+            T::AddressCountry,
+            HOME,
+            "country",
+            "address.country",
+            Form::Country,
+        ),
+        (
+            T::AddressRegion,
+            HOME,
+            "region",
+            "address.region",
+            Form::Any,
+        ),
+        (
+            T::AddressLocality,
+            HOME,
+            "locality",
+            "address.locality",
+            Form::Any,
+        ),
+        (
+            T::AddressPostalCode,
+            HOME,
+            "postal_code",
+            "address.postal_code",
+            Form::Any,
+        ),
+        (
+            T::AddressStreet,
+            HOME,
+            "street_address",
+            "address.street_address",
+            Form::Any,
+        ),
+        (
+            T::AddressHouseNumber,
+            HOME,
+            "house_number",
+            "address.house_number",
+            Form::Any,
+        ),
+        top(T::BirthFamilyName, "birth_family_name", Form::Any),
+        top(T::BirthGivenName, "birth_given_name", Form::Any),
+        top(T::Email, "email", Form::Email),
+        top(T::PhoneNumber, "phone_number", Form::Phone),
+        top(
+            T::PersonalAdministrativeNumber,
+            "personal_administrative_number",
+            Form::Any,
+        ),
+        top(T::IssuingAuthority, "issuing_authority", Form::Any),
+        top(T::IssuingCountry, "issuing_country", Form::Country),
+        top(
+            T::IssuingJurisdiction,
+            "issuing_jurisdiction",
+            Form::Subdivision,
+        ),
+        top(T::DocumentNumber, "document_number", Form::Any),
+        top(T::DateOfIssuance, "date_of_issuance", Form::Date),
+        top(T::DateOfExpiry, "date_of_expiry", Form::Date),
+        top(T::TrustAnchor, "trust_anchor", Form::Url),
+    ]
+};
+
+/// The value of the claim `sex`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[expect(missing_docs, reason = "the rulebook gives each value one word")]
+pub enum Sex {
+    NotKnown,
+    Male,
+    Female,
+    Other,
+    Inter,
+    Diverse,
+    Open,
+    NotApplicable,
+}
+
+impl Sex {
+    fn read(value: &Value) -> Option<Self> {
+        Some(match value.as_u64()? {
+            0 => Self::NotKnown,
+            1 => Self::Male,
+            2 => Self::Female,
+            3 => Self::Other,
+            4 => Self::Inter,
+            5 => Self::Diverse,
+            6 => Self::Open,
+            9 => Self::NotApplicable,
+            _ => return None,
+        })
+    }
+}
+
+/// The value of the claim `picture`.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Picture {
+    /// The person chose to have none.
+    OptedOut,
+    /// The bytes of a JPEG file. Only its first bytes are checked.
+    Jpeg(Vec<u8>),
+}
+
+impl fmt::Debug for Picture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::OptedOut => "OptedOut",
+            Self::Jpeg(_) => "Jpeg(..)",
+        })
+    }
+}
+
+impl Picture {
+    fn read(value: &Value) -> Option<Self> {
+        let text = value.as_str()?;
+        if text.is_empty() {
+            return Some(Self::OptedOut);
+        }
+        let data = text.strip_prefix("data:image/jpeg;base64,")?.as_bytes();
+        let mut bytes = vec![0; decoded_len(data, Whitespace::Refuse).ok()?];
+        decode_to_slice(data, Whitespace::Refuse, &mut bytes).ok()?;
+        bytes
+            .starts_with(&[0xff, 0xd8, 0xff])
+            .then_some(Self::Jpeg(bytes))
+    }
+}
+
+/// Whether a provider must include `picture`. The law sets the day from which it must.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureRule {
+    /// It must, with an empty text for a person who opts out.
+    Required,
+    /// It can leave the claim out.
+    Optional,
+}
+
+/// The person identification data that a holder shows. Each value is `None` when the holder
+/// hides it or the provider left it out.
+#[derive(Clone, Copy)]
+pub struct Pid<'a> {
+    claims: &'a Object,
+}
+
+impl fmt::Debug for Pid<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Pid").finish_non_exhaustive()
+    }
+}
+
+impl<'a> Pid<'a> {
+    pub(crate) const fn new(claims: &'a Object) -> Self {
+        Self { claims }
+    }
+
+    /// The text of `claim`.
+    #[must_use]
+    pub fn text(&self, claim: PidText) -> Option<&'a str> {
+        let (_, parent, name, ..) = TEXTS.iter().find(|row| row.0 == claim)?;
+        member(self.claims, *parent, name)?.as_str()
+    }
+
+    /// The nationalities, as two letters each. `QU` stands for an unknown one and `QS` for
+    /// none. An entry can stay hidden, so the list can be incomplete.
+    pub fn nationalities(&self) -> impl Iterator<Item = &'a str> {
+        let list = self.claims.get("nationalities").and_then(Value::as_array);
+        list.into_iter().flatten().filter_map(Value::as_str)
+    }
+
+    /// The claim `sex`.
+    #[must_use]
+    pub fn sex(&self) -> Option<Sex> {
+        self.claims.get("sex").and_then(Sex::read)
+    }
+
+    /// The claim `picture`.
+    #[must_use]
+    pub fn picture(&self) -> Option<Picture> {
+        self.claims.get("picture").and_then(Picture::read)
+    }
+}
+
+/// Check the claims of person identification data before a provider signs them, or after a
+/// wallet receives them with every disclosure.
+///
+/// # Errors
+/// [`AttestationError::Missing`] for the first mandatory claim that is absent. The others are
+/// as for [`Attestation::new`](crate::Attestation::new).
+pub fn check_issued(claims: &Object, picture: PictureRule) -> Result<(), AttestationError> {
+    check_kind(Kind::Pid, claims)?;
+    let mandatory = [
+        "family_name",
+        "given_name",
+        "birthdate",
+        "place_of_birth",
+        "nationalities",
+        "issuing_authority",
+        "issuing_country",
+        "exp",
+    ];
+    let picture = (picture == PictureRule::Required).then_some("picture");
+    for name in mandatory.into_iter().chain(picture) {
+        if !claims.contains_key(name) {
+            return Err(AttestationError::Missing(name));
+        }
+    }
+    check_forms(claims)?;
+    let has_place = ["country", "region", "locality"]
+        .iter()
+        .any(|name| member(claims, Some("place_of_birth"), name).is_some());
+    if !has_place {
+        return Err(AttestationError::Missing("place_of_birth"));
+    }
+    let nationalities = claims.get("nationalities").and_then(Value::as_array);
+    if nationalities.is_none_or(Vec::is_empty) {
+        return Err(AttestationError::Missing("nationalities"));
+    }
+    Ok(())
+}
+
+/// Check the form of each claim that is there.
+pub(crate) fn check_forms(claims: &Object) -> Result<(), AttestationError> {
+    let check = |name: &'static str, holds: &dyn Fn(&Value) -> bool| match claims.get(name) {
+        Some(value) if !holds(value) => Err(AttestationError::Form(name)),
+        _ => Ok(()),
+    };
+    check("place_of_birth", &|value| value.as_object().is_some())?;
+    check("address", &|value| value.as_object().is_some())?;
+    check("nationalities", &|value| {
+        let is_country = |entry: &Value| entry.as_str().is_some_and(is_country);
+        value
+            .as_array()
+            .is_some_and(|list| list.iter().all(is_country))
+    })?;
+    check("sex", &|value| Sex::read(value).is_some())?;
+    check("picture", &|value| Picture::read(value).is_some())?;
+    for (_, parent, name, path, form) in &TEXTS {
+        if let Some(value) = member(claims, *parent, name)
+            && !value.as_str().is_some_and(|text| has_form(text, *form))
+        {
+            return Err(AttestationError::Form(path));
+        }
+    }
+    let text = |name| claims.get(name).and_then(Value::as_str);
+    if let (Some(country), Some(part)) = (text("issuing_country"), text("issuing_jurisdiction"))
+        && !part.starts_with(country)
+    {
+        return Err(AttestationError::Form("issuing_jurisdiction"));
+    }
+    Ok(())
+}
+
+fn member<'a>(claims: &'a Object, parent: Option<&str>, name: &str) -> Option<&'a Value> {
+    match parent {
+        None => claims.get(name),
+        Some(parent) => claims.get(parent)?.get(name),
+    }
+}
+
+fn has_form(text: &str, form: Form) -> bool {
+    match form {
+        Form::Any => true,
+        Form::Date => parse_date(text).is_ok(),
+        Form::Country => is_country(text),
+        Form::Subdivision => {
+            let (country, part) = text.split_once('-').unwrap_or((text, "0"));
+            let is_part = |byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit();
+            is_country(country) && (1..=3).contains(&part.len()) && part.bytes().all(is_part)
+        }
+        Form::Phone => text.strip_prefix('+').is_some_and(|digits| {
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+        }),
+        Form::Email => text
+            .rsplit_once('@')
+            .is_some_and(|(name, host)| !name.is_empty() && !host.is_empty()),
+        Form::Url => parse_uri(text).is_ok_and(|url| url.scheme().is_some()),
+    }
+}
+
+/// Whether `text` has the form of an alpha-2 code. The list of codes changes, and a place of
+/// birth can be in a country that has none any more, so the code itself is not checked.
+fn is_country(text: &str) -> bool {
+    text.len() == 2 && text.bytes().all(|byte| byte.is_ascii_uppercase())
+}

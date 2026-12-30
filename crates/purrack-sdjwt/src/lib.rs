@@ -9,6 +9,7 @@ mod error;
 mod holder;
 mod issue;
 mod jws;
+mod metadata;
 mod parse;
 mod verify;
 
@@ -16,5 +17,9 @@ pub use error::SdJwtError;
 pub use holder::{Challenge, Credential, Presentation};
 pub use issue::Issuance;
 pub use jws::{Jws, SignError, SigningKey};
+pub use metadata::{
+    ClaimMetadata, Hiding, MAX_METADATA_BYTES, MAX_TYPES, PathStep, TypeError, TypeMetadata,
+    types_of,
+};
 pub use parse::{MAX_DISCLOSURES, MAX_TEXT_BYTES, SdJwt};
 pub use verify::{IssuerCheck, KeyBinding, Policy, Verified};

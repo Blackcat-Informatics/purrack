@@ -44,6 +44,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "purrack-attestation"
+version = "0.1.0"
+dependencies = [
+ "purrack-exchange",
+ "purrack-sdjwt",
+ "purrdf-iri",
+ "purrdf-lex",
+ "purrdf-xsd",
+ "thin-rust-base64",
+]
+
+[[package]]
 name = "purrack-exchange"
 version = "0.1.0"
 

@@ -9,6 +9,7 @@ use purrack_exchange::UnixTime;
 use purrdf_lex::json::{Object, Value};
 
 use crate::base64url;
+use crate::disclose::Shape;
 use crate::error::SdJwtError;
 use crate::jws::{SigningKey, sign};
 use crate::parse::SdJwt;
@@ -21,6 +22,7 @@ pub struct Credential {
     claims: Value,
     /// What each disclosure reveals, in the order of the disclosures.
     pointers: Vec<String>,
+    shape: Shape,
 }
 
 /// Shows no claim.
@@ -84,6 +86,7 @@ impl SdJwt {
             issued: self,
             claims: Value::Object(processed.claims),
             pointers: processed.pointers,
+            shape: processed.shape,
         })
     }
 }
@@ -93,6 +96,10 @@ impl Credential {
     #[must_use]
     pub const fn claims(&self) -> &Value {
         &self.claims
+    }
+
+    pub(crate) const fn shape(&self) -> &Shape {
+        &self.shape
     }
 
     /// The JSON Pointer in [`claims`](Self::claims) to each claim or array element that the

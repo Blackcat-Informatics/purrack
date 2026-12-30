@@ -9,7 +9,7 @@ use purrack_exchange::UnixTime;
 use purrdf_lex::json::{Object, Value};
 
 use crate::base64url;
-use crate::disclose::{Processed, process};
+use crate::disclose::{Processed, Shape, process};
 use crate::error::SdJwtError;
 use crate::jws::Jws;
 use crate::parse::SdJwt;
@@ -85,6 +85,7 @@ impl fmt::Debug for KeyBinding<'_> {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Verified {
     claims: Object,
+    shape: Shape,
     bound: bool,
 }
 
@@ -105,6 +106,10 @@ impl Verified {
         &self.claims
     }
 
+    pub(crate) const fn shape(&self) -> &Shape {
+        &self.shape
+    }
+
     /// Whether the presenter proved that it holds the key of the credential.
     #[must_use]
     pub const fn is_bound(&self) -> bool {
@@ -123,7 +128,7 @@ impl SdJwt {
         audience: &str,
         binding: KeyBinding<'_>,
     ) -> Result<Verified, SdJwtError> {
-        let Processed { claims, .. } = self.check(policy)?;
+        let Processed { claims, shape, .. } = self.check(policy)?;
         // A credential for certain verifiers names them.
         if let Some(named) = claims.get("aud") {
             check_audience(named, audience)?;
@@ -161,7 +166,11 @@ impl SdJwt {
                 true
             }
         };
-        Ok(Verified { claims, bound })
+        Ok(Verified {
+            claims,
+            shape,
+            bound,
+        })
     }
 
     /// The checks that a holder and a verifier share.

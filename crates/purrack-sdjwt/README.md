@@ -17,6 +17,9 @@ under the signature of the issuer.
 | Holder | [`Credential::present`] | A [`Presentation`] with the chosen claims, and the claims around them |
 | Holder | [`Presentation::bind`] | The presentation with a proof of the holder's key, for one verifier and one nonce |
 | Verifier | [`SdJwt::verify`] | The [`Verified`] claims, without a trace of what stayed hidden |
+| Holder, verifier | [`TypeMetadata::read`] | The rules of the credential's type and of each type that it extends |
+| Holder | [`TypeMetadata::check_credential`] | The issuer kept the rules of the type |
+| Verifier | [`TypeMetadata::check_presentation`] | The same, as far as a verifier can tell |
 
 ## What the caller supplies
 
@@ -43,8 +46,25 @@ under the signature of the issuer.
 - No error and no `Debug` output repeats a claim, a salt, a nonce or a signature.
 
 The crate does not read the JSON serialization of RFC 9901, section 8, and it adds no decoy
-digests. It accepts decoys from others. It does not check the rules of a credential type, its
-metadata or its status.
+digests. It accepts decoys from others. It does not check the status of a credential.
+
+## Types
+
+The rules are those of [draft 28 of SD-JWT VC](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-sd-jwt-vc-28).
+[`types_of`] gives the types that the issuer states in `vct` and `aka_vcts`. A type does not
+show that the issuer may issue it.
+
+- The caller gives the document of each type from a store that it trusts for that type. The
+  crate sends no request.
+- `vct#integrity` and `extends#integrity` are checked over the bytes of the document, before
+  it is read. A value without a SHA-256, SHA-384 or SHA-512 digest is refused.
+- A chain has at most [`MAX_TYPES`] types, and a document at most [`MAX_METADATA_BYTES`] bytes.
+- A type can add to the claim rules that it inherits. It can change neither `always` nor
+  `never`, and it cannot make a mandatory claim optional.
+- A claim that a verifier does not see is no fault of the issuer if anything is hidden beside
+  it. The holder has every disclosure and checks without this exception.
+- The number in a path counts the elements as the issuer wrote them, with the hidden ones.
+- The texts and pictures for display are given out as they are. The crate does not check them.
 
 ## Example
 

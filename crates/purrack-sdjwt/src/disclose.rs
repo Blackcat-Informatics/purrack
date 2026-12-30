@@ -28,6 +28,25 @@ pub(crate) struct Processed {
     /// The JSON Pointer in `claims` to what each disclosure reveals, in the order of the
     /// disclosures.
     pub(crate) pointers: Vec<String>,
+    pub(crate) shape: Shape,
+}
+
+/// What the claims do not show about how the issuer hid them. Every place is a JSON Pointer in
+/// the claims.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct Shape {
+    /// The claims and elements that have a disclosure of their own.
+    pub(crate) hideable: BTreeSet<String>,
+    /// The objects with a digest that has no disclosure here.
+    pub(crate) closed: BTreeSet<String>,
+    /// For an array, the places of such digests among the elements that the issuer wrote.
+    gaps: BTreeMap<String, Vec<usize>>,
+}
+
+impl Shape {
+    pub(crate) fn gaps(&self, array: &str) -> &[usize] {
+        self.gaps.get(array).map_or(&[], Vec::as_slice)
+    }
 }
 
 /// Put the disclosures into the signed claims, and remove every digest.
@@ -57,14 +76,17 @@ pub(crate) fn process<'a>(
         path: String::new(),
         pointers: vec![String::new(); count],
         room: MAX_TEXT_BYTES,
+        shape: Shape::default(),
     };
     let claims = walk.object(claims, 1)?;
     if !walk.open.is_empty() {
         return Err(SdJwtError::UnknownDisclosure);
     }
+    walk.shape.hideable = walk.pointers.iter().cloned().collect();
     Ok(Processed {
         claims,
         pointers: walk.pointers,
+        shape: walk.shape,
     })
 }
 
@@ -77,8 +99,9 @@ struct Walk<'a> {
     /// a long name can stand above many values.
     path: String,
     pointers: Vec<String>,
-    /// How many more bytes `pointers` can take.
+    /// How many more bytes of JSON Pointers this can keep.
     room: usize,
+    shape: Shape,
 }
 
 impl Walk<'_> {
@@ -93,10 +116,11 @@ impl Walk<'_> {
     ) -> Result<Value, SdJwtError> {
         let parent = self.path.len();
         push_token(&mut self.path, name);
-        if let Some(place) = index.and_then(|index| self.pointers.get_mut(index)) {
-            let room = self.room.checked_sub(self.path.len());
-            self.room = room.ok_or(SdJwtError::Limit)?;
-            place.clone_from(&self.path);
+        if let Some(index) = index {
+            let path = self.keep_path()?;
+            if let Some(place) = self.pointers.get_mut(index) {
+                *place = path;
+            }
         }
         let value = match &mut value {
             Value::Object(object) => {
@@ -111,6 +135,13 @@ impl Walk<'_> {
         };
         self.path.truncate(parent);
         Ok(value)
+    }
+
+    /// A copy of the path, within the room for such copies.
+    fn keep_path(&mut self) -> Result<String, SdJwtError> {
+        let room = self.room.checked_sub(self.path.len());
+        self.room = room.ok_or(SdJwtError::Limit)?;
+        Ok(self.path.clone())
     }
 
     fn object(&mut self, mut object: Object, depth: usize) -> Result<Object, SdJwtError> {
@@ -133,9 +164,11 @@ impl Walk<'_> {
         // The names are kept apart, since a search in the object for each would take the
         // square of their number.
         let mut names: BTreeSet<String> = claims.keys().cloned().collect();
+        let mut is_closed = false;
         for digest in digests {
             let digest = digest.as_str().ok_or(SdJwtError::Reserved)?;
             let Some((index, mut parts)) = self.find(digest)? else {
+                is_closed = true;
                 continue;
             };
             let [Value::String(_), Value::String(name), value] = parts.as_mut_slice() else {
@@ -147,6 +180,10 @@ impl Walk<'_> {
             let value = self.member(name, value.take(), depth, Some(index))?;
             claims.push(name.clone(), value);
         }
+        if is_closed {
+            let path = self.keep_path()?;
+            self.shape.closed.insert(path);
+        }
         Ok(claims)
     }
 
@@ -155,7 +192,8 @@ impl Walk<'_> {
             return Err(SdJwtError::Limit);
         }
         let mut values = Vec::with_capacity(items.len());
-        for item in items {
+        let mut gaps = Vec::new();
+        for (at, item) in items.into_iter().enumerate() {
             let name = values.len().to_string();
             let digest = item.as_object().and_then(|object| object.get(ELEMENT));
             let Some(digest) = digest else {
@@ -168,12 +206,17 @@ impl Walk<'_> {
                 .filter(|_| alone)
                 .ok_or(SdJwtError::Reserved)?;
             let Some((index, mut parts)) = self.find(digest)? else {
+                gaps.push(at);
                 continue;
             };
             let [Value::String(_), value] = parts.as_mut_slice() else {
                 return Err(SdJwtError::Disclosure);
             };
             values.push(self.member(&name, value.take(), depth, Some(index))?);
+        }
+        if !gaps.is_empty() {
+            let path = self.keep_path()?;
+            self.shape.gaps.insert(path, gaps);
         }
         Ok(values)
     }
