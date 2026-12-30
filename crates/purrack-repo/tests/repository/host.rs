@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use purrack_atproto::{Cid, Codec, Limits as DataLimits, Object, Tid};
-use purrack_repo::{BlockMap, Repository, RepositoryError, Tree, Vocabulary, write_repository};
+use purrack_repo::{
+    BlockMap, Change, Follower, Repository, Tree, Vocabulary, write_repository, write_slice,
+};
 use purrdf_core::canonical_labelling::{LabellingCapacity, Limit};
 use purrdf_gts::v2::snapshot::ProjectionVariant;
 use purrdf_gts::v2::{
@@ -142,22 +144,6 @@ pub(crate) fn admitted(labels: &[Label<'_>], path: &str) -> bool {
     !latest.values().any(|hidden| *hidden)
 }
 
-/// The lines of a record that the dataset reaches from its own node.
-pub(crate) fn reachable(lines: &BTreeSet<Triple>, root: &str) -> BTreeSet<Triple> {
-    let mut seen = BTreeSet::from([root.to_owned()]);
-    let mut todo = vec![root.to_owned()];
-    let mut out = BTreeSet::new();
-    while let Some(node) = todo.pop() {
-        for line in lines.iter().filter(|line| line.0 == node) {
-            out.insert(line.clone());
-            if seen.insert(line.2.clone()) {
-                todo.push(line.2.clone());
-            }
-        }
-    }
-    out
-}
-
 /// The dataset that a clean rebuild gives for one revision and the decisions of the host.
 pub(crate) fn clean(repo: &Repository, labels: &[Label<'_>]) -> BTreeSet<Triple> {
     let fold = repo
@@ -166,95 +152,38 @@ pub(crate) fn clean(repo: &Repository, labels: &[Label<'_>]) -> BTreeSet<Triple>
     triples(&fold)
 }
 
-/// The state of an incremental reader: the last revision it applied in full, the commit
-/// lines and each record's own lines. A record keeps its lines while its content version
-/// stays the same, so only a changed record is projected again.
-#[derive(Default)]
-pub(crate) struct Mirror {
-    /// The index of the last revision applied in full, or `None` before the first one.
-    pub(crate) applied: Option<usize>,
-    /// How many record projections the reader has run, so a test can see what it reuses.
-    pub(crate) projected: usize,
-    commit: String,
-    head: BTreeSet<Triple>,
-    /// For each path: its content version, its node and its own lines.
-    records: BTreeMap<String, (Cid, String, BTreeSet<Triple>)>,
+/// The slice that takes a host from one repository to another, and its changes.
+pub(crate) fn slice_between(before: &Repository, after: &Repository) -> (Vec<u8>, Vec<Change>) {
+    let mut blocks = before.blocks.clone();
+    for (cid, bytes) in after.blocks.iter() {
+        blocks.insert(cid.codec(), bytes.to_vec());
+    }
+    let changes = before.tree.changes(&after.tree, &blocks).expect("changes");
+    let slice = write_slice(&after.commit, &changes, &blocks, Vec::new()).expect("a slice");
+    (slice, changes)
 }
 
-impl Mirror {
-    /// Apply revision `index`, or refuse it. A refused revision changes nothing.
-    pub(crate) fn advance(
-        &mut self,
-        index: usize,
-        read: Result<Repository, RepositoryError>,
-    ) -> Result<(), String> {
-        let repo = read.map_err(|error| format!("{error:?}"))?;
-        let did = repo.commit.content().did.clone();
-        let commit = name(repo.commit.cid());
-        let fold = repo
-            .project_selected(&TERMS, |_| false)
-            .map_err(|error| format!("{error:?}"))?;
-        let head = triples(&fold);
-        let views = repo.records().map_err(|error| format!("{error:?}"))?;
-        let mut records = BTreeMap::new();
-        let mut projected = 0;
-        for view in views {
-            let node = format!("{}{did}/{}", TERMS.base, view.path);
-            // A cached record is reused only for the same content version and the same node.
-            let kept = self
-                .records
-                .get(&view.path)
-                .filter(|(cid, known, _)| *cid == view.record && *known == node)
-                .map(|(_, _, lines)| lines.clone());
-            let lines = if let Some(lines) = kept {
-                lines
-            } else {
-                projected += 1;
-                let fold = repo
-                    .project_selected(&TERMS, |found| found.path == view.path)
-                    .map_err(|error| format!("{error:?}"))?;
-                reachable(&triples(&fold), &node)
-            };
-            records.insert(view.path, (view.record, node, lines));
-        }
-        self.projected += projected;
-        self.applied = Some(index);
-        self.commit = commit;
-        self.head = head;
-        self.records = records;
-        Ok(())
+/// The follower after each of these revisions. It reads the first one whole and only the
+/// slices of the others. The revisions carry a stand-in for a signature, so none is checked.
+pub(crate) fn followed(revisions: &[Repository]) -> Vec<Follower> {
+    let mut follower = Follower::new(&revisions[0]).expect("a start");
+    let mut states = vec![follower.clone()];
+    for pair in revisions.windows(2) {
+        let (slice, changes) = slice_between(&pair[0], &pair[1]);
+        follower
+            .apply(slice.as_slice(), LIMITS, &changes, |_| Ok(()))
+            .expect("an update");
+        states.push(follower.clone());
     }
+    states
+}
 
-    /// The dataset for the decisions given now, on the applied revision, or `None` before
-    /// any revision is applied. It is computed from the decisions at each call, so a
-    /// cached record cannot keep a hidden one.
-    pub(crate) fn view(
-        &self,
-        labels: &[Label<'_>],
-        hidden: &BTreeSet<&str>,
-    ) -> Option<BTreeSet<Triple>> {
-        self.applied?;
-        let mut out = self.head.clone();
-        for (path, (_, node, lines)) in &self.records {
-            if admitted(labels, path) && !hidden.contains(path.as_str()) {
-                out.extend(lines.iter().cloned());
-                out.insert((self.commit.clone(), TERMS.record.to_owned(), node.clone()));
-            }
-        }
-        Some(out)
-    }
-
-    /// The view of an applied revision. A test that has applied one calls this.
-    pub(crate) fn shown(&self, labels: &[Label<'_>]) -> BTreeSet<Triple> {
-        self.view(labels, &BTreeSet::new())
-            .expect("an applied revision")
-    }
-
-    /// How many revisions the head, at index `head`, is ahead of the one applied. Before
-    /// any revision is applied, every revision up to the head is pending.
-    pub(crate) fn lag(&self, head: usize) -> usize {
-        self.applied.map_or(head + 1, |applied| head - applied)
-    }
+/// The dataset of a follower for the decisions of the host.
+pub(crate) fn shown(follower: &Follower, labels: &[Label<'_>]) -> BTreeSet<Triple> {
+    let fold = follower
+        .project_selected(&TERMS, |view| admitted(labels, &view.path))
+        .expect("a projection");
+    triples(&fold)
 }
 
 /// The same records as `repo`, signed at another revision, so that each revision of a test

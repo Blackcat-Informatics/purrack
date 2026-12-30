@@ -37,11 +37,12 @@ mod host;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use purrack_repo::{Repository, RepositoryError, write_repository};
+use purrack_repo::{LabelToken, Repository, RepositoryError, write_repository};
 
 use fixture::{LIMITS, blocks_of, car};
 use host::{
-    Label, Mirror, STRING, TERMS, Triple, clean, repository, stored, three_revisions, triples,
+    Label, STRING, TERMS, Triple, clean, followed, repository, shown, stored, three_revisions,
+    triples,
 };
 
 /// Decisions of a host on the last revision, and the paths that stay visible under them.
@@ -87,6 +88,46 @@ const CASES: [Case; 4] = [
     },
 ];
 
+/// A label on the note from 1 that its source retracts at 10, and one on the post from 15
+/// that expires at 20. The retraction stands first, so the order of the tokens is no help.
+const TOKENS: [LabelToken<'static>; 3] = [
+    LabelToken {
+        source: "moderation",
+        subject: "test.cat.note/1",
+        value: "spam",
+        created: 10,
+        negated: true,
+        expires: None,
+    },
+    LabelToken {
+        source: "moderation",
+        subject: "test.cat.note/1",
+        value: "spam",
+        created: 1,
+        negated: false,
+        expires: None,
+    },
+    LabelToken {
+        source: "policy",
+        subject: "test.cat.post/1",
+        value: "hide",
+        created: 15,
+        negated: false,
+        expires: Some(20),
+    },
+];
+
+/// Observation times on each side of each of those instants, and the paths then visible.
+const OBSERVED: [(i64, &[&str]); 7] = [
+    (0, &["test.cat.note/1", "test.cat.post/1"]),
+    (1, &["test.cat.post/1"]),
+    (9, &["test.cat.post/1"]),
+    (10, &["test.cat.note/1", "test.cat.post/1"]),
+    (15, &["test.cat.note/1"]),
+    (19, &["test.cat.note/1"]),
+    (20, &["test.cat.note/1", "test.cat.post/1"]),
+];
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
@@ -108,7 +149,8 @@ fn main() {
 /// Write the last revision, a smaller repository that lacks one applicable record, and the
 /// last revision without the block of one record. For the reader to check, also write the
 /// digest and paths, the identifier of the withheld block, and the lines that a host holds
-/// after it applied the three revisions in turn, for no decisions and for each case.
+/// after it applied the three revisions in turn, for no decisions, for each
+/// case and for the labels at each observation time.
 fn write(dir: &Path) {
     let revisions = three_revisions();
     let last = &revisions[2];
@@ -128,15 +170,18 @@ fn write(dir: &Path) {
         expected.push('\n');
     }
     std::fs::write(dir.join("expected.txt"), expected).expect("a write");
-    let mut mirror = Mirror::default();
-    for (index, repo) in revisions.iter().enumerate() {
-        mirror.advance(index, Ok(repo.clone())).expect("an update");
-    }
-    let lines = spelled(&mirror.shown(&[]));
+    let states = followed(&revisions);
+    let follower = states.last().expect("a state");
+    let lines = spelled(&shown(follower, &[]));
     std::fs::write(dir.join("incremental.txt"), lines).expect("a write");
     for case in &CASES {
-        let lines = spelled(&mirror.shown(case.labels));
+        let lines = spelled(&shown(follower, case.labels));
         std::fs::write(dir.join(format!("{}.txt", case.name)), lines).expect("a write");
+    }
+    for (observed, _) in OBSERVED {
+        let fold = follower.project_visible(&TERMS, &TOKENS, observed);
+        let lines = spelled(&triples(&fold.expect("a projection")));
+        std::fs::write(dir.join(format!("observed-{observed}.txt")), lines).expect("a write");
     }
     let withheld = last.records().expect("records")[0].record;
     let whole = write_repository(&last.commit, &last.blocks, Vec::new()).expect("a file");
@@ -178,6 +223,7 @@ fn read(dir: &Path, name: &str) {
         "the lines of the incremental reader"
     );
     qualify_decisions(&repo, dir);
+    qualify_labels(&repo, dir);
     qualify_withheld(dir);
 }
 
@@ -185,16 +231,32 @@ fn read(dir: &Path, name: &str) {
 fn qualify_decisions(repo: &Repository, dir: &Path) {
     for case in &CASES {
         let view = clean(repo, case.labels);
-        let visible: Vec<&str> = view
-            .iter()
-            .filter(|line| line.1 == TERMS.path)
-            .map(|line| line.2.trim_end_matches(&format!("^^{STRING}")))
-            .collect();
-        assert_eq!(visible, case.visible, "{}", case.name);
+        assert_eq!(paths(&view), case.visible, "{}", case.name);
         let file = dir.join(format!("{}.txt", case.name));
         let incremental = std::fs::read_to_string(file).expect("a read");
         assert_eq!(spelled(&view), incremental, "{}", case.name);
     }
+}
+
+/// At each observation time the labels give the visible paths that it states, and the lines
+/// of the writer's follower.
+fn qualify_labels(repo: &Repository, dir: &Path) {
+    for (observed, visible) in OBSERVED {
+        let fold = repo.project_visible(&TERMS, &TOKENS, observed);
+        let view = triples(&fold.expect("a projection"));
+        assert_eq!(paths(&view), visible, "at {observed}");
+        let file = dir.join(format!("observed-{observed}.txt"));
+        let incremental = std::fs::read_to_string(file).expect("a read");
+        assert_eq!(spelled(&view), incremental, "at {observed}");
+    }
+}
+
+/// The paths of the records in a view.
+fn paths(view: &BTreeSet<Triple>) -> Vec<&str> {
+    let paths = view.iter().filter(|line| line.1 == TERMS.path);
+    paths
+        .map(|line| line.2.trim_end_matches(&format!("^^{STRING}")))
+        .collect()
 }
 
 /// A file that lacks the block of one record is refused, and the refusal names that block.

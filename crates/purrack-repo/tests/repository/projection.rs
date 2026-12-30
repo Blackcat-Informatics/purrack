@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use purrack_atproto::{Cid, Codec, Data, Did, Object, StrongRef};
 use purrack_repo::{
-    BlockMap, LabelError, LabelToken, ProjectionError, RecordView, Repository, RepositoryError,
+    Follower, LabelError, LabelToken, ProjectionError, RecordView, Repository, RepositoryError,
     Vocabulary, hidden_by_labels, write_repository,
 };
 use purrdf_gts::v2::{Line, RdfFold, Term, TermId};
@@ -15,8 +15,8 @@ use purrdf_lex::json::{Kind, Limits as JsonLimits, occurrences};
 use purrdf_lex::json_escape::unescape;
 
 use super::host::{
-    Label, Mirror, POST, STRING, TERMS, Triple, admitted, clean, name, repository, stored,
-    three_revisions, triples,
+    POST, STRING, TERMS, Triple, clean, followed, name, repository, shown, stored, three_revisions,
+    triples,
 };
 use super::{LIMITS, blocks_of, car, steps, unhex};
 
@@ -632,86 +632,16 @@ fn a_kept_json_text_gives_the_tokens_and_places_that_the_dataset_lacks() {
     });
 }
 
-/// The same repository without one block. `Repository::read` never gives such a value.
-fn without(repo: &Repository, cid: Cid) -> Repository {
-    let mut blocks = BlockMap::default();
-    for (kept, bytes) in repo.blocks.iter() {
-        if *kept != cid {
-            blocks.insert(kept.codec(), bytes.to_vec());
-        }
-    }
-    let mut cut = repo.clone();
-    cut.blocks = blocks;
-    cut
-}
-
-/// A reader that applies revisions in turn agrees with a clean rebuild after each one, and
-/// projects only what changed. It refuses a withheld revision, and it shows no view before
-/// its first revision.
+/// A follower that applies slices in turn agrees with a clean rebuild after each one, across
+/// a change and a deletion.
 #[test]
 fn an_incremental_update_matches_a_clean_rebuild() {
     let revisions = three_revisions();
-    // The records that each revision projects: all three, then only the changed one, then
-    // none, because the deletion projects nothing.
-    let projected = [3, 1, 0];
-    let mut mirror = Mirror::default();
-    let mut seen = 0;
-    for (index, repo) in revisions.iter().enumerate() {
-        mirror.advance(index, Ok(repo.clone())).expect("an update");
-        assert_eq!(
-            mirror.projected - seen,
-            projected[index],
-            "revision {index}"
-        );
-        seen = mirror.projected;
-        assert_eq!(mirror.shown(&[]), clean(repo, &[]), "revision {index}");
+    for (follower, repo) in followed(&revisions).iter().zip(&revisions) {
+        assert_eq!(follower.commit(), &repo.commit);
+        assert!(follower.records().eq(repo.records().expect("records")));
+        assert_eq!(shown(follower, &[]), clean(repo, &[]));
     }
-    let gone = format!("{}^^{STRING}", "test.cat.note/2");
-    assert!(
-        !mirror
-            .shown(&[])
-            .iter()
-            .any(|line| line.1 == TERMS.path && line.2 == gone)
-    );
-
-    // A withheld block refuses the next revision with the record it names, and the reader
-    // keeps the last revision it applied in full.
-    let [_, second] = steps();
-    let withheld_cid = second.read().records().expect("records")[0].record;
-    let withheld = || {
-        let mut blocks = blocks_of(&second.car);
-        blocks.retain(|(cid, _)| *cid != withheld_cid);
-        Repository::read(car(second.cid, &blocks).as_slice(), LIMITS)
-    };
-    let read = withheld();
-    assert!(matches!(&read, Err(RepositoryError::Missing(cid)) if *cid == withheld_cid));
-    let before = mirror.shown(&[]);
-    assert!(mirror.advance(3, read).is_err());
-    assert_eq!(mirror.applied, Some(2));
-    assert_eq!(mirror.shown(&[]), before);
-    assert_eq!(mirror.lag(3), 1);
-
-    // A revision that was read, and then lost the withheld block, fails inside the reader,
-    // because the head projection reads every record. The reader keeps its state.
-    let cut = without(&second.read(), withheld_cid);
-    let error = mirror.advance(3, Ok(cut)).expect_err("a refused update");
-    assert!(
-        error.contains(&format!("Missing({withheld_cid:?})")),
-        "{error}"
-    );
-    assert_eq!(mirror.applied, Some(2));
-    assert_eq!(mirror.shown(&[]), before);
-
-    // Before any revision is applied there is no view, and every revision is pending.
-    let mut fresh = Mirror::default();
-    assert!(fresh.advance(0, withheld()).is_err());
-    assert!(
-        fresh
-            .advance(0, Ok(without(&second.read(), withheld_cid)))
-            .is_err()
-    );
-    assert_eq!(fresh.view(&[], &BTreeSet::new()), None);
-    assert_eq!(fresh.lag(0), 1);
 }
 
 /// Host decisions hide a record at once at a fixed revision, and a record stays hidden
@@ -719,34 +649,32 @@ fn an_incremental_update_matches_a_clean_rebuild() {
 #[test]
 fn a_label_hides_a_record_until_every_source_withdraws() {
     let revisions = three_revisions();
-    let mut mirror = Mirror::default();
-    for (index, repo) in revisions.iter().enumerate() {
-        mirror.advance(index, Ok(repo.clone())).expect("an update");
-    }
-    let shown = format!("{}^^{STRING}", "test.cat.note/1");
+    let states = followed(&revisions);
+    let last = states.last().expect("a state");
+    let note = format!("{}^^{STRING}", "test.cat.note/1");
     let post = format!("{}^^{STRING}", "test.cat.post/1");
     let has =
         |view: &BTreeSet<Triple>, line: &str| view.iter().any(|t| t.1 == TERMS.path && t.2 == line);
     let hidden = [("test.cat.note/1", "host", true)];
-    let view = mirror.shown(&hidden);
+    let view = shown(last, &hidden);
     assert_eq!(view, clean(&revisions[2], &hidden));
-    assert!(!has(&view, &shown));
+    assert!(!has(&view, &note));
     assert!(has(&view, &post));
     let withdrawn = [
         ("test.cat.note/1", "host", true),
         ("test.cat.note/1", "host", false),
     ];
-    assert_eq!(mirror.shown(&withdrawn), clean(&revisions[2], &withdrawn));
-    assert!(has(&mirror.shown(&withdrawn), &shown));
+    assert_eq!(shown(last, &withdrawn), clean(&revisions[2], &withdrawn));
+    assert!(has(&shown(last, &withdrawn), &note));
 
     let both = [
         ("test.cat.note/1", "moderation", true),
         ("test.cat.note/1", "policy", true),
         ("test.cat.note/1", "moderation", false),
     ];
-    let still = mirror.shown(&both);
+    let still = shown(last, &both);
     assert_eq!(still, clean(&revisions[2], &both));
-    assert!(!has(&still, &shown));
+    assert!(!has(&still, &note));
     let all_withdrawn = [
         both[0],
         both[1],
@@ -754,25 +682,25 @@ fn a_label_hides_a_record_until_every_source_withdraws() {
         ("test.cat.note/1", "policy", false),
     ];
     assert_eq!(
-        mirror.shown(&all_withdrawn),
+        shown(last, &all_withdrawn),
         clean(&revisions[2], &all_withdrawn)
     );
-    assert!(has(&mirror.shown(&all_withdrawn), &shown));
+    assert!(has(&shown(last, &all_withdrawn), &note));
 }
 
-/// The dataset that the crate's label decision and the host's local decisions admit for
-/// one clean revision. A record is shown when no host decision and no label hides it.
-fn audience_clean(
+/// The dataset that these labels leave visible at an observation time, from the follower. It
+/// is the one that a clean rebuild gives.
+fn visible(
+    follower: &Follower,
     repo: &Repository,
-    local: &[Label<'_>],
-    hidden: &BTreeSet<&str>,
+    labels: &[LabelToken<'_>],
+    observed: i64,
 ) -> BTreeSet<Triple> {
-    let fold = repo
-        .project_selected(&TERMS, |view| {
-            admitted(local, &view.path) && !hidden.contains(view.path.as_str())
-        })
-        .expect("a projection");
-    triples(&fold)
+    let held = follower.project_visible(&TERMS, labels, observed);
+    let held = triples(&held.expect("a projection"));
+    let rebuilt = repo.project_visible(&TERMS, labels, observed);
+    assert_eq!(held, triples(&rebuilt.expect("a projection")));
+    held
 }
 
 /// A label that is later negated is retracted at each revision, whatever order its tokens
@@ -780,7 +708,6 @@ fn audience_clean(
 #[test]
 fn a_later_negation_retracts_its_label_at_each_revision() {
     let revisions = three_revisions();
-    let mut mirror = Mirror::default();
     let label = LabelToken {
         source: "moderation",
         subject: "test.cat.note/1",
@@ -794,15 +721,20 @@ fn a_later_negation_retracts_its_label_at_each_revision() {
         created: 2,
         ..label
     };
-    for (index, repo) in revisions.iter().enumerate() {
-        mirror.advance(index, Ok(repo.clone())).expect("an update");
+    for (follower, repo) in followed(&revisions).iter().zip(&revisions) {
         let forward = hidden_by_labels(&[label, retraction], 5).expect("a decision");
         let reverse = hidden_by_labels(&[retraction, label], 5).expect("a decision");
         assert!(forward.is_empty(), "a later negation hides nothing");
         assert_eq!(forward, reverse, "arrival order does not matter");
+        // At 1 the retraction is not known yet, so the label still hides the record.
+        let hidden = [("test.cat.note/1", "host", true)];
         assert_eq!(
-            mirror.view(&[], &forward).expect("applied"),
-            audience_clean(repo, &[], &forward)
+            visible(follower, repo, &[retraction, label], 1),
+            clean(repo, &hidden)
+        );
+        assert_eq!(
+            visible(follower, repo, &[retraction, label], 2),
+            clean(repo, &[])
         );
     }
     let stale = LabelToken {
@@ -813,45 +745,23 @@ fn a_later_negation_retracts_its_label_at_each_revision() {
     assert_eq!(kept, BTreeSet::from(["test.cat.note/1"]));
 }
 
-/// A label hides its record before its expiry and not from it, at each revision. The expired
-/// token stays in the history, and the local hide of the host still holds.
+/// A label hides its record before its expiry and not from it, at each revision, and the
+/// follower and a clean rebuild agree.
 #[test]
 fn an_expired_label_stops_hiding_at_the_observation_time() {
     let revisions = three_revisions();
-    let mut mirror = Mirror::default();
-    let history = [LabelToken {
+    let label = LabelToken {
         source: "moderation",
         subject: "test.cat.note/1",
         value: "spam",
         created: 1,
         negated: false,
         expires: Some(10),
-    }];
-    let local = [("test.cat.note/1", "host", true)];
-    let shown = format!("{}^^{STRING}", "test.cat.note/1");
-    let has =
-        |view: &BTreeSet<Triple>, line: &str| view.iter().any(|t| t.1 == TERMS.path && t.2 == line);
-    for (index, repo) in revisions.iter().enumerate() {
-        mirror.advance(index, Ok(repo.clone())).expect("an update");
-        let before = hidden_by_labels(&history, 9).expect("a decision");
-        assert!(!has(&mirror.view(&[], &before).expect("applied"), &shown));
-        assert_eq!(
-            mirror.view(&[], &before).expect("applied"),
-            audience_clean(repo, &[], &before)
-        );
-        let at = hidden_by_labels(&history, 10).expect("a decision");
-        assert!(
-            at.is_empty(),
-            "an expiry at the observation time is expired"
-        );
-        assert_eq!(
-            mirror.view(&[], &at).expect("applied"),
-            audience_clean(repo, &[], &at)
-        );
-        // The host hides the record locally, and an expired label does not undo that.
-        let kept = mirror.view(&local, &at).expect("applied");
-        assert!(!has(&kept, &shown));
-        assert_eq!(kept, audience_clean(repo, &local, &at));
+    };
+    let hidden = [("test.cat.note/1", "host", true)];
+    for (follower, repo) in followed(&revisions).iter().zip(&revisions) {
+        assert_eq!(visible(follower, repo, &[label], 9), clean(repo, &hidden));
+        assert_eq!(visible(follower, repo, &[label], 10), clean(repo, &[]));
     }
 }
 
@@ -939,11 +849,10 @@ fn a_fresh_reader_reopens_the_persisted_bytes() {
         .map(|repo| write_repository(&repo.commit, &repo.blocks, Vec::new()).expect("a file"))
         .collect();
     for (index, bytes) in persisted.iter().enumerate() {
-        let mut fresh = Mirror::default();
-        let read = Repository::read(bytes.as_slice(), LIMITS);
-        fresh.advance(index, read).expect("a reopened revision");
+        let read = Repository::read(bytes.as_slice(), LIMITS).expect("a repository");
+        let fresh = Follower::new(&read).expect("a reopened revision");
         assert_eq!(
-            fresh.shown(&[]),
+            shown(&fresh, &[]),
             clean(&revisions[index], &[]),
             "revision {index}"
         );

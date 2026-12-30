@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 
-use purrack_atproto::{Cid, Codec, Limits as DataLimits, Nsid, Object, RecordKey};
+use purrack_atproto::{Cid, Codec, Limits as DataLimits, Nsid, Object, RecordKey, Tid};
 
 use crate::blocks::{BlockMap, Blocks};
 use crate::car::{CarError, Limits, Reader, Writer};
@@ -34,6 +34,8 @@ pub enum RepositoryError {
     Record(Cid),
     /// A key of the tree is not a collection, a slash and a record key.
     Path(Vec<u8>),
+    /// A commit has this revision, which is not later than the one already applied.
+    Stale(Tid),
 }
 
 impl fmt::Display for RepositoryError {
@@ -46,6 +48,7 @@ impl fmt::Display for RepositoryError {
             Self::Missing(cid) => write!(f, "the block {cid} is missing"),
             Self::Record(cid) => write!(f, "the record {cid} is not valid data"),
             Self::Path(path) => write!(f, "the path \"{}\" is not valid", path.escape_ascii()),
+            Self::Stale(rev) => write!(f, "the revision {rev} is not later than the applied one"),
         }
     }
 }

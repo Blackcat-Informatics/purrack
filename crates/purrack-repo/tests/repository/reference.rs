@@ -5,12 +5,15 @@
 
 use std::collections::BTreeMap;
 
-use purrack_atproto::{Cid, Codec, Data, Object};
+use purrack_atproto::{Cid, Codec, Data, Did, Object, Tid};
 use purrack_repo::RecordView;
 use purrack_repo::store::{Blobs, Index, Store};
-use purrack_repo::{BlockMap, Change, Repository, Slice, Tree, write_repository, write_slice};
+use purrack_repo::{
+    BlockMap, Change, CommitError, Draft, Follower, Repository, RepositoryError, Slice, Tree,
+    write_repository, write_slice,
+};
 
-use super::host::graph;
+use super::host::{TERMS, graph, triples};
 use super::store::{ROOM, key_at, raw_node, rebuilt, segment};
 use super::{LIMITS, Step, blocks_of, car, read_steps};
 
@@ -296,4 +299,95 @@ fn a_commit_with_one_changed_signature_bit_is_refused() {
     let read = Repository::read(car(root, &changed).as_slice(), LIMITS).expect("a repository");
     assert_eq!(read.commit.cid(), &root);
     assert!(first.check(&read.commit, &first.identity).is_err());
+}
+
+/// A follower goes through the slices that the other program sent, and its dataset is that
+/// of a clean rebuild after each one. A slice that is refused leaves it as it was.
+#[test]
+fn a_follower_of_the_other_programs_slices_matches_a_clean_rebuild() {
+    let steps = steps();
+    let mut blocks = BlockMap::default();
+    let mut tree = Tree::default();
+    steps[0].commit(&mut tree, &mut blocks);
+    let mut follower = Follower::new(&steps[0].read()).expect("a start");
+    let lines = |fold| triples(&fold);
+    for step in &steps[1..] {
+        let (changes, commit) = step.commit(&mut tree, &mut blocks);
+        let before = follower.clone();
+        let mut apply = |slice: &[u8], changes: &[Change], signed: bool| {
+            let done = follower.apply(slice, LIMITS, changes, |commit| {
+                let checked = step.check(commit, &step.identity);
+                if signed {
+                    checked
+                } else {
+                    Err(CommitError::Signature)
+                }
+            });
+            (done, follower.clone())
+        };
+        let refused = |(done, after): (Result<(), RepositoryError>, Follower)| {
+            assert_eq!(after.commit(), before.commit());
+            assert!(after.records().eq(before.records()));
+            done.expect_err("a refused slice")
+        };
+        // A change left out, a record left out and a signature that the caller refuses.
+        // One commit of the record changes nothing, so it has no change to leave out.
+        if let [_, fewer @ ..] = &changes[..] {
+            let error = refused(apply(&step.slice, fewer, true));
+            assert!(matches!(error, RepositoryError::Tree(_)));
+        }
+        if let Some(record) = changes.iter().find_map(|change| change.after) {
+            let mut parts = blocks_of(&step.slice);
+            parts.retain(|(cid, _)| *cid != record);
+            let error = refused(apply(&car(step.cid, &parts), &changes, true));
+            assert!(matches!(error, RepositoryError::Missing(cid) if cid == record));
+        }
+        let error = refused(apply(&step.slice, &changes, false));
+        assert!(matches!(
+            error,
+            RepositoryError::Commit(CommitError::Signature)
+        ));
+
+        let (done, after) = apply(&step.slice, &changes, true);
+        done.expect("an update");
+        assert_eq!(*after.commit().cid(), step.cid);
+        let whole = write_repository(&commit, &blocks, Vec::new()).expect("a file");
+        let whole = Repository::read(whole.as_slice(), LIMITS).expect("a repository");
+        assert!(after.records().eq(whole.records().expect("records")));
+        assert_eq!(
+            lines(
+                after
+                    .project_selected(&TERMS, |_| true)
+                    .expect("a projection")
+            ),
+            lines(whole.project(&TERMS).expect("a projection"))
+        );
+    }
+}
+
+/// A commit without changes follows any tree equal to its own, so its revision and account
+/// decide. The same commit again, an older one and another account's are refused.
+#[test]
+fn a_follower_refuses_a_commit_that_is_not_later() {
+    let first = steps().remove(0).read();
+    let mut follower = Follower::new(&first).expect("a start");
+    let signed = |change: &dyn Fn(&mut Draft)| {
+        let mut content = first.commit.content().clone();
+        change(&mut content);
+        let commit = content.sign([1; 64]).expect("a commit");
+        write_slice(&commit, &[], &first.blocks, Vec::new()).expect("a slice")
+    };
+    let rev = |micros| Tid::new(micros, 0).expect("a revision");
+    let mut apply = |slice: Vec<u8>| follower.apply(slice.as_slice(), LIMITS, &[], |_| Ok(()));
+    let again = apply(signed(&|_| ()));
+    assert!(matches!(again, Err(RepositoryError::Stale(rev)) if rev == first.commit.content().rev));
+    let older = apply(signed(&|content| content.rev = rev(1)));
+    assert!(matches!(older, Err(RepositoryError::Stale(found)) if found == rev(1)));
+    let other = apply(signed(&|content| {
+        content.did = Did::new("did:web:other.test").expect("a DID");
+        content.rev = rev(1 << 52);
+    }));
+    let other_account = CommitError::OtherAccount;
+    assert!(matches!(other, Err(RepositoryError::Commit(error)) if error == other_account));
+    apply(signed(&|content| content.rev = rev(1 << 52))).expect("a later commit");
 }

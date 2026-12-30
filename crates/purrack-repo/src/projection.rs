@@ -10,6 +10,7 @@ use purrack_atproto::{Cid, Data, Object};
 use purrdf_gts::v2::{FoldError, Line, RdfFold, Term, TermId, TypedValue};
 use purrdf_iri::percent;
 
+use crate::commit::Commit;
 use crate::repository::{Repository, RepositoryError};
 use crate::view::RecordView;
 
@@ -228,22 +229,33 @@ impl Repository {
         audience: impl Fn(&RecordView) -> bool,
     ) -> Result<RdfFold, ProjectionError> {
         vocabulary.check()?;
-        let mut out = Projection {
-            fold: RdfFold::default(),
-            vocabulary,
-            contents: BTreeSet::new(),
-        };
-        let content = self.commit.content();
-        let commit = out.cid(self.commit.cid())?;
-        out.text(commit, vocabulary.account, content.did.as_str())?;
-        out.text(commit, vocabulary.revision, &content.rev.to_string())?;
-        let root = out.cid(&content.data)?;
-        out.line(commit, vocabulary.tree_root, root)?;
-        for view in self.records()?.into_iter().filter(|view| audience(view)) {
-            out.record(commit, content.did.as_str(), &view)?;
-        }
-        Ok(out.fold)
+        let views = self.records()?.into_iter().filter(audience);
+        project_views(&self.commit, vocabulary, views)
     }
+}
+
+/// The dataset of `commit` and of these records of it.
+pub(crate) fn project_views(
+    commit: &Commit,
+    vocabulary: &Vocabulary<'_>,
+    views: impl Iterator<Item = RecordView>,
+) -> Result<RdfFold, ProjectionError> {
+    vocabulary.check()?;
+    let mut out = Projection {
+        fold: RdfFold::default(),
+        vocabulary,
+        contents: BTreeSet::new(),
+    };
+    let content = commit.content();
+    let node = out.cid(commit.cid())?;
+    out.text(node, vocabulary.account, content.did.as_str())?;
+    out.text(node, vocabulary.revision, &content.rev.to_string())?;
+    let root = out.cid(&content.data)?;
+    out.line(node, vocabulary.tree_root, root)?;
+    for view in views {
+        out.record(node, content.did.as_str(), &view)?;
+    }
+    Ok(out.fold)
 }
 
 struct Projection<'a> {

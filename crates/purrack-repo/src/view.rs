@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 use purrack_atproto::{AtIdentifier, AtUri, Cid, Data, Object, Tid};
 
+use crate::blocks::BlockMap;
+use crate::commit::Commit;
 use crate::repository::{Repository, RepositoryError, read_path, read_record};
 
 /// A record of a repository, with the identities that keep it apart from its commit.
@@ -51,38 +53,54 @@ impl Repository {
     /// [`RepositoryError`] if a record is missing or is not one object of the data
     /// model, or if a key of the tree is not a collection and a record key.
     pub fn records(&self) -> Result<Vec<RecordView>, RepositoryError> {
-        let content = self.commit.content();
-        let commit = *self.commit.cid();
-        let mut views = Vec::new();
         // One record can stand under many keys.
-        let mut contents: BTreeMap<Cid, (Arc<Object>, Arc<[Cid]>)> = BTreeMap::new();
+        let mut contents = Contents::default();
+        let mut views = Vec::new();
         for entry in self.tree.entries(&[], &self.blocks) {
             let (path, record) = entry?;
-            let (collection, key) =
-                read_path(&path).ok_or_else(|| RepositoryError::Path(path.to_vec()))?;
-            let text = format!("{collection}/{key}");
-            let (value, links) = if let Some(content) = contents.get(&record) {
-                content.clone()
-            } else {
-                let (_, value) = read_record(&record, &self.blocks)?;
-                let mut links = Vec::new();
-                collect_links(&value, &mut links);
-                let content = (Arc::new(value), links.into());
-                contents.insert(record, content.clone());
-                content
-            };
-            views.push(RecordView {
-                uri: AtUri::record(AtIdentifier::Did(content.did.clone()), collection, key),
-                path: text,
-                record,
-                revision: content.rev,
-                commit,
-                tree_root: content.data,
-                value,
-                links,
-            });
+            let view = RecordView::read(&self.commit, &path, record, &self.blocks, &mut contents)?;
+            views.push(view);
         }
         Ok(views)
+    }
+}
+
+/// The values and links that were read, by content version.
+pub(crate) type Contents = BTreeMap<Cid, (Arc<Object>, Arc<[Cid]>)>;
+
+impl RecordView {
+    /// The view of the record that `commit` reaches under `path`.
+    pub(crate) fn read(
+        commit: &Commit,
+        path: &[u8],
+        record: Cid,
+        blocks: &BlockMap,
+        contents: &mut Contents,
+    ) -> Result<Self, RepositoryError> {
+        let content = commit.content();
+        let (collection, key) =
+            read_path(path).ok_or_else(|| RepositoryError::Path(path.to_vec()))?;
+        let text = format!("{collection}/{key}");
+        let (value, links) = if let Some(held) = contents.get(&record) {
+            held.clone()
+        } else {
+            let (_, value) = read_record(&record, blocks)?;
+            let mut links = Vec::new();
+            collect_links(&value, &mut links);
+            let held = (Arc::new(value), links.into());
+            contents.insert(record, held.clone());
+            held
+        };
+        Ok(Self {
+            uri: AtUri::record(AtIdentifier::Did(content.did.clone()), collection, key),
+            path: text,
+            record,
+            revision: content.rev,
+            commit: *commit.cid(),
+            tree_root: content.data,
+            value,
+            links,
+        })
     }
 }
 
