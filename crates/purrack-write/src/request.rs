@@ -119,9 +119,9 @@ pub struct WriteRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RequestError {
-    /// The media type is not a `type/subtype` pair with valid parameters. A request with a body states the
-    /// media type of that body, even if the body has zero bytes. A request without a
-    /// body states none.
+    /// The media type is not a `type/subtype` pair with valid parameters, or it is a range. A
+    /// request with a body states the media type of that body, even if the body has zero
+    /// bytes. A request without a body states none.
     MediaType {
         /// The value as given.
         value: String,
@@ -237,12 +237,20 @@ impl RequestError {
     }
 }
 
-/// The media type must be a `type/subtype` pair of tokens, with parameters if it has any.
+/// The media type must be a `type/subtype` pair of tokens, with parameters if it has any. A
+/// range such as `text/*` is not a media type.
 fn check_media_type(value: &str) -> Result<(), RequestError> {
     let (essence, parameters) = value.split_at(value.find(';').unwrap_or(value.len()));
-    let valid = essence
-        .split_once('/')
-        .is_some_and(|(kind, subtype)| is_token(kind) && is_token(subtype))
+    // The space before a semicolon belongs to the parameters.
+    let essence = if parameters.is_empty() {
+        essence
+    } else {
+        essence.trim_end_matches([' ', '\t'])
+    };
+    let valid = !essence.contains('*')
+        && essence
+            .split_once('/')
+            .is_some_and(|(kind, subtype)| is_token(kind) && is_token(subtype))
         && parameters_are_valid(parameters);
     if valid {
         Ok(())
@@ -261,29 +269,35 @@ fn is_token(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c))
 }
 
-/// Whether `rest` is a list of `; name=value` parameters, each value a token or a quoted
-/// string, with nothing after the last.
+/// Whether `rest` follows the parameter grammar of RFC 9110: each `; name=value` has a token or
+/// a quoted string as its value, and a semicolon can stand without a parameter.
 fn parameters_are_valid(mut rest: &str) -> bool {
     while !rest.is_empty() {
-        let after = rest
-            .trim_start_matches([' ', '\t'])
-            .strip_prefix(';')
-            .and_then(|rest| rest.trim_start_matches([' ', '\t']).split_once('='))
-            .filter(|(name, _)| is_token(name))
-            .and_then(|(_, value)| {
-                if let Some(quoted) = value.strip_prefix('"') {
-                    return after_quoted(quoted);
-                }
-                let end = value.find([';', ' ', '\t']).unwrap_or(value.len());
-                let (token, rest) = value.split_at(end);
-                is_token(token).then_some(rest)
-            });
-        match after {
+        match after_parameter(rest) {
             Some(after) => rest = after,
             None => return false,
         }
     }
     true
+}
+
+/// The text after the first parameter of `rest`, or `None` if it is not valid.
+fn after_parameter(rest: &str) -> Option<&str> {
+    const SPACE: [char; 2] = [' ', '\t'];
+    let rest = rest.trim_start_matches(SPACE).strip_prefix(';')?;
+    let parameter = rest.trim_start_matches(SPACE);
+    if parameter.is_empty() || parameter.starts_with(';') {
+        return Some(parameter);
+    }
+    let (_, value) = parameter
+        .split_once('=')
+        .filter(|(name, _)| is_token(name))?;
+    if let Some(quoted) = value.strip_prefix('"') {
+        return after_quoted(quoted);
+    }
+    let end = value.find([';', ' ', '\t']).unwrap_or(value.len());
+    let (token, after) = value.split_at(end);
+    is_token(token).then_some(after)
 }
 
 /// The text after a quoted string, or `None` if it does not end or has a control character.

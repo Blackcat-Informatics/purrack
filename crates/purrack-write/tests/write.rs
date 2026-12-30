@@ -89,7 +89,7 @@ fn an_update_with_a_weak_or_unquoted_tag_is_refused_before_it_is_built() {
 }
 
 #[test]
-fn two_invalid_patches_are_refused_and_the_valid_neighbour_is_sent() {
+fn two_invalid_patches_are_refused_and_the_valid_neighbour_is_built() {
     let mut blank = valid();
     blank.inserts.push(triple(
         Term::Blank("x".into()),
@@ -189,6 +189,7 @@ fn a_container_is_created_only_at_a_path_that_ends_in_a_slash() {
 fn a_delete_has_no_body_and_statuses_409_and_422_are_typed() {
     let deleted = delete(TARGET, None).expect("a request");
     assert_eq!(deleted.method, Method::Delete);
+    assert_eq!(deleted.body, None);
     assert!(
         deleted
             .headers
@@ -446,7 +447,7 @@ fn reifier_with_triple_term() -> Triple {
 }
 
 #[test]
-fn an_accepted_graph_is_sent_as_recorded_and_its_response_is_mapped() {
+fn an_accepted_graph_is_built_as_recorded_and_its_response_is_mapped() {
     let mut exchange = Recorded::default();
     let plain = triple(iri(REIFIER), "https://a.test/p", iri("https://a.test/o"));
     let body = b"<https://a.test/r> <https://a.test/p> <https://a.test/o>.".to_vec();
@@ -750,6 +751,7 @@ fn term_text_must_be_one_term_of_its_kind() {
         "-1",
         "+.5",
         "1.5E-3",
+        "1.E3",
     ] {
         assert_eq!(check(Term::Literal(text.to_owned())), Ok(()), "{text}");
     }
@@ -763,6 +765,10 @@ fn term_text_must_be_one_term_of_its_kind() {
         "\"a\nb\"",
         "\"\\q\"",
         "\"\\u12\"",
+        "\"\\uD800\"",
+        "\"\\UFFFFFFFF\"",
+        ".",
+        ".E3",
         "\"a\"@",
         "\"a\"^^<b> <c>",
         "1.",
@@ -772,12 +778,20 @@ fn term_text_must_be_one_term_of_its_kind() {
         let refused = check(Term::Literal(text.to_owned()));
         assert!(matches!(refused, Err(PatchError::Text { .. })), "{text}");
     }
-    assert_eq!(check(Term::Blank("0a".to_owned())), Ok(()));
+    for term in [
+        Term::Blank("0a".to_owned()),
+        Term::Blank("a\u{301}".to_owned()),
+        Term::Variable("é1".to_owned()),
+    ] {
+        assert_eq!(check(term), Ok(()));
+    }
     for term in [
         Term::Blank("a b".to_owned()),
         Term::Blank(String::new()),
         Term::Variable("a. ?b".to_owned()),
         Term::Variable("0".to_owned()),
+        Term::Variable("a²".to_owned()),
+        Term::Blank("ª".to_owned()),
     ] {
         assert!(matches!(check(term), Err(PatchError::Text { .. })));
     }
@@ -787,6 +801,9 @@ fn term_text_must_be_one_term_of_its_kind() {
 fn a_media_type_can_have_valid_parameters() {
     for value in [
         "text/plain;charset=utf-8",
+        "text/plain;",
+        "text/plain; ; charset=utf-8",
+        "text/plain ; charset=utf-8",
         "text/plain; charset=\"utf-8\"; note=\"a;\\\"b\"",
     ] {
         let request = create(TARGET, value, Vec::new()).expect(value);
@@ -795,7 +812,8 @@ fn a_media_type_can_have_valid_parameters() {
     }
     for value in [
         "text",
-        "text/plain;",
+        "*/*",
+        "text/*",
         "text/plain; charset",
         "text/plain; a=\"b",
         "text/plain; a=b c",
@@ -830,4 +848,20 @@ fn a_graph_with_an_unwritable_iri_names_the_graph() {
         RequestError::GraphTerm(PatchError::Iri { .. })
     ));
     assert!(error.to_string().starts_with("the graph is refused"));
+}
+
+#[test]
+fn a_term_in_a_position_that_rdf_does_not_allow_is_refused() {
+    let literal = || Term::Literal("\"a\"".to_owned());
+    let mut predicate = valid();
+    predicate.inserts = vec![Triple {
+        subject: iri(TARGET),
+        predicate: literal(),
+        object: iri(TARGET),
+    }];
+    let mut subject = valid();
+    subject.deletes = vec![triple(literal(), "https://terms.test/p", iri(TARGET))];
+    for (patch, position) in [(predicate, "predicate"), (subject, "subject")] {
+        assert_eq!(patch.to_n3(), Err(PatchError::Position { position }));
+    }
 }

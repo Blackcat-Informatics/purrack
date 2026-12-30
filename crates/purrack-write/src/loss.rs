@@ -122,6 +122,7 @@ pub fn refusal_ledger(format: Format, error: &PatchError) -> Option<LossLedger> 
         | PatchError::Iri { .. }
         | PatchError::Prefix { .. }
         | PatchError::Text { .. }
+        | PatchError::Position { .. }
         | PatchError::Subject { .. } => None,
     }
 }

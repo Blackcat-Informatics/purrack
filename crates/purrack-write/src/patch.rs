@@ -12,11 +12,14 @@ pub enum Term {
     /// An absolute or relative IRI, without its angle brackets.
     Iri(String),
     /// A literal in its N3 form: a number, `true`, `false`, or a quoted string with its
-    /// escapes and an optional `@language` or `^^<datatype>`.
+    /// escapes and an optional `@language` or `^^<datatype>`. The datatype is an IRI without
+    /// escapes.
     Literal(String),
-    /// A blank node, without its `_:` prefix: letters, digits, `_` and `-`.
+    /// A blank node, without its `_:` prefix: the name characters of N3. A label with a `.`
+    /// is refused, although N3 allows one inside a label.
     Blank(String),
-    /// A variable, without its `?` prefix: letters, digits, `_` and `-`.
+    /// A variable, without its `?` prefix: the name characters of N3, of which the first is
+    /// not a digit.
     Variable(String),
     /// A triple term. RDF 1.2 allows it, and no representation of this crate can write it.
     Triple(Box<Triple>),
@@ -77,6 +80,12 @@ pub enum PatchError {
         /// The text as given.
         text: String,
     },
+    /// A triple of the patch has a term where RDF does not allow its kind: a literal as the
+    /// subject, or anything but an IRI or a variable as the predicate.
+    Position {
+        /// `"subject"` or `"predicate"`.
+        position: &'static str,
+    },
     /// An IRI that N3 cannot write between angle brackets.
     Iri {
         /// The IRI as given.
@@ -108,6 +117,9 @@ impl fmt::Display for PatchError {
                 write!(f, "the prefix {name:?} is not valid or has two namespaces")
             }
             Self::Text { text } => write!(f, "{text:?} is not one N3 term of its kind"),
+            Self::Position { position } => {
+                write!(f, "a triple has a term that cannot be its {position}")
+            }
             Self::Iri { iri } => write!(f, "the IRI {iri:?} cannot be written in N3"),
             Self::TripleTerm => f.write_str("a triple term cannot be written as N3 Patch"),
             Self::Subject { kind } => {
@@ -152,34 +164,35 @@ impl Patch {
     /// Check the patch before it is sent.
     ///
     /// Each check covers the whole patch before the next one starts: triple terms, the kind
-    /// of the subject, IRIs, the text of other terms, prefixes, blank nodes in the inserts and deletes, and variables
-    /// in the inserts and deletes. A triple term is thus reported before any other fault.
+    /// of the subject, IRIs, the text of other terms, the positions of terms, prefixes, blank
+    /// nodes in the inserts and deletes, and variables in the inserts and deletes. A triple
+    /// term is thus reported before any other fault.
     ///
     /// # Errors
     /// The first [`PatchError`] in that order.
     pub fn check(&self) -> Result<(), PatchError> {
-        let all = || {
+        let triples = || {
             self.conditions
                 .iter()
                 .chain(&self.inserts)
                 .chain(&self.deletes)
-                .flat_map(terms)
-                .chain([&self.subject])
         };
+        let all = || triples().flat_map(terms).chain([&self.subject]);
         refuse_triple_terms(all())?;
         check_subject(&self.subject)?;
         refuse_unwritable_iris(all())?;
         for term in all() {
             let (text, writable) = match term {
                 Term::Literal(text) => (text, literal_is_writable(text)),
-                Term::Blank(text) => (text, name_is_writable(text, char::is_alphanumeric)),
-                Term::Variable(text) => (text, name_is_writable(text, char::is_alphabetic)),
+                Term::Blank(text) => (text, label_is_writable(text)),
+                Term::Variable(text) => (text, variable_is_writable(text)),
                 Term::Iri(_) | Term::Triple(_) => continue,
             };
             if !writable {
                 return Err(PatchError::Text { text: text.clone() });
             }
         }
+        triples().try_for_each(check_positions)?;
         self.bound_prefixes()?;
         let changes = [
             (Section::Inserts, &self.inserts),
@@ -331,12 +344,60 @@ fn iri_is_writable(iri: &str) -> bool {
     })
 }
 
-/// Whether `text` is a label or a variable name whose first character is `_` or passes `first`.
-fn name_is_writable(text: &str, first: impl Fn(char) -> bool) -> bool {
-    text.starts_with(|c| c == '_' || first(c))
-        && text
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+/// The first and last characters of each range of `PN_CHARS_BASE`, in the grammar of N3.
+const NAME_RANGES: [(char, char); 14] = [
+    ('A', 'Z'),
+    ('a', 'z'),
+    ('\u{C0}', '\u{D6}'),
+    ('\u{D8}', '\u{F6}'),
+    ('\u{F8}', '\u{2FF}'),
+    ('\u{370}', '\u{37D}'),
+    ('\u{37F}', '\u{1FFF}'),
+    ('\u{200C}', '\u{200D}'),
+    ('\u{2070}', '\u{218F}'),
+    ('\u{2C00}', '\u{2FEF}'),
+    ('\u{3001}', '\u{D7FF}'),
+    ('\u{F900}', '\u{FDCF}'),
+    ('\u{FDF0}', '\u{FFFD}'),
+    ('\u{10000}', '\u{EFFFF}'),
+];
+
+/// Whether a name can begin with `c`: `PN_CHARS_U` in the grammar of N3.
+fn starts_name(c: char) -> bool {
+    c == '_'
+        || NAME_RANGES
+            .iter()
+            .any(|(first, last)| (*first..=*last).contains(&c))
+}
+
+/// Whether a name can hold `c` after its first character: `PN_CHARS` in the grammar of N3.
+fn continues_name(c: char) -> bool {
+    starts_name(c)
+        || matches!(c, '-' | '0'..='9' | '\u{B7}' | '\u{300}'..='\u{36F}' | '\u{203F}'..='\u{2040}')
+}
+
+fn label_is_writable(label: &str) -> bool {
+    label.starts_with(|c: char| c.is_ascii_digit() || starts_name(c))
+        && label.chars().all(continues_name)
+}
+
+fn variable_is_writable(name: &str) -> bool {
+    name.starts_with(starts_name) && name.chars().all(continues_name)
+}
+
+/// A subject is not a literal, and a predicate is an IRI or a variable.
+fn check_positions(triple: &Triple) -> Result<(), PatchError> {
+    if matches!(triple.subject, Term::Literal(_)) {
+        return Err(PatchError::Position {
+            position: "subject",
+        });
+    }
+    if !matches!(triple.predicate, Term::Iri(_) | Term::Variable(_)) {
+        return Err(PatchError::Position {
+            position: "predicate",
+        });
+    }
+    Ok(())
 }
 
 /// Whether `text` is one whole N3 literal, so that nothing in it can end the term early.
@@ -365,9 +426,12 @@ fn after_string<'a>(body: &'a str, quote: &str) -> Option<&'a str> {
                     'U' => 8,
                     _ => return None,
                 };
+                let mut code = 0;
                 for _ in 0..digits {
-                    characters.next().filter(char::is_ascii_hexdigit)?;
+                    code = code << 4 | characters.next()?.to_digit(16)?;
                 }
+                // A surrogate or a number above U+10FFFF is not a character.
+                char::from_u32(code)?;
             }
             '\n' | '\r' if quote.len() == 1 => return None,
             _ => {}
@@ -400,6 +464,8 @@ fn number_is_writable(text: &str) -> bool {
         None => (text.as_str(), None),
     };
     let number_is_valid = match number.split_once('.') {
+        // Only a double can end its digits with the point, as in `1.E3`.
+        Some((whole, "")) => unsigned(whole) && exponent.is_some(),
         Some((whole, fraction)) => (whole.is_empty() || unsigned(whole)) && unsigned(fraction),
         None => unsigned(number),
     };

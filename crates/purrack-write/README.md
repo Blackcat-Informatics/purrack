@@ -9,7 +9,8 @@ The crate sends nothing. A caller passes each request to its exchange.
 - `Patch` holds an N3 Patch with one insert-delete section. `Patch::check` refuses a
   subject that N3 cannot name (a literal or a variable), a triple term in any position,
   blank nodes in inserts or deletes, variables that no condition names, IRIs and other term
-  text that N3 cannot write, and prefixes that are not valid or have two namespaces.
+  text that N3 cannot write, a literal as the subject of a triple, a predicate that is not an
+  IRI or a variable, and prefixes that are not valid or have two namespaces.
   `Patch::to_n3` writes the patch only when `check` passes.
 - `check_graph` refuses a graph with a triple term. It records no loss.
 - `put_graph` and `post_graph` write a graph in a `GraphFormat`, which is Turtle or JSON-LD
