@@ -35,7 +35,7 @@ pub struct Resolver<E, T> {
 
 impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
     /// A resolver for the names that `network` admits. The server `directory` holds the
-    /// documents of `did:plc`. Each request has the time limit that the exchange defines.
+    /// documents of `did:plc`, and the caller vouches for it. Each request has the time limit that the exchange defines.
     pub const fn new(exchange: E, txt: T, network: Network, directory: Endpoint) -> Self {
         Self {
             exchange,
@@ -75,7 +75,7 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
         }
         match response.status.code() {
             200..=299 => {}
-            300..=399 => return Err(ResolveError::Redirected),
+            _ if response.status.is_redirect() => return Err(ResolveError::Redirected),
             404 => return Err(ResolveError::NotFound),
             410 => return Err(ResolveError::Gone),
             status => return Err(ResolveError::Status(status)),
@@ -147,9 +147,9 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
     /// since the Unix epoch, from the clock that the account uses. Return whether the
     /// document replaced the last one, as [`Account::refresh`] does.
     ///
-    /// If the server says that the DID has no document, the account [expires](Account::expire)
-    /// and no host may write for it. After any other error the last document holds until its
-    /// age ends the right to write.
+    /// If the server says that the DID has no document, that [refutes](Account::refute) the
+    /// last one, also if the clock went back, and no host may write for the account. After
+    /// any other error the last document holds until its age ends the right to write.
     ///
     /// # Errors
     /// The [`ResolveError`] of [`identity`](Self::identity).
@@ -158,7 +158,7 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
             Ok(identity) => Ok(account.refresh(identity, started)),
             Err(error) => {
                 if error.is_absence() {
-                    account.expire(started);
+                    account.refute(started);
                 }
                 Err(error)
             }
@@ -177,7 +177,7 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
                 return Answer::Unavailable;
             };
             let status = response.status.code();
-            if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+            if !response.status.is_redirect() {
                 return Answer::from_well_known(status, &response.body);
             }
             let next = location(&response).and_then(|next| answered.resolve(next).ok());
@@ -190,11 +190,13 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
         Answer::Unavailable
     }
 
-    /// `url` if its server is one that the network admits.
+    /// `url` if its server is one that the network admits. On the public network a handle
+    /// resolves at the default port of HTTPS alone.
     fn admitted(&self, url: &str) -> Option<Iri> {
         let url = parse_uri(url).ok()?;
         let server = format!("{}://{}", url.scheme()?, url.authority()?);
-        Endpoint::parse(&server, self.network).ok().map(|_| url)
+        let server = Endpoint::parse(&server, self.network).ok()?;
+        (self.network == Network::Development || server.port() == 443).then_some(url)
     }
 
     fn get(&self, target: &str, accept: &str) -> Result<HttpOutcome, HttpFailure> {

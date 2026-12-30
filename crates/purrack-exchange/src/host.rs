@@ -73,9 +73,13 @@ pub trait TxtLookup {
     /// The TXT records at the DNS name `name`, each as its strings joined without a
     /// separator. The list is empty if the name does not exist or has no such record.
     ///
-    /// The host limits the size of the answer and the time to `timeout`.
+    /// The name is absolute, so the host adds no search domain. The host limits the size of
+    /// the answer and the time to `timeout`. It leaves out a record that is not UTF-8, and
+    /// keeps the others.
     ///
     /// # Errors
-    /// [`Unavailable`] if no name server gave an answer, also if the host has no DNS.
+    /// [`Unavailable`] if no name server gave an answer, if the server failed, if the answer
+    /// is not complete, and if the host has no DNS. A part of the records could hide that
+    /// they contradict each other.
     fn txt(&self, name: &str, timeout: Duration) -> Result<Vec<String>, Unavailable>;
 }

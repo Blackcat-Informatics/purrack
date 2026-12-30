@@ -55,8 +55,8 @@ assert_eq!(identity.did().as_str(), "did:web:cat.test");
 | No answer | A failure, a time limit and a status such as 500 are no answer. The handle is then unresolved, which is not the same as absent. A host without DNS returns an error for each TXT lookup, and HTTPS decides |
 | Documents | `did:plc` from the directory that the caller names, and `did:web` from its own host. The statuses 404 and 410 say that there is no document. Any other failure says nothing about the account |
 | Changes | `Resolver::refresh` reads the document of an account again. If the server says that there is none, the account expires and no host may write for it. If there is no answer, the last document holds until its age ends that right |
-| Names | A handle, a DID or a redirect that names a host which the `Network` does not admit gets no request. That covers reserved domains, IP addresses and, on the public network, plain HTTP |
-| Redirects | A lookup of a handle over HTTPS follows at most `MAX_REDIRECTS` redirects. A DID document must come from its own address, so a redirect is an error |
+| Names | A handle, a DID or a redirect that names a host which the `Network` does not admit gets no request. That covers reserved domains, IP addresses and, on the public network, plain HTTP and, for a redirect, any port but 443 |
+| Redirects | A lookup of a handle over HTTPS follows at most `MAX_REDIRECTS` redirects. A DID document must come from its own address, so a redirect is an error. The type of an answer is not checked, and its content decides |
 
 The host has these duties, since only it sees the network:
 

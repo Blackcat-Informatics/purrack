@@ -193,6 +193,17 @@ impl Account {
         self.changed_at = self.changed_at.max(Some(now));
     }
 
+    /// Note that a lookup, which began at `started` and after the account took its
+    /// document, found that the DID has no document now. The account is stale until
+    /// [`refresh`](Self::refresh) takes the document of a later lookup.
+    ///
+    /// Unlike [`expire`](Self::expire), this holds even if the clock of the caller went back
+    /// since the last document. Do not call it for an answer that can be older than that
+    /// document.
+    pub fn refute(&mut self, started: i64) {
+        self.expire(started.max(self.read_at));
+    }
+
     /// Check that `host`, which signs with `key`, may write at `now`.
     ///
     /// The document must be at most `max_age` milliseconds old, counted from the

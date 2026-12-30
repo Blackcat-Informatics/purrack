@@ -15,6 +15,7 @@ use purrack_identity::{
 };
 use purrack_resolve::{HandleError, MAX_REDIRECTS, ResolveError, Resolver};
 use purrack_testkit::Replay;
+use purrdf_sparql_eval::{HttpExchange, HttpExchangeRequest, HttpFailure, HttpOutcome};
 
 const NETWORK: Network = Network::Development;
 const CAT: &str = "did:web:cat.test";
@@ -227,6 +228,56 @@ fn a_handle_lookup_follows_redirects_to_admitted_hosts_only() {
         hops.push(redirect(&url, &format!("/hop/{}", hop + 1)));
     }
     assert_eq!(answer(&hops), Answer::Unavailable);
+    let two =
+        r#""response":{"status":302,"headers":[["Location","/hop/1"],["Location","/hop/2"]]}"#;
+    assert_eq!(answer(&[exchange(HANDLE_URL, two)]), Answer::Unavailable);
+}
+
+/// A host whose requests must have the limit of the resolver.
+struct Timed<'a>(&'a Replay);
+
+const LIMIT: Duration = Duration::from_millis(1234);
+
+impl HttpExchange for Timed<'_> {
+    fn exchange(&self, request: HttpExchangeRequest<'_>) -> Result<HttpOutcome, HttpFailure> {
+        assert_eq!(request.timeout, LIMIT);
+        self.0.exchange(request)
+    }
+}
+
+impl TxtLookup for Timed<'_> {
+    fn txt(&self, _: &str, timeout: Duration) -> Result<Vec<String>, Unavailable> {
+        assert_eq!(timeout, LIMIT);
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn a_public_handle_resolves_at_the_default_port_within_the_time_limit() {
+    const URL: &str = "https://tom.example.com/.well-known/atproto-did";
+    let handle = Handle::new("tom.example.com").expect("a handle");
+    for (port, expected) in [
+        (":443", Answer::Did(did(CAT))),
+        ("", Answer::Did(did(CAT))),
+        (":22", Answer::Unavailable),
+        (":8443", Answer::Unavailable),
+    ] {
+        let target = format!("https://web.example.com{port}/hop");
+        let mut redirected = vec![redirect(URL, &target)];
+        if expected != Answer::Unavailable {
+            redirected.push(status(&target, 200, CAT));
+        }
+        for exchanges in [redirected, vec![followed(URL, &target, CAT)]] {
+            let file = format!(r#"{{"exchanges":[{}]}}"#, exchanges.join(","));
+            let replay = Replay::from_json(&file).expect("exchanges");
+            let directory = endpoint("https://plc.test");
+            let (http, dns) = (Timed(&replay), Timed(&replay));
+            let resolver = Resolver::new(http, dns, Network::Public, directory).with_timeout(LIMIT);
+            let discovery = resolver.discover(&handle).expect("an admitted handle");
+            assert_eq!(discovery.https, expected, "{target}");
+            assert_eq!(replay.finish(), Ok(()));
+        }
+    }
 }
 
 #[test]
@@ -253,6 +304,10 @@ fn a_document_comes_from_its_own_address_and_is_about_its_did() {
     assert_eq!(
         read(status(CAT_URL, 429, "")),
         Err(ResolveError::Status(429))
+    );
+    assert_eq!(
+        read(status(CAT_URL, 304, "")),
+        Err(ResolveError::Status(304))
     );
 }
 
@@ -285,6 +340,18 @@ fn a_stale_host_loses_the_right_to_write_and_an_outage_takes_nothing() {
         after(status(DOG_URL, 404, "")),
         (Err(ResolveError::NotFound), stale)
     );
+    // The clock went back below the time of the last document. A later lookup counts again.
+    for (code, error) in [(404, ResolveError::NotFound), (410, ResolveError::Gone)] {
+        let answers = [status(DOG_URL, code, ""), status(DOG_URL, 200, &old)];
+        with(NO_DNS, &answers, |resolver| {
+            let mut account = account.clone();
+            assert_eq!(resolver.refresh(&mut account, -50), Err(error.clone()));
+            let write = |account: &Account| account.check_writer(&host, &key, 10, 1000);
+            assert_eq!(write(&account), Err(WriteRefusal::Stale));
+            assert_eq!(resolver.refresh(&mut account, 5), Ok(true));
+            assert_eq!(write(&account), Ok(()));
+        });
+    }
     let (outage, write) = after(down(DOG_URL));
     assert!(
         matches!(outage, Err(ResolveError::Exchange(_))),
