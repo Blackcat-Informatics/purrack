@@ -62,6 +62,36 @@ impl Format {
     }
 }
 
+/// A graph format that a graph write can carry. N3 Patch is not one: a patch is written through
+/// [`patch_request`], which applies the patch rules, so no graph write can select it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GraphFormat {
+    /// Turtle, `text/turtle`.
+    Turtle,
+    /// JSON-LD, `application/ld+json`.
+    JsonLd,
+}
+
+impl GraphFormat {
+    /// The media type of the format, which is the `Content-Type` of its body.
+    #[must_use]
+    pub const fn media_type(self) -> &'static str {
+        match self {
+            Self::Turtle => "text/turtle",
+            Self::JsonLd => "application/ld+json",
+        }
+    }
+}
+
+impl From<GraphFormat> for Format {
+    fn from(format: GraphFormat) -> Self {
+        match format {
+            GraphFormat::Turtle => Self::Turtle,
+            GraphFormat::JsonLd => Self::JsonLd,
+        }
+    }
+}
+
 /// The guard of a `PUT`: a create must find no resource, and an update must find the strong
 /// entity tag it names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +144,7 @@ pub enum RequestError {
     /// The graph has a triple term, which the format cannot carry. No request is built.
     Graph {
         /// The format that the graph was to be written in.
-        format: Format,
+        format: GraphFormat,
     },
     /// The server's `Accept-Put` or `Accept-Post` names no graph format that this crate writes.
     GraphFormat {
@@ -189,7 +219,7 @@ impl RequestError {
     pub fn loss(&self) -> Option<LossLedger> {
         match self {
             Self::Patch(error) => refusal_ledger(Format::N3Patch, error),
-            Self::Graph { format } => Some(triple_term_ledger(*format)),
+            Self::Graph { format } => Some(triple_term_ledger(Format::from(*format))),
             Self::MediaType { .. }
             | Self::EntityTag { .. }
             | Self::ContainerPath { .. }
@@ -293,10 +323,10 @@ pub fn replace(
 /// [`RequestError::MediaType`] for a bad media type.
 pub fn put_graph(
     target: &str,
-    format: Format,
+    format: GraphFormat,
     precondition: Precondition<'_>,
     triples: &[Triple],
-    encode: impl FnOnce(Format, &[Triple]) -> Result<Vec<u8>, String>,
+    encode: impl FnOnce(GraphFormat, &[Triple]) -> Result<Vec<u8>, String>,
 ) -> Result<WriteRequest, RequestError> {
     check_graph_for(format, triples)?;
     let body = encode(format, triples).map_err(|message| RequestError::Encoding { message })?;
@@ -319,9 +349,9 @@ pub fn put_graph(
 /// `encode` refuses.
 pub fn post_graph(
     container: &str,
-    format: Format,
+    format: GraphFormat,
     triples: &[Triple],
-    encode: impl FnOnce(Format, &[Triple]) -> Result<Vec<u8>, String>,
+    encode: impl FnOnce(GraphFormat, &[Triple]) -> Result<Vec<u8>, String>,
 ) -> Result<WriteRequest, RequestError> {
     if !container.ends_with('/') {
         return Err(RequestError::ContainerPath {
@@ -340,7 +370,7 @@ pub fn post_graph(
 }
 
 /// A triple term in a graph is refused for the format; any other refusal is a syntax refusal.
-fn check_graph_for(format: Format, triples: &[Triple]) -> Result<(), RequestError> {
+fn check_graph_for(format: GraphFormat, triples: &[Triple]) -> Result<(), RequestError> {
     match check_graph(triples) {
         Ok(()) => Ok(()),
         Err(PatchError::TripleTerm) => Err(RequestError::Graph { format }),
@@ -481,8 +511,8 @@ pub fn choose_patch_format(accept_patch: &str) -> Result<&'static str, RequestEr
 ///
 /// # Errors
 /// [`RequestError::GraphFormat`] if the field names neither format at a quality above zero.
-pub fn choose_graph_format(accept: &str) -> Result<Format, RequestError> {
-    [Format::Turtle, Format::JsonLd]
+pub fn choose_graph_format(accept: &str) -> Result<GraphFormat, RequestError> {
+    [GraphFormat::Turtle, GraphFormat::JsonLd]
         .into_iter()
         .find(|format| accepts(accept, format.media_type()))
         .ok_or_else(|| RequestError::GraphFormat {

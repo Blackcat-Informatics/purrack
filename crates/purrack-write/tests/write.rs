@@ -7,8 +7,8 @@ use purrack_write::loss::{
     SOLID_PATCH, SOURCE, TRIPLE_TERM_REFUSED, refusal_ledger, solid_profile,
 };
 use purrack_write::{
-    Format, Method, Outcome, Patch, PatchError, Precondition, RequestError, Section, Term, Triple,
-    check_graph, choose_graph_format, choose_patch_format, create, create_container,
+    Format, GraphFormat, Method, Outcome, Patch, PatchError, Precondition, RequestError, Section,
+    Term, Triple, check_graph, choose_graph_format, choose_patch_format, create, create_container,
     create_in_container, delete, patch_request, post_graph, put_graph, replace,
 };
 use purrdf_core::loss::{LossProfile, check_ledger_sound_in};
@@ -445,7 +445,7 @@ fn an_accepted_graph_is_sent_as_recorded_and_its_response_is_mapped() {
     let body = b"<https://a.test/r> <https://a.test/p> <https://a.test/o>.".to_vec();
     let request = put_graph(
         TARGET,
-        Format::Turtle,
+        GraphFormat::Turtle,
         Precondition::CreateOnly,
         std::slice::from_ref(&plain),
         |_, _| Ok(body.clone()),
@@ -472,7 +472,7 @@ fn a_graph_with_a_triple_term_is_refused_for_turtle_and_json_ld_before_any_reque
     let profile = solid_profile().expect("the Solid pairs extend the builtin profile");
     let exchange = Recorded::default();
     let encoded = std::cell::Cell::new(false);
-    for format in [Format::Turtle, Format::JsonLd] {
+    for format in [GraphFormat::Turtle, GraphFormat::JsonLd] {
         let error = put_graph(TARGET, format, Precondition::CreateOnly, &graph, |_, _| {
             encoded.set(true);
             Ok(Vec::new())
@@ -485,14 +485,14 @@ fn a_graph_with_a_triple_term_is_refused_for_turtle_and_json_ld_before_any_reque
                 &profile,
                 &ledger,
                 SOURCE,
-                purrack_write::loss::target(format)
+                purrack_write::loss::target(Format::from(format))
             )
             .is_ok()
         );
         assert!(
             ledger
                 .render_json_in(&profile)
-                .contains(purrack_write::loss::code(format))
+                .contains(purrack_write::loss::code(Format::from(format)))
         );
         assert!(
             post_graph(CONTAINER, format, &graph, |_, _| {
@@ -512,15 +512,15 @@ fn a_graph_with_a_triple_term_is_refused_for_turtle_and_json_ld_before_any_reque
 
 #[test]
 fn the_graph_format_comes_from_accept_put_and_accept_post() {
-    assert_eq!(choose_graph_format("text/turtle"), Ok(Format::Turtle));
+    assert_eq!(choose_graph_format("text/turtle"), Ok(GraphFormat::Turtle));
     assert_eq!(
         choose_graph_format("application/ld+json, text/turtle;q=0.4"),
-        Ok(Format::Turtle),
+        Ok(GraphFormat::Turtle),
         "Turtle is preferred when the server names both"
     );
     assert_eq!(
         choose_graph_format("application/ld+json"),
-        Ok(Format::JsonLd)
+        Ok(GraphFormat::JsonLd)
     );
     assert!(matches!(
         choose_graph_format("application/ld+json;q=0"),
@@ -544,7 +544,7 @@ fn the_graph_format_comes_from_accept_put_and_accept_post() {
 fn a_zero_byte_representation_still_carries_its_media_type() {
     let created = put_graph(
         TARGET,
-        Format::Turtle,
+        GraphFormat::Turtle,
         Precondition::CreateOnly,
         &[],
         |_, _| Ok(Vec::new()),
@@ -586,13 +586,13 @@ fn the_body_of_an_accepted_neighbour_is_the_one_the_caller_encodes_from_the_chec
     // The caller's encoder: N-Triples lines for IRI-only triples, written from the same slice.
     let request = put_graph(
         TARGET,
-        Format::Turtle,
+        GraphFormat::Turtle,
         Precondition::CreateOnly,
         std::slice::from_ref(&neighbour),
         |format, triples| {
             assert_eq!(
                 format,
-                Format::Turtle,
+                GraphFormat::Turtle,
                 "the selected format reaches the encoder"
             );
             let mut text = String::new();
