@@ -249,10 +249,17 @@ fn check_media_type(value: &str) -> Result<(), RequestError> {
     }
 }
 
-/// A strong entity tag: a quoted string with no `W/` prefix.
+/// A strong entity tag: one quoted opaque tag, as RFC 9110 defines `etagc`. A weak tag, a
+/// list of tags and a value with a quote or a control character are refused.
 fn check_entity_tag(value: &str) -> Result<(), RequestError> {
-    let quoted = value.len() >= 2 && value.starts_with('"') && value.ends_with('"');
-    if quoted && !value.starts_with("W/") {
+    let body = value
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'));
+    let valid = body.is_some_and(|body| {
+        body.bytes()
+            .all(|byte| byte == 0x21 || (0x23..=0x7E).contains(&byte) || byte >= 0x80)
+    });
+    if valid {
         Ok(())
     } else {
         Err(RequestError::EntityTag {

@@ -62,7 +62,18 @@ fn a_create_is_guarded_and_a_repeat_is_a_typed_precondition_failure() {
 
 #[test]
 fn an_update_with_a_weak_or_unquoted_tag_is_refused_before_it_is_built() {
-    for etag in ["W/\"v1\"", "v1", "\""] {
+    // A weak tag, a list of tags, a value with a quote, a line break or a space, and a bare
+    // or unclosed value. Each would change which version an update requires.
+    for etag in [
+        "W/\"v1\"",
+        "v1",
+        "\"",
+        "\"v1\", \"v2\"",
+        "\"v1\", W/\"v2\"",
+        "\"a\"b\"",
+        "\"a b\"",
+        "\"a\r\nx-evil: 1\"",
+    ] {
         let refused = replace(TARGET, etag, "text/turtle", Vec::new());
         assert!(
             matches!(refused, Err(RequestError::EntityTag { .. })),
