@@ -420,6 +420,9 @@ fn a_content_type_with_invalid_parameters_is_refused_with_415() {
         "application/ld+json; profile =\"https://pod.test/bad\"".to_owned(),
         format!("application/ld+json; profile=\"{CONTEXT}\" , text/turtle"),
         "application/ld+json; charset".to_owned(),
+        "application/ld+json; note=\"a\nb\"".to_owned(),
+        "\u{a0}application/ld+json".to_owned(),
+        format!("application/ld+json; profile={CONTEXT}"),
         "application/ld+json; note=\"a\\".to_owned(),
     ] {
         let refusal = check(&content_type).expect_err(&content_type);

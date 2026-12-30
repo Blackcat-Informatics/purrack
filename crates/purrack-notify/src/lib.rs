@@ -118,8 +118,8 @@ impl core::error::Error for DecodeError {}
 /// their form is not checked.
 ///
 /// # Errors
-/// [`DecodeError`] when the text is not JSON, a required member is absent or repeated, a
-/// member is not a string, or the types do not name exactly one kind.
+/// [`DecodeError`] when the text is not JSON, a required member is absent, any
+/// member is repeated, a member that is read is not a string, or the types do not name exactly one kind.
 pub fn decode(text: &str) -> Result<Event, DecodeError> {
     let message = parse(text)?;
     let types = at_least_one(&message, "type")?;
@@ -274,8 +274,11 @@ impl Refusal {
 /// parameters that are not valid, such as a quoted string that does not end,
 /// [`Refusal::UnsupportedProfile`] for a `profile` list without [`CONTEXT`],
 /// [`Refusal::UnprocessableBody`] for a body that is not JSON, has another context, repeats a
-/// member, lacks a type or a topic, or has a member that is not a string, and [`Refusal::UnsupportedChannel`] for a channel type not in `offered`.
-/// Each `profile` must list the context if the parameter is repeated. Other parameters are
+/// member, lacks a type or a topic, or has a member that is not a string, and
+/// [`Refusal::UnsupportedChannel`] for a channel type not in `offered`.
+///
+/// A `profile` with a URI must be a quoted string, because a URI has characters that a token
+/// cannot hold. Each `profile` must list the context if the parameter is repeated. Other parameters are
 /// ignored.
 ///
 /// A member that the result has no field for, such as a feature of one channel type, is not
@@ -290,7 +293,7 @@ pub fn check_subscription(
     };
     let end = content_type.find(';').unwrap_or(content_type.len());
     let (media_type, rest) = content_type.split_at(end);
-    let media_type = media_type.trim();
+    let media_type = media_type.trim_matches([' ', '\t']);
     if !media_type.eq_ignore_ascii_case(JSON_LD) {
         return Err(refuse_media_type(media_type));
     }
@@ -348,15 +351,20 @@ fn is_token(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c))
 }
 
-/// The content of a quoted string and the text after it, or `None` if it does not end.
+/// The content of a quoted string and the text after it, or `None` if it does not end or has a
+/// control character other than a tab.
 fn unquote(quoted: &str) -> Option<(String, &str)> {
     let mut content = String::new();
     let mut characters = quoted.chars();
     loop {
-        match characters.next()? {
+        let character = match characters.next()? {
             '"' => return Some((content, characters.as_str())),
-            '\\' => content.push(characters.next()?),
-            other => content.push(other),
+            '\\' => characters.next()?,
+            other => other,
+        };
+        if character.is_control() && character != '\t' {
+            return None;
         }
+        content.push(character);
     }
 }
