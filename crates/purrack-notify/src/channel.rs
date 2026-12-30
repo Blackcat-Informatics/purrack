@@ -188,12 +188,30 @@ fn channel(value: &Value) -> Result<Channel, DecodeError> {
         receive_from: optional(value, "receiveFrom")?,
         send_to: optional(value, "sendTo")?,
         sender: optional(value, "sender")?,
-        features: Features {
-            start_at: optional(value, "startAt")?,
-            end_at: optional(value, "endAt")?,
-            state: optional(value, "state")?,
-            rate: optional(value, "rate")?,
-            accept: optional(value, "accept")?,
-        },
+        features: features(value)?,
+    })
+}
+
+fn features(value: &Value) -> Result<Features, DecodeError> {
+    Ok(Features {
+        start_at: optional(value, "startAt")?,
+        end_at: optional(value, "endAt")?,
+        state: optional(value, "state")?,
+        rate: optional(value, "rate")?,
+        accept: optional(value, "accept")?,
+    })
+}
+
+/// Read the body of a subscription request, in which every context must be [`CONTEXT`].
+pub(crate) fn read_request(text: &str) -> Result<SubscriptionRequest, DecodeError> {
+    let body = in_context(text)?;
+    if values(&body, "@context").iter().any(|c| *c != CONTEXT) {
+        return Err(DecodeError::UnknownContext);
+    }
+    Ok(SubscriptionRequest {
+        channel_type: required(&body, "type")?.to_owned(),
+        topics: at_least_one(&body, "topic")?,
+        send_to: optional(&body, "sendTo")?,
+        features: features(&body)?,
     })
 }

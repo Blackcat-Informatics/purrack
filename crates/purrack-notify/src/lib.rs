@@ -197,10 +197,15 @@ pub enum Refusal {
         /// The media type as given, without its parameters.
         media_type: String,
     },
-    /// 415: the `profile` parameter names something other than [`CONTEXT`].
+    /// 415: the `profile` parameter does not list [`CONTEXT`].
     UnsupportedProfile {
         /// The value as given, without its quotes.
         profile: String,
+    },
+    /// 422: the body is not a subscription request that this crate can process.
+    UnprocessableBody {
+        /// The fault, such as [`DecodeError::UnknownContext`].
+        cause: DecodeError,
     },
     /// 422: the channel type is not one the server offers.
     UnsupportedChannel {
@@ -215,24 +220,29 @@ impl Refusal {
     pub const fn status(&self) -> u16 {
         match self {
             Self::UnsupportedMediaType { .. } | Self::UnsupportedProfile { .. } => 415,
-            Self::UnsupportedChannel { .. } => 422,
+            Self::UnprocessableBody { .. } | Self::UnsupportedChannel { .. } => 422,
         }
     }
 }
 
-/// Check a subscription request before it is answered: its media type first, then its
-/// `profile`, then its channel type against the types the server offers.
+/// Read a subscription request as a server does: its media type first, then its `profile`,
+/// then its body, then its channel type against the types the server offers.
+///
+/// Every `@context` of the body must be [`CONTEXT`]. The crate cannot tell what another
+/// context does to the member names, and the protocol requires a refusal for one that the
+/// server does not recognize.
 ///
 /// # Errors
 /// [`Refusal::UnsupportedMediaType`] for a media type other than `application/ld+json`,
-/// [`Refusal::UnsupportedProfile`] for a `profile` parameter that names anything but
-/// [`CONTEXT`], and [`Refusal::UnsupportedChannel`] for a channel type not in `offered`.
+/// [`Refusal::UnsupportedProfile`] for a `profile` list without [`CONTEXT`],
+/// [`Refusal::UnprocessableBody`] for a body that is not JSON, has another context, or lacks
+/// a type or a topic, and [`Refusal::UnsupportedChannel`] for a channel type not in `offered`.
 /// Other parameters are ignored.
 pub fn check_subscription(
     content_type: &str,
-    channel: &str,
+    body: &str,
     offered: &[&str],
-) -> Result<(), Refusal> {
+) -> Result<SubscriptionRequest, Refusal> {
     let mut parts = split_outside_quotes(content_type, ';').into_iter();
     let media_type = parts.next().unwrap_or_default();
     if !media_type.eq_ignore_ascii_case(JSON_LD) {
@@ -256,12 +266,14 @@ pub fn check_subscription(
             });
         }
     }
-    if !offered.contains(&channel) {
+    let request =
+        channel::read_request(body).map_err(|cause| Refusal::UnprocessableBody { cause })?;
+    if !offered.contains(&request.channel_type.as_str()) {
         return Err(Refusal::UnsupportedChannel {
-            channel: channel.to_owned(),
+            channel: request.channel_type,
         });
     }
-    Ok(())
+    Ok(request)
 }
 
 /// Splits `text` at each `separator` that lies outside a quoted string.

@@ -14,13 +14,14 @@ The crate reads and writes text, and a caller carries it over its own exchange.
 - [`decode`] reads a notification message into an [`Event`]. `id`, `type`, `object` and
   `published` are required, and `state` and `target` are read when present. The types must
   name exactly one of `Create`, `Update`, `Delete`, `Add` and `Remove`.
-- [`check_subscription`] refuses a request before a server answers it: with a 415 for a media
-  type other than `application/ld+json` or an unknown `profile`, and with a 422 for a channel
-  type that the server does not offer. The 415 checks come first.
+- [`check_subscription`] reads a request as a server does. It refuses with a 415 a media type
+  other than `application/ld+json`, or a `profile` list without the context of the protocol.
+  It refuses with a 422 a body that it cannot process, including one with any other context,
+  and a channel type that the server does not offer. The 415 checks come first.
 
 A description and a channel must use the context of the protocol, [`CONTEXT`], and its member
-names. The crate does not expand JSON-LD, so it refuses another context and does not read
-another form of the same graph. A message is read by its member names, whatever its context.
+names. They can list other contexts beside it, which the crate does not apply. The crate does
+not expand JSON-LD, so it does not read another form of the same graph. A message is read by its member names, whatever its context.
 
 The rules come from the
 [Solid Notifications Protocol](https://solidproject.org/TR/notifications-protocol), §§2 and 3.

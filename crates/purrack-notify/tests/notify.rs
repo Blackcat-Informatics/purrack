@@ -46,6 +46,11 @@ const REMOVE: &str = r#"{
 
 const CHANNEL: &str = "WebSocketChannel2023";
 
+/// The body of a request for one topic.
+fn body(channel: &str) -> String {
+    format!(r#"{{"@context": "{CONTEXT}", "type": "{channel}", "topic": "https://pod.test/a"}}"#)
+}
+
 #[test]
 fn three_recorded_messages_decode_to_typed_events_with_their_object_and_state() {
     let update = decode(UPDATE).expect("an Update message");
@@ -98,7 +103,7 @@ fn a_message_that_is_not_one_document_or_lacks_a_required_member_is_a_typed_erro
 
 #[test]
 fn a_subscription_with_a_media_type_other_than_json_ld_is_refused_with_415() {
-    let refusal = check_subscription("text/turtle", CHANNEL, &[CHANNEL])
+    let refusal = check_subscription("text/turtle", &body(CHANNEL), &[CHANNEL])
         .expect_err("Turtle is not a subscription body");
     assert_eq!(refusal.status(), 415);
     assert_eq!(
@@ -111,7 +116,7 @@ fn a_subscription_with_a_media_type_other_than_json_ld_is_refused_with_415() {
 
 #[test]
 fn a_channel_type_the_server_does_not_offer_is_refused_with_422() {
-    let refusal = check_subscription("application/ld+json", "EmailChannel", &[CHANNEL])
+    let refusal = check_subscription("application/ld+json", &body("EmailChannel"), &[CHANNEL])
         .expect_err("the server does not offer that channel");
     assert_eq!(refusal.status(), 422);
     assert_eq!(
@@ -124,12 +129,16 @@ fn a_channel_type_the_server_does_not_offer_is_refused_with_422() {
 
 #[test]
 fn a_json_ld_subscription_for_an_offered_channel_is_accepted_with_its_parameters_ignored() {
-    assert_eq!(
-        check_subscription("application/ld+json; charset=utf-8", CHANNEL, &[CHANNEL]),
-        Ok(())
+    assert!(
+        check_subscription(
+            "application/ld+json; charset=utf-8",
+            &body(CHANNEL),
+            &[CHANNEL]
+        )
+        .is_ok()
     );
     // The media type is checked before the channel, so a 415 is not reported as a 422.
-    let both = check_subscription("text/turtle", "EmailChannel", &[CHANNEL])
+    let both = check_subscription("text/turtle", &body("EmailChannel"), &[CHANNEL])
         .expect_err("refused for its media type");
     assert_eq!(both.status(), 415);
 }
@@ -147,7 +156,9 @@ fn a_message_with_several_types_needs_exactly_one_known_kind() {
 
 #[test]
 fn a_profile_must_name_the_context_among_its_uris() {
-    let check = |content_type: &str| check_subscription(content_type, CHANNEL, &[CHANNEL]);
+    let check = |content_type: &str| {
+        check_subscription(content_type, &body(CHANNEL), &[CHANNEL]).map(|_| ())
+    };
     assert_eq!(
         check(&format!("application/ld+json; profile=\"{CONTEXT}\"")),
         Ok(())
@@ -255,4 +266,65 @@ fn a_subscription_for_one_topic_returns_the_channel_that_was_requested() {
         request.to_json(),
         Err(DecodeError::Missing { field: "topic" })
     );
+}
+
+#[test]
+fn a_request_is_read_with_all_its_members_and_written_the_same() {
+    let text = format!(
+        r#"{{"@context": ["{CONTEXT}"], "type": "WebhookChannel2023",
+          "topic": ["https://pod.test/a", "https://pod.test/b"],
+          "sendTo": "https://hook.test/in", "startAt": "2027-01-01T00:00:00Z",
+          "endAt": "2027-01-02T00:00:00Z", "state": "s1", "rate": "PT1M",
+          "accept": "text/turtle"}}"#
+    );
+    let read =
+        |text: &str| check_subscription("application/ld+json", text, &["WebhookChannel2023"]);
+    let expected = SubscriptionRequest {
+        channel_type: "WebhookChannel2023".to_owned(),
+        topics: vec![
+            "https://pod.test/a".to_owned(),
+            "https://pod.test/b".to_owned(),
+        ],
+        send_to: Some("https://hook.test/in".to_owned()),
+        features: Features {
+            start_at: Some("2027-01-01T00:00:00Z".to_owned()),
+            end_at: Some("2027-01-02T00:00:00Z".to_owned()),
+            state: Some("s1".to_owned()),
+            rate: Some("PT1M".to_owned()),
+            accept: Some("text/turtle".to_owned()),
+        },
+    };
+    assert_eq!(read(&text), Ok(expected.clone()));
+    assert_eq!(read(&expected.to_json().expect("a body")), Ok(expected));
+}
+
+#[test]
+fn a_body_with_an_unknown_context_or_without_a_topic_is_refused_with_422() {
+    let refusal = |text: &str| {
+        let refusal =
+            check_subscription("application/ld+json", text, &[CHANNEL]).expect_err("a refusal");
+        assert_eq!(refusal.status(), 422);
+        refusal
+    };
+    let quoted = format!("\"{CONTEXT}\"");
+    let unknown = Refusal::UnprocessableBody {
+        cause: DecodeError::UnknownContext,
+    };
+    for context in [
+        "\"https://pod.test/context\"".to_owned(),
+        format!("[{quoted}, \"https://pod.test/context\"]"),
+        format!("[{quoted}, {{\"topic\": \"https://pod.test/other\"}}]"),
+        "[]".to_owned(),
+    ] {
+        let text = body(CHANNEL).replace(&quoted, &context);
+        assert_eq!(refusal(&text), unknown, "{context}");
+    }
+    let no_topic = body(CHANNEL).replace("\"topic\"", "\"about\"");
+    assert_eq!(
+        refusal(&no_topic),
+        Refusal::UnprocessableBody {
+            cause: DecodeError::Missing { field: "topic" }
+        }
+    );
+    refusal("not json");
 }
