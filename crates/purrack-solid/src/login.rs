@@ -64,7 +64,8 @@ impl<E: HttpExchange> Client<E> {
     /// [`Profile::oidc_issuers`](crate::Profile::oidc_issuers).
     ///
     /// # Errors
-    /// [`LoginError::Read`] and [`LoginError::Provider`].
+    /// [`LoginError::Read`], [`LoginError::Provider`], and [`FlowError::Redirected`] if the
+    /// metadata comes from another address, since it decides where a code and a secret go.
     pub fn provider(&self, issuer: &str) -> Result<Provider, LoginError> {
         let not_url = || ReadError::Url {
             url: without_userinfo(issuer),
@@ -76,6 +77,9 @@ impl<E: HttpExchange> Client<E> {
         let headers = [("accept", "application/json")];
         let response = self.exchange_with(HttpMethod::Get, &url, &headers, &[]);
         let response = response.and_then(success).map_err(LoginError::Read)?;
+        if response.url() != url.as_str() {
+            return Err(LoginError::Flow(FlowError::Redirected));
+        }
         let text = core::str::from_utf8(response.body());
         let text = text.map_err(|_error| LoginError::Provider(ProviderError::Form))?;
         Provider::read(text, issuer).map_err(LoginError::Provider)
@@ -203,12 +207,18 @@ impl<E, K, H> Session<E, K, H> {
     }
 
     /// Authenticate the requests to the origin of `url`, such as the storage of the
-    /// agent.
+    /// agent. The origin is one of HTTPS, so the access token never goes in clear.
     ///
     /// # Errors
-    /// [`ReadError::Url`] if `url` is not one of HTTP.
+    /// [`ReadError::Url`] if `url` is not one of HTTPS.
     pub fn allow(mut self, url: &str) -> Result<Self, ReadError> {
+        let not_secure = || ReadError::Url {
+            url: without_userinfo(url),
+        };
         let url = http_url(url)?;
+        if !url.as_str().starts_with("https://") {
+            return Err(not_secure());
+        }
         self.origins.extend(origin(url.as_str()));
         Ok(self)
     }

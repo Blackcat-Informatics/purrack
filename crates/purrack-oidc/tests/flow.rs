@@ -239,3 +239,11 @@ fn a_grant_is_refused_by_any_other_issuer() {
     let refused = grant.request(&other, PUBLIC);
     assert_eq!(refused.err(), Some(FlowError::NotOurs { part: "issuer" }));
 }
+
+#[test]
+fn a_login_returns_only_to_an_https_address_without_a_fragment() {
+    for redirect in ["http://app.test/back", "https://app.test/back#a", "/back"] {
+        let refused = Login::start(&provider(), PUBLIC, redirect, false, &Host::default());
+        assert_eq!(refused.err(), Some(FlowError::RedirectUrl), "{redirect}");
+    }
+}

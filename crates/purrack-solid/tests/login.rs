@@ -124,7 +124,9 @@ fn a_login_ends_in_an_authenticated_read_and_the_token_stays_with_its_origin() {
 fn an_agent_logs_in_with_its_secret_and_reads() {
     let replay = Replay::from_json(include_str!("pod/login-agent.json")).expect("exchanges");
     let client = Client::new(&replay);
-    let provider = client.provider("https://login.test/").expect("a provider");
+    let profile = client.profile("https://pod.test/agent#me");
+    let issuer = profile.expect("a profile").oidc_issuers.remove(0);
+    let provider = client.provider(&issuer).expect("a provider");
     let application = Application {
         id: "agent",
         secret: Some("s1"),
@@ -220,4 +222,24 @@ fn a_nonce_that_a_proof_cannot_carry_is_not_kept_for_later_requests() {
     assert_eq!(client.get(NOTE).expect("the second").body(), b"second");
     drop(client);
     assert_eq!(replay.finish(), Ok(()));
+}
+
+#[test]
+fn metadata_from_another_address_is_refused() {
+    let file = include_str!("pod/login-metadata-redirect.json");
+    let replay = Replay::from_json(file).expect("exchanges");
+    let refused = Client::new(&replay).provider("https://login.test/");
+    assert!(matches!(
+        refused,
+        Err(LoginError::Flow(FlowError::Redirected))
+    ));
+}
+
+#[test]
+fn a_session_authenticates_no_origin_of_plain_http() {
+    let replay = Replay::from_json(r#"{"exchanges": []}"#).expect("exchanges");
+    let tokens = Tokens::read(true, r#"{"access_token":"a2","token_type":"DPoP"}"#);
+    let session = Session::new(&replay, &tokens.expect("a token"), Key, draws_after(1));
+    let refused = session.allow("http://pod.test/");
+    assert!(matches!(refused, Err(ReadError::Url { .. })));
 }

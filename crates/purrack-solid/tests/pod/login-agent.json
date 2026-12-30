@@ -7,6 +7,28 @@
     {
       "request": {
         "method": "GET",
+        "target": "https://pod.test/agent",
+        "headers": [
+          [
+            "accept",
+            "text/turtle, application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle"
+          ]
+        ],
+        "body": "<#me> <http://www.w3.org/ns/solid/terms#oidcIssuer> <https://login.test/> .\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
         "target": "https://login.test/.well-known/openid-configuration",
         "headers": [
           [

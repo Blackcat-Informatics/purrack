@@ -454,6 +454,10 @@ fn the_server_of_a_resource_challenge_is_read_by_its_as_uri() {
     let named =
         purrack_oidc::authorization_server(r#"DPoP algs="ES256", as_uri="https://login.test/""#);
     assert_eq!(named, Ok(Some("https://login.test/".to_owned())));
+    let uma = purrack_oidc::authorization_server(
+        r#"Bearer realm="pod", UMA ticket="t", as_uri="https://uma.test/""#,
+    );
+    assert_eq!(uma.expect("a line").as_deref(), Some("https://uma.test/"));
     let other = purrack_oidc::authorization_server(r#"Bearer realm="pod""#);
     assert_eq!(other, Ok(None));
     assert!(purrack_oidc::authorization_server(r#"DPoP as_uri="https://login.test/"#).is_err());

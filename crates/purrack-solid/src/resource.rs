@@ -93,6 +93,11 @@ impl Resource {
         self.response.header(name)
     }
 
+    /// The value of each line of the response header field `name`, in any case.
+    pub fn header_lines<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
+        lines(&self.response, name)
+    }
+
     /// The links in the header fields, without those of a malformed line.
     #[must_use]
     pub fn links(&self) -> &[Link] {

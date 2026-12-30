@@ -9,7 +9,7 @@ use purrdf_lex::percent::{self, UNRESERVED};
 use thin_rust_sha2::Sha256;
 
 use crate::base64url;
-use crate::proof::is_http_url;
+use crate::proof::is_https_url;
 use crate::provider::Provider;
 
 /// How this client names itself to a provider.
@@ -59,8 +59,8 @@ pub enum FlowError {
     NonceNeeded,
     /// The provider does not list the grant for agents.
     NoAgents,
-    /// The provider answered from another address than the one asked. Its token
-    /// would then come from a server that the login did not reach.
+    /// The provider answered from another address than the one asked. Its metadata
+    /// or its token would then come from a server that the login did not reach.
     Redirected,
 }
 
@@ -125,7 +125,7 @@ impl Login {
         offline: bool,
         host: &impl Entropy,
     ) -> Result<Self, FlowError> {
-        if !is_http_url(redirect) || redirect.contains('#') {
+        if !is_https_url(redirect) || redirect.contains('#') {
             return Err(FlowError::RedirectUrl);
         }
         let verifier = random(host)?;
@@ -199,7 +199,11 @@ impl Login {
             _ => {}
         }
         if let Some(code) = parameter(query, "error")? {
-            return Err(refusal(&code));
+            // Only a token request has a proof that can carry a nonce.
+            return Err(match refusal(&code) {
+                FlowError::NonceNeeded => FlowError::Refused { code },
+                error => error,
+            });
         }
         let code = parameter(query, "code")?.filter(|code| !code.is_empty());
         Ok(Grant(

@@ -30,7 +30,7 @@ opens no connection and holds no key. The caller sends each request.
 | Client ID Document | The client identifier must be the address at which the document is served. That address and each address in the document is HTTPS. The scopes must have `openid` and `webid` |
 | Provider | It must list the scope `webid` and name itself as the issuer that was asked, in the same spelling. If it lists its algorithms for proofs or challenges, `ES256` and `S256` must be among them |
 | Return of the browser | The state is compared first, and an answer to another login has no effect. An issuer that [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207) names must be the right one, and must be there if the provider says that it always is |
-| Resource challenge | [`authorization_server`] reads `as_uri` from a `DPoP` challenge, so the caller can log in at the server that the resource names |
+| Resource challenge | [`authorization_server`] reads `as_uri` from one line of `WWW-Authenticate`, whatever the scheme. It names the server that gives access tokens for the resource. The resource chooses it, so the caller does not log in there: only an issuer in the profile of the WebID gets a code or a secret |
 | Grant | A grant keeps its issuer. A request to any other provider is refused, so a code, a refresh token or a secret goes only to the provider it belongs to |
 | Agents | The grant `client_credentials` works only with a provider that lists it. Solid-OIDC does not define it |
 | Tokens | Only a token of the type `DPoP` is accepted. A provider that needs its nonce gives [`FlowError::NonceNeeded`], and the caller sends the request once more |
@@ -42,7 +42,7 @@ opens no connection and holds no key. The caller sends each request.
 | ID token | Only a token directly from the token endpoint over TLS may be read, since its signature is not checked. [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation) permits this |
 | Claims | `iss`, `azp`, `nonce` and the key in `cnf` must be the expected ones. `aud` must be an array with `solid`, the client and nothing else. `webid` must be a URL of HTTP. `iat` and `exp` must be present, and `exp` must lie ahead. No tolerance is added to the time |
 | Community Solid Server | Version 7.3.1 gives an ID token that breaks two rules of Solid-OIDC, section 8.1: `aud` is the client alone, and `cnf` is absent. The caller accepts that form with [`TokenRules::CommunityServer`]. The other checks stay |
-| Redirects | The token answer must come from the address that was asked. Each URL of a login is HTTPS, so the secret and the code never go in clear |
+| Redirects | The token answer must come from the address that was asked. The issuer, the endpoints and the redirect URL are HTTPS, without an exception for a loopback address, so the secret and the code never go in clear |
 | Errors | No error and no `Debug` text repeats a token, a secret, a code or a nonce. A refusal keeps the error code of the provider |
 
 Not in this crate: the profile that lists an issuer, the transport of the requests and the
