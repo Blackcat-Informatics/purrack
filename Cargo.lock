@@ -74,6 +74,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "purrack-resolve"
+version = "0.1.0"
+dependencies = [
+ "purrack-atproto",
+ "purrack-exchange",
+ "purrack-identity",
+ "purrack-testkit",
+ "purrdf-iri",
+ "purrdf-lex",
+ "purrdf-sparql-eval",
+]
+
+[[package]]
 name = "purrack-solid"
 version = "0.1.0"
 dependencies = [

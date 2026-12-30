@@ -8,8 +8,9 @@ use core::fmt;
 use purrack_atproto::{Cid, Data, DataError, Handle, Object};
 
 use super::{Operation, RotationKey, old_name, old_service, signature};
-use crate::key::{KemKey, SigningKey};
+use crate::key::{KemKey, PublicKey, SigningKey};
 use crate::network::Endpoint;
+use crate::secret::{Purpose, SecretKey, SignError};
 
 /// The most rotation keys of a new operation.
 const MAX_NEW_ROTATION_KEYS: usize = 5;
@@ -38,22 +39,31 @@ pub enum DraftError {
     RotationKeys,
     /// A part of the previous operation is no valid data in its new place.
     Data(DataError),
+    /// A new value for this field has the wrong form.
+    Field(&'static str),
+    /// The host did not sign.
+    Sign(SignError),
 }
 
 impl fmt::Display for DraftError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::RotationKeys => "an operation needs one to five different rotation keys",
-            Self::Data(_) => "a part of the previous operation is not valid",
-        })
+        match self {
+            Self::RotationKeys => {
+                f.write_str("an operation needs one to five different rotation keys")
+            }
+            Self::Data(_) => f.write_str("a part of the previous operation is not valid"),
+            Self::Field(name) => write!(f, "the new value of `{name}` is not valid"),
+            Self::Sign(error) => error.fmt(f),
+        }
     }
 }
 
 impl core::error::Error for DraftError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
-            Self::RotationKeys => None,
+            Self::RotationKeys | Self::Field(_) => None,
             Self::Data(error) => Some(error),
+            Self::Sign(error) => Some(error),
         }
     }
 }
@@ -151,6 +161,73 @@ impl Draft {
         self.rotation_keys = keys.to_vec();
     }
 
+    /// Replace each of the fields `rotationKeys`, `alsoKnownAs`, `verificationMethods` and
+    /// `services` that `fields` has, as the XRPC method `signPlcOperation` does. Other fields
+    /// of `fields` are ignored.
+    ///
+    /// # Errors
+    /// [`DraftError::Field`] for a value of the wrong form. The draft can then have changed in
+    /// part.
+    pub fn replace(&mut self, fields: &Object) -> Result<(), DraftError> {
+        if let Some(keys) = fields.get("rotationKeys") {
+            let wrong = DraftError::Field("rotationKeys");
+            let keys = texts(keys).ok_or_else(|| wrong.clone())?;
+            let keys = keys.into_iter().map(PublicKey::from_did_key);
+            let keys = keys
+                .map(|key| key.map(RotationKey))
+                .collect::<Result<_, _>>();
+            self.rotation_keys = keys.map_err(|_not_a_key| wrong)?;
+        }
+        if let Some(names) = fields.get("alsoKnownAs") {
+            let names = texts(names).ok_or(DraftError::Field("alsoKnownAs"))?;
+            self.names = names
+                .into_iter()
+                .map(|name| Data::String(name.to_owned()))
+                .collect();
+        }
+        if let Some(methods) = fields.get("verificationMethods") {
+            let methods = match methods {
+                Data::Object(methods) => Some(methods.entries()),
+                _ => None,
+            };
+            self.methods = methods
+                .filter(|methods| {
+                    methods
+                        .iter()
+                        .all(|(_, key)| matches!(key, Data::String(_)))
+                })
+                .ok_or(DraftError::Field("verificationMethods"))?
+                .to_vec();
+        }
+        if let Some(services) = fields.get("services") {
+            let is_service = |service: &Data| match service {
+                Data::Object(service) => {
+                    service.text("type").is_some() && service.text("endpoint").is_some()
+                }
+                _ => false,
+            };
+            let services = match services {
+                Data::Object(services) => Some(services.entries()),
+                _ => None,
+            };
+            self.services = services
+                .filter(|services| services.iter().all(|(_, service)| is_service(service)))
+                .ok_or(DraftError::Field("services"))?
+                .to_vec();
+            self.host = None;
+        }
+        Ok(())
+    }
+
+    /// The operation, signed by a rotation key that the host holds.
+    ///
+    /// # Errors
+    /// As for [`message`](Self::message), and [`DraftError::Sign`] if the host does not sign.
+    pub fn sign_with(&self, key: &impl SecretKey) -> Result<Object, DraftError> {
+        let signature = key.sign(Purpose::PlcOperation, &self.message()?);
+        self.sign(&signature.map_err(DraftError::Sign)?)
+    }
+
     /// The bytes to sign with ECDSA and SHA-256, by a rotation key that the
     /// previous operation lists. For a first operation, by one of its own.
     ///
@@ -215,4 +292,16 @@ impl Draft {
         self.methods.retain(|(known, _)| known != name);
         self.methods.push((name.to_owned(), Data::String(key)));
     }
+}
+
+/// The texts in an array of texts.
+fn texts(data: &Data) -> Option<Vec<&str>> {
+    let Data::Array(items) = data else {
+        return None;
+    };
+    let text = items.iter().map(|item| match item {
+        Data::String(text) => Some(text.as_str()),
+        _ => None,
+    });
+    text.collect()
 }

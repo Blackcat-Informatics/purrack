@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+# SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+[package]
+name = "purrack-resolve"
+description = "Looks up AT Protocol handles and DID documents through the network of the host"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[dependencies]
+purrack-atproto = { path = "../purrack-atproto" }
+purrack-exchange = { path = "../purrack-exchange" }
+purrack-identity = { path = "../purrack-identity" }
+purrdf-iri.workspace = true
+purrdf-lex.workspace = true
+purrdf-sparql-eval.workspace = true
+
+[dev-dependencies]
+purrack-testkit = { path = "../purrack-testkit" }
+
+[lints]
+workspace = true

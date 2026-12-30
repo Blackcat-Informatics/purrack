@@ -6,4 +6,4 @@
 pub mod header;
 mod host;
 
-pub use host::{Clock, Entropy, Unavailable, UnixTime};
+pub use host::{Clock, Entropy, TxtLookup, Unavailable, UnixTime};
