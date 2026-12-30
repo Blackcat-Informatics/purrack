@@ -1,0 +1,78 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://p.test/y",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 302,
+        "headers": [
+          [
+            "Set-Cookie",
+            "id=cookie-value"
+          ],
+          [
+            "Location",
+            "/login?code=token-value"
+          ]
+        ],
+        "body": "body-text"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://p.test/link",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<https://User:PassWord@p.test/a%zz>; rel=\"acl\""
+          ]
+        ],
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://p.test/z",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 302,
+        "headers": [
+          [
+            "Location",
+            "https://User:Pass?Word@p.test/"
+          ]
+        ],
+        "body": ""
+      }
+    }
+  ]
+}

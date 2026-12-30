@@ -5,6 +5,7 @@
 
 use core::fmt;
 
+use purrack_exchange::header::media_ranges;
 use purrdf_core::loss::LossLedger;
 
 use crate::loss::{refusal_ledger, triple_term_ledger};
@@ -544,33 +545,25 @@ pub fn patch_request(
 
 /// Whether a media-type parameter is a quality of zero, which refuses the type. Any spelling of
 /// zero counts (`0`, `0.0`, `0.000`), and a parameter that is not `q` does not.
-fn is_zero_quality(parameter: &str) -> bool {
-    let Some((name, value)) = parameter.split_once('=') else {
-        return false;
-    };
-    let value = value.trim();
-    name.trim().eq_ignore_ascii_case("q")
-        && value.starts_with('0')
-        && value.chars().all(|c| c == '0' || c == '.')
+fn is_zero_quality((name, value): &(String, String)) -> bool {
+    name == "q" && value.starts_with('0') && value.chars().all(|c| c == '0' || c == '.')
 }
 
-/// Whether a server's `Accept-*` field gives one of `ranges` a quality above zero.
+/// Whether a server's `Accept-*` field gives one of `ranges` a quality above zero. A field that
+/// is not a list of media ranges accepts nothing.
 ///
 /// `ranges` lists the names that cover a media type, the most specific first. The first of
 /// them in the field decides, so `text/turtle;q=0, */*` refuses Turtle. If the field repeats
 /// that name, a quality of zero in one of the entries refuses it.
 fn accepts(field: &str, ranges: &[&str]) -> bool {
+    let entries = media_ranges(field).unwrap_or_default();
     ranges
         .iter()
         .find_map(|range| {
-            field
-                .split(',')
-                .filter_map(|entry| {
-                    let mut parts = entry.split(';');
-                    let name = parts.next()?.trim();
-                    name.eq_ignore_ascii_case(range)
-                        .then(|| !parts.any(is_zero_quality))
-                })
+            entries
+                .iter()
+                .filter(|entry| format!("{}/{}", entry.kind(), entry.subtype()) == *range)
+                .map(|entry| !entry.parameters().iter().any(is_zero_quality))
                 .reduce(|all, accepted| all && accepted)
         })
         .unwrap_or(false)

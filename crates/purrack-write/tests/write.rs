@@ -708,6 +708,11 @@ fn the_most_specific_media_range_decides_the_graph_format() {
         ("text/turtle, text/turtle;q=0", None),
         ("*/*;q=0", None),
         ("image/*", None),
+        // A quoted comma or semicolon does not start another range or parameter.
+        (r#"image/png;x="a,text/turtle;b""#, None),
+        (r#"text/turtle;x="a;q=0""#, Some(GraphFormat::Turtle)),
+        // A field that is not a list of media ranges accepts nothing.
+        (r#"text/turtle, image/png;x="a"#, None),
     ] {
         assert_eq!(choose_graph_format(field).ok(), expected, "{field}");
     }

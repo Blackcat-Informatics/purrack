@@ -65,6 +65,48 @@
           ]
         ]
       }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://g.test/x",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<http://www.w3.org/ns/pim/space#Storage>; rel=\"type\"; anchor=\"#me\""
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://g.test/",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<http://www.w3.org/ns/pim/space#Storage>; rel=\"type\"; anchor=\"https://G.test:443/\""
+          ]
+        ]
+      }
     }
   ]
 }

@@ -57,6 +57,13 @@ fn the_walk_up_passes_a_refusal_and_finds_the_storage() {
     with(include_str!("pod/walk.json"), |client| {
         let storage = client.storage_of(&at("notes/a?v=1#part"));
         assert_eq!(storage.expect("an answer").as_deref(), Some(POD));
+        // An anchor can name the resource that answers, in any spelling. A fragment
+        // names another.
+        let storage = client.storage_of("https://g.test/x");
+        assert_eq!(
+            storage.expect("an answer").as_deref(),
+            Some("https://g.test/")
+        );
     });
 }
 
@@ -77,12 +84,42 @@ fn a_webid_in_another_spelling_finds_its_subject() {
 }
 
 #[test]
-fn userinfo_keeps_its_case_in_the_request() {
-    with(include_str!("pod/userinfo.json"), |client| {
-        let resource = client
-            .get("https://User:PassWord@P.test/x")
-            .expect("a resource");
-        assert_eq!(resource.url(), "https://User:PassWord@p.test/x");
+fn a_url_with_userinfo_is_refused_before_a_request_and_not_repeated() {
+    with(r#"{"exchanges": []}"#, |client| {
+        for url in [
+            "https://User:PassWord@p.test/y",
+            "https://PassWord@p.test/y",
+            "ftp://User:PassWord@p.test/y",
+            // These are no valid URLs, so where the userinfo ends is not certain.
+            "https://User:Pass/PassWord@p.test/y",
+            "https:/User:PassWord@p.test/y",
+            "User:PassWord@p.test/y",
+        ] {
+            let error = client.get(url).expect_err("a refusal");
+            assert!(matches!(error, ReadError::Url { .. }), "{url}");
+            let text = format!("{error} {error:?}");
+            assert!(text.contains("***@p.test/y"), "{text}");
+            assert!(!text.contains("Pass"), "{text}");
+        }
+    });
+}
+
+#[test]
+fn an_error_shows_no_private_part_of_a_response() {
+    with(include_str!("pod/private.json"), |client| {
+        // The refusal has a cookie, a token in its location and a body.
+        let refused = client.get("https://p.test/y").expect_err("a refusal");
+        // The location of this one is no valid URL, and its password has a `?`.
+        let malformed = client.get("https://p.test/z").expect_err("a refusal");
+        // The target of a link does not resolve and has userinfo.
+        let resource = client.get("https://p.test/link").expect("a resource");
+        let link = resource.related("acl").expect_err("a bad target");
+        assert!(matches!(link, ReadError::Link { .. }));
+        let text = format!("{refused} {refused:?} {malformed} {malformed:?} {link} {link:?}");
+        assert!(text.contains("/login"), "{text}");
+        for private in ["cookie-value", "token-value", "body-text", "Pass"] {
+            assert!(!text.contains(private), "{private}: {text}");
+        }
     });
 }
 

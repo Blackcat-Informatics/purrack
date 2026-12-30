@@ -190,7 +190,7 @@ fn success(resource: Resource) -> Result<Resource, ReadError> {
 
 fn http_url(url: &str) -> Result<Iri, ReadError> {
     let not_http = || ReadError::Url {
-        url: url.to_owned(),
+        url: without_userinfo(url),
     };
     let text = canonical(url).ok_or_else(not_http)?;
     // The canonical text is built from a parsed URL, so the parser refuses it
@@ -201,7 +201,7 @@ fn http_url(url: &str) -> Result<Iri, ReadError> {
 /// The spelling of an HTTP URL that the client sends and compares: a lower-case
 /// scheme and host, no default port, escaped dots read as dots, dot segments
 /// removed, a root path for an origin, and no fragment. `None` if the text is
-/// not an absolute URL of HTTP or HTTPS.
+/// not an absolute URL of HTTP or HTTPS, or has userinfo.
 pub(crate) fn canonical(url: &str) -> Option<String> {
     let iri = parse_uri(url).ok()?;
     let scheme = iri.scheme()?.to_ascii_lowercase();
@@ -209,12 +209,11 @@ pub(crate) fn canonical(url: &str) -> Option<String> {
         return None;
     }
     let authority = iri.authority()?;
-    // Only the host is case-insensitive; the userinfo is kept as written.
-    let (userinfo, host) = match authority.rsplit_once('@') {
-        Some((user, host)) => (format!("{user}@"), host),
-        None => (String::new(), authority),
-    };
-    let host = host.to_ascii_lowercase();
+    // RFC 9110 section 4.2.4 forbids a sender to write userinfo in an HTTP URL.
+    if authority.contains('@') {
+        return None;
+    }
+    let host = authority.to_ascii_lowercase();
     let default_port = if scheme == "https" { ":443" } else { ":80" };
     let host = host.strip_suffix(default_port).unwrap_or(&host);
     if host.is_empty() {
@@ -225,7 +224,7 @@ pub(crate) fn canonical(url: &str) -> Option<String> {
         .query()
         .map_or_else(String::new, |query| format!("?{query}"));
     Some(format!(
-        "{scheme}://{userinfo}{host}{}{query}",
+        "{scheme}://{host}{}{query}",
         remove_dot_segments(&path)
     ))
 }
@@ -252,6 +251,16 @@ fn remove_dot_segments(path: &str) -> String {
         }
     }
     format!("/{}", kept.join("/"))
+}
+
+/// `text` for an error, with `***` in place of what can be userinfo. The text can be one that
+/// is no valid URL, so everything from the first colon to the last `@` is hidden.
+pub(crate) fn without_userinfo(text: &str) -> String {
+    let hidden = text.rsplit_once('@').map(|(before, after)| {
+        let kept = before.split_once(':').map_or("", |(first, _)| first);
+        format!("{kept}:***@{after}")
+    });
+    hidden.unwrap_or_else(|| text.to_owned())
 }
 
 fn without_fragment(url: &Iri) -> &str {

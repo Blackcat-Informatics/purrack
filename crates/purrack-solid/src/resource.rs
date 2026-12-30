@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
+use core::fmt;
 use std::sync::Arc;
 
 use purrack_exchange::header::{HeaderError, Link, link};
@@ -9,16 +10,33 @@ use purrdf_rdf::{RdfDataset, classify, parse_dataset};
 use purrdf_sparql_eval::{HttpResponse, HttpStatus};
 
 use crate::access::{WacAllow, wac_allow};
+use crate::client::{canonical, without_userinfo};
 use crate::error::ReadError;
 use crate::vocab;
 
 /// The response for one resource, with its body as it came.
-#[derive(Clone, Debug)]
+///
+/// [`Debug`](fmt::Debug) leaves out the values of the header fields and the bytes of the
+/// body, which can be private.
+#[derive(Clone)]
 pub struct Resource {
     url: Iri,
     response: HttpResponse,
     links: Vec<Link>,
     link_faults: Vec<HeaderError>,
+}
+
+impl fmt::Debug for Resource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let headers = self.response.headers.iter();
+        let names: Vec<&str> = headers.map(|(name, _)| name.as_str()).collect();
+        f.debug_struct("Resource")
+            .field("url", &self.url())
+            .field("status", &self.status())
+            .field("header_names", &names)
+            .field("body_length", &self.body().len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Resource {
@@ -97,12 +115,11 @@ impl Resource {
     /// # Errors
     /// [`ReadError::Link`] if a target does not resolve.
     pub fn related(&self, rel: &str) -> Result<Vec<String>, ReadError> {
-        let links = self.links.iter().filter(|link| link.relates(rel));
-        links
+        self.links_with(rel)
             .map(|link| match self.url.resolve(link.target()) {
                 Ok(url) => Ok(url.into_text()),
                 Err(error) => Err(ReadError::Link {
-                    target: link.target().to_owned(),
+                    target: without_userinfo(link.target()),
                     error,
                 }),
             })
@@ -112,8 +129,25 @@ impl Resource {
     /// Whether the server says that this resource is the root of a storage.
     #[must_use]
     pub fn is_storage(&self) -> bool {
-        let mut links = self.links.iter();
-        links.any(|link| link.relates("type") && link.target() == vocab::STORAGE_CLASS)
+        self.links_with("type")
+            .any(|link| link.target() == vocab::STORAGE_CLASS)
+    }
+
+    /// The links from this resource with the relation `rel`. A link with an anchor
+    /// counts only if the anchor is the URL of this resource.
+    fn links_with(&self, rel: &str) -> impl Iterator<Item = &Link> {
+        self.links.iter().filter(move |link| {
+            link.has_relation(rel) && link.anchor().is_none_or(|anchor| self.is_named_by(anchor))
+        })
+    }
+
+    /// Whether `reference` resolves to the URL of this resource. A fragment names
+    /// another resource.
+    fn is_named_by(&self, reference: &str) -> bool {
+        self.url.resolve(reference).is_ok_and(|url| {
+            let url = url.into_text();
+            !url.contains('#') && canonical(&url).as_deref() == Some(self.url())
+        })
     }
 
     /// The field `WAC-Allow`, or `None` if no line of it is well formed.

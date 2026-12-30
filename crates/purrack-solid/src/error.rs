@@ -8,15 +8,22 @@ use purrdf_iri::IriError;
 use purrdf_rdf::RdfDiagnostic;
 use purrdf_sparql_eval::HttpFailure;
 
+use crate::client::without_userinfo;
 use crate::resource::Resource;
 
 /// Why a pod could not be read.
+///
+/// The text of an error hides what can be the password in a URL that is refused, in a link
+/// target and in a location, and it leaves out the query of a location. It repeats the
+/// message of the host, the target of a link and the media type, and the diagnostic of a
+/// parser can quote the document.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ReadError {
-    /// The text is no absolute URL of HTTP or HTTPS.
+    /// The text is no absolute URL of HTTP or HTTPS, or it has userinfo, which RFC 9110
+    /// does not allow in a request.
     Url {
-        /// The text as it was given.
+        /// The text as it was given, with `***` in place of what can be userinfo.
         url: String,
     },
     /// The host gave no outcome for the request. `failure` says why.
@@ -62,7 +69,7 @@ pub enum ReadError {
     },
     /// The target of a link does not resolve against the URL of its response.
     Link {
-        /// The target as it was written.
+        /// The target as it was written, with `***` in place of what can be userinfo.
         target: String,
         /// The fault in it.
         error: IriError,
@@ -84,7 +91,7 @@ pub enum ReadError {
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Url { url } => write!(f, "{url:?} is no absolute HTTP URL"),
+            Self::Url { url } => write!(f, "{url:?} is no absolute HTTP URL without userinfo"),
             Self::Exchange { url, failure } => {
                 write!(f, "the host gave no outcome for <{url}>: {failure:?}")
             }
@@ -94,7 +101,12 @@ impl fmt::Display for ReadError {
             Self::Status(response) => {
                 write!(f, "<{}> answered {}", response.url(), response.status())?;
                 match response.header("location") {
-                    Some(location) => write!(f, " with the location {location:?}"),
+                    Some(location) => {
+                        // A query can hold a token.
+                        let shown = without_userinfo(location);
+                        let path = shown.split(['?', '#']).next().unwrap_or_default();
+                        write!(f, " with the location {path:?}")
+                    }
                     None => Ok(()),
                 }
             }
