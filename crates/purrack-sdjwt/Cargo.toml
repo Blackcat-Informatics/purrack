@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+# SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+[package]
+name = "purrack-sdjwt"
+description = "SD-JWT credentials with selective disclosure: issue, hold, present and verify"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[dependencies]
+purrack-exchange = { path = "../purrack-exchange" }
+purrdf-lex.workspace = true
+thin-rust-base64.workspace = true
+thin-rust-sha2.workspace = true
+
+[lints]
+workspace = true

@@ -5,6 +5,10 @@
 
 ## Unreleased
 
+- Add `purrack-sdjwt`: SD-JWT credentials by RFC 9901 in the compact form. An
+  issuer hides claims at any depth, a holder presents the ones it chooses with a
+  proof of its key, and a verifier checks both. The host signs and checks the
+  signatures.
 - Add `purrack-solid`: a Solid client that reads a WebID profile, its storage,
   containers, type indexes, the field `WAC-Allow` and the access control document
   that a resource's `acl` link names, and the walk to the WAC document that

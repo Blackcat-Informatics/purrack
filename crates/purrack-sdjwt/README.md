@@ -1,0 +1,105 @@
+<!-- SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc. -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+
+# purrack-sdjwt
+
+Credentials whose holder chooses what a verifier sees, by
+[RFC 9901](https://www.rfc-editor.org/rfc/rfc9901.html) (SD-JWT), in the compact form.
+
+An issuer signs digests in place of claims and gives the holder a disclosure for each. The
+holder passes on the disclosures it chooses. A verifier computes their digests and finds them
+under the signature of the issuer.
+
+| Party | Call | Result |
+| --- | --- | --- |
+| Issuer | [`Issuance::sign`] | A credential with all its disclosures |
+| Holder | [`SdJwt::accept`] | A checked [`Credential`], with a JSON Pointer to each claim that can stay hidden |
+| Holder | [`Credential::present`] | A [`Presentation`] with the chosen claims, and the claims around them |
+| Holder | [`Presentation::bind`] | The presentation with a proof of the holder's key, for one verifier and one nonce |
+| Verifier | [`SdJwt::verify`] | The [`Verified`] claims, without a trace of what stayed hidden |
+
+## What the caller supplies
+
+| Subject | Rule |
+| --- | --- |
+| Signatures | The crate has no signature code. A [`SigningKey`] signs, and the checks in [`Policy`] and [`KeyBinding`] verify. The check of the issuer also decides that the key belongs to that issuer |
+| Algorithms and types | [`Policy`] lists what is accepted. The algorithm `none` is always refused |
+| Required claims | [`Policy::required`] lists the claims that decide whether the credential is valid. An issuer can hide such a claim, and a holder can then leave it out, so a verifier must name each one that it needs. That includes `exp`, `nbf` and `aud`: each is checked when it is there |
+| Key binding | The verifier states whether it needs the proof before it sees a presentation |
+| Nonce | The verifier makes it, and accepts it once |
+| Time and random bytes | The caller passes the time, and an [`Entropy`](purrack_exchange::Entropy) of the host gives the salts |
+
+## Rules
+
+- The hash is SHA-256. Another value of `_sd_alg` is refused.
+- An issuer cannot hide `iss`, `exp`, `nbf`, `cnf`, `vct`, `vct#integrity`, `aka_vcts` or
+  `status`, or anything in them. It can hide entries of `aud`, and not `aud` itself.
+- A repeated member name, a repeated digest, and a disclosure without a digest are errors.
+- The digests and signatures are checked over the bytes that came. The crate never writes a
+  credential again to check it.
+- A time is a whole number of seconds. A fraction is refused.
+- A text has at most [`MAX_TEXT_BYTES`] bytes and [`MAX_DISCLOSURES`] disclosures, and its
+  claims nest at most 64 deep, with the disclosures in their places.
+- No error and no `Debug` output repeats a claim, a salt, a nonce or a signature.
+
+The crate does not read the JSON serialization of RFC 9901, section 8, and it adds no decoy
+digests. It accepts decoys from others. It does not check the rules of a credential type, its
+metadata or its status.
+
+## Example
+
+```rust
+use purrack_exchange::{Entropy, Unavailable, UnixTime};
+use purrack_sdjwt::{
+    Challenge, Issuance, Jws, KeyBinding, Policy, SdJwt, SdJwtError, SignError, SigningKey,
+};
+use purrdf_lex::json::{Object, Value};
+
+# struct Key(&'static [u8]);
+# // Not a signature: the example shows where a real one goes.
+# impl SigningKey for Key {
+#     fn algorithm(&self) -> &str { "ES256" }
+#     fn sign(&self, _: &[u8]) -> Result<Vec<u8>, SignError> { Ok(self.0.to_vec()) }
+# }
+# struct Host(std::cell::Cell<u8>);
+# impl Entropy for Host {
+#     fn fill(&self, out: &mut [u8]) -> Result<(), Unavailable> {
+#         self.0.set(self.0.get() + 1);
+#         out.fill(self.0.get());
+#         Ok(())
+#     }
+# }
+# let (issuer_key, holder_key, host) = (Key(b"issuer"), Key(b"holder"), Host(0.into()));
+# let now = UnixTime::from_micros(1_790_000_000_000_000);
+let issued = Issuance {
+    kind: "dc+sd-jwt",
+    header: Object::new().with("kid", "key-1"),
+    claims: Object::new()
+        .with("iss", "https://issuer.example")
+        .with("cnf", Object::new().with("kid", "holder-key"))
+        .with("name", "Ada")
+        .with("over_18", true),
+    hideable: &["/name", "/over_18"],
+}
+.sign(&issuer_key, &host)?;
+
+let issuer = |signed: &Jws<'_>| signed.signature() == b"issuer";
+let policy = Policy {
+    algorithms: &["ES256"],
+    types: &["dc+sd-jwt"],
+    required: &["iss"],
+    now,
+    leeway: 60,
+    issuer: &issuer,
+};
+let credential = issued.accept(&policy)?;
+let challenge = Challenge { audience: "https://shop.example", nonce: "n-1", now };
+let sent = credential.present(&["/over_18"])?.bind(&challenge, &holder_key)?;
+
+let holder = |proof: &Jws<'_>, _key: &Value| proof.signature() == b"holder";
+let binding = KeyBinding::Required { nonce: "n-1", max_age: 300, holder: &holder };
+let seen = SdJwt::parse(&sent)?.verify(&policy, "https://shop.example", binding)?;
+assert_eq!(seen.claims().get("over_18"), Some(&Value::Bool(true)));
+assert!(!seen.claims().contains_key("name"));
+# Ok::<(), SdJwtError>(())
+```
