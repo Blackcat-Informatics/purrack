@@ -5,7 +5,7 @@ use core::time::Duration;
 
 use purrack_acl::Dialect;
 use purrack_acl::acp::AcrDocument;
-use purrack_acl::wac::AclDocument;
+use purrack_acl::wac::{AclDocument, DiscoveryError, Effective};
 use purrdf_iri::{Iri, parse_uri};
 use purrdf_sparql_eval::remote_http::DEFAULT_TIMEOUT;
 use purrdf_sparql_eval::{HttpExchange, HttpExchangeRequest, HttpMethod, HttpOutcome};
@@ -246,6 +246,44 @@ impl<E: HttpExchange> Client<E> {
             error: Box::new(error),
         })?;
         Ok(Some(AccessControl::new(base.to_owned(), document)))
+    }
+
+    /// Find the WAC document that controls a resource: its own, or else the nearest one of
+    /// the containers from its parent up to and including `root`, the root container of the
+    /// storage. The walk is the one of [`Effective::discover`], with each step read by
+    /// [`Client::access_control`].
+    ///
+    /// Both URLs are taken in the spelling that the client sends, so the source that the
+    /// walk reports matches the rules of the document. The source is the URL asked for at
+    /// each step, not the URL that answered after a redirect.
+    ///
+    /// The caller evaluates a request with [`Effective::evaluate`], which uses no network. A
+    /// document in another language stops the walk with an error. Skipping it would pass over
+    /// the rules of another access model.
+    ///
+    /// # Errors
+    /// [`DiscoveryError::Fetch`] with a [`ReadError`] if either URL is not an HTTP URL that
+    /// the client accepts, or if a step fails, including [`ReadError::NotWac`] for a document
+    /// in Access Control Policy. [`DiscoveryError::OutsideRoot`] and
+    /// [`DiscoveryError::NoRootDocument`] as for [`Effective::discover`].
+    pub fn wac_effective(
+        &self,
+        url: &str,
+        root: &str,
+    ) -> Result<Effective, DiscoveryError<ReadError>> {
+        let url = http_url(url).map_err(DiscoveryError::Fetch)?;
+        let root = http_url(root).map_err(DiscoveryError::Fetch)?;
+        Effective::discover(url.as_str(), root.as_str(), |candidate| {
+            let Some(control) = self.access_control(candidate)? else {
+                return Ok(None);
+            };
+            match control.document() {
+                AccessDocument::Wac(document) => Ok(Some(document.clone())),
+                AccessDocument::Acp(_) => Err(ReadError::NotWac {
+                    url: control.url().to_owned(),
+                }),
+            }
+        })
     }
 
     /// Get the response for `url`, whatever its status is.

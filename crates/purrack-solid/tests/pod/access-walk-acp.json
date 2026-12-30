@@ -1,0 +1,35 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/acp/x",
+        "headers": [["accept", "*/*"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Link", "<x.acl>; rel=\"acl\""]],
+        "body": "x"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/acp/x.acl",
+        "headers": [["accept", "text/turtle"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          ["Content-Type", "text/turtle"],
+          ["Link", "<http://www.w3.org/ns/solid/acp#AccessControlResource>; rel=\"type\""]
+        ],
+        "body": "@prefix acp: <http://www.w3.org/ns/solid/acp#> .\n<> a acp:AccessControlResource .\n"
+      }
+    }
+  ]
+}

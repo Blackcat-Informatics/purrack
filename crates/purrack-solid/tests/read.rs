@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use purrack_acl::wac::Effective;
+use purrack_acl::wac::{DiscoveryError, Groups, Mode, Request};
 use purrack_solid::{AccessDocument, AccessMode, Client, Location, ReadError, WacAllow, wac_allow};
 use purrack_testkit::Replay;
 use purrdf_sparql_eval::HttpFailure;
@@ -502,20 +502,44 @@ fn a_faulty_acl_link_or_document_is_an_error_that_shows_no_document_text() {
 
 #[test]
 fn an_inherited_rule_is_found_through_the_walk_past_a_document_that_is_absent() {
-    // The resource has no document of its own, so the walk reads its container's.
+    // The resource has no document of its own, so the walk reads its container's, which
+    // grants the agent Read and nothing else.
     with(include_str!("pod/access-inherited.json"), |client| {
-        let root = "https://pod.test/cat/";
-        let found = Effective::discover(&at("inner/x"), root, |url| {
-            Ok::<_, ReadError>(client.access_control(url)?.and_then(|control| {
-                match control.document() {
-                    AccessDocument::Wac(document) => Some(document.clone()),
-                    // This fixture is WAC; no other dialect is walked here.
-                    _ => None,
-                }
-            }))
-        })
-        .expect("an effective document");
-        assert_eq!(found.source(), at("inner/"));
-        assert_eq!(found.document().authorizations().len(), 1);
+        let effective = client
+            .wac_effective(&at("inner/x"), POD)
+            .expect("an effective document");
+        assert_eq!(effective.source(), at("inner/"));
+        let agent = "https://alice.test/card#me";
+        let groups = Groups::default();
+        let request = || Request {
+            agent: Some(agent),
+            origin: None,
+        };
+        assert!(effective.evaluate(Mode::Read, request(), &groups).granted);
+        assert!(!effective.evaluate(Mode::Write, request(), &groups).granted);
+
+        // The same resource in another spelling reaches the same document and grant, since the
+        // walk takes its URLs in the spelling that the client sends.
+        let spelled = client
+            .wac_effective(
+                "https://POD.test:443/cat/inner/x",
+                "https://POD.test:443/cat/",
+            )
+            .expect("the same document");
+        assert_eq!(spelled.source(), at("inner/"));
+        assert!(spelled.evaluate(Mode::Read, request(), &groups).granted);
+    });
+}
+
+#[test]
+fn a_walk_refuses_a_document_in_another_language_rather_than_skipping_it() {
+    with(include_str!("pod/access-walk-acp.json"), |client| {
+        let error = client
+            .wac_effective(&at("acp/x"), POD)
+            .expect_err("an ACP document stops the walk");
+        assert!(matches!(
+            error,
+            DiscoveryError::Fetch(ReadError::NotWac { .. })
+        ));
     });
 }

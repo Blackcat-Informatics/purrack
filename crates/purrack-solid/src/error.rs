@@ -109,6 +109,12 @@ pub enum ReadError {
         /// The fault that the parser found.
         error: Box<purrack_acl::Error>,
     },
+    /// The walk for the controlling document met a document in Access Control Policy. The
+    /// walk reads only Web Access Control, so it stops here and does not skip the document.
+    NotWac {
+        /// The URL of the document.
+        url: String,
+    },
 }
 
 impl fmt::Display for ReadError {
@@ -169,6 +175,12 @@ impl fmt::Display for ReadError {
             } => write!(f, "the access control document <{url}> has no media type"),
             Self::Access { url, .. } => {
                 write!(f, "<{url}> is no valid access control document")
+            }
+            Self::NotWac { url } => {
+                write!(
+                    f,
+                    "<{url}> is in Access Control Policy, and the walk reads only WAC"
+                )
             }
             Self::WalkLimit { url, limit } => {
                 write!(f, "no storage of <{url}> within {limit} requests")
