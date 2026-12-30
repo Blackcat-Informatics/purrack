@@ -5,7 +5,7 @@ use core::fmt;
 
 use purrdf_lex::json::{self, Value};
 
-use crate::proof::is_http_url;
+use crate::proof::is_https_url;
 
 /// What the client needs from the metadata of a login provider.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,10 +57,10 @@ impl core::error::Error for ProviderError {}
 impl Provider {
     /// Where the metadata of `issuer` is, by section 4 of the [discovery
     /// specification](https://openid.net/specs/openid-connect-discovery-1_0.html).
-    /// `None` if `issuer` is not a URL of HTTP, or has a query or a fragment.
+    /// `None` if `issuer` is not an HTTPS URL, or has a query or a fragment.
     #[must_use]
     pub fn metadata_url(issuer: &str) -> Option<String> {
-        if !is_http_url(issuer) || issuer.contains(['?', '#']) {
+        if !is_https_url(issuer) || issuer.contains(['?', '#']) {
             return None;
         }
         let base = issuer.strip_suffix('/').unwrap_or(issuer);
@@ -88,7 +88,7 @@ impl Provider {
         }
         let endpoint = |name| {
             let url = member(name)?;
-            if is_http_url(url) && !url.contains('#') {
+            if is_https_url(url) && !url.contains('#') {
                 Ok(url.to_owned())
             } else {
                 Err(ProviderError::Member { name })

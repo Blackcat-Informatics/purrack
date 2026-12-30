@@ -16,7 +16,8 @@ pub enum TokenRules {
     /// The form of Solid-OIDC, section 8.1: `aud` is an array with `solid` and the
     /// client, and `cnf` names the key.
     SolidOidc,
-    /// The form of the Community Solid Server, version 7. Its ID token names the
+    /// The form of the Community Solid Server, version 7.3.1, read from its source.
+    /// Its ID token names the
     /// client alone in `aud`, as a text, and has no `cnf`. It puts `solid` and the
     /// key into the access token, which the server of a resource checks. The form of
     /// the specification is accepted too, and a `cnf` that is there must match.

@@ -59,6 +59,9 @@ pub enum FlowError {
     NonceNeeded,
     /// The provider does not list the grant for agents.
     NoAgents,
+    /// The provider answered from another address than the one asked. Its token
+    /// would then come from a server that the login did not reach.
+    Redirected,
 }
 
 impl fmt::Display for FlowError {
@@ -76,6 +79,7 @@ impl fmt::Display for FlowError {
             Self::Refused { code } => write!(f, "the provider refused: {code}"),
             Self::NonceNeeded => f.write_str("the provider needs its nonce in the proof"),
             Self::NoAgents => f.write_str("the provider does not list `client_credentials`"),
+            Self::Redirected => f.write_str("the provider answered from another address"),
         }
     }
 }

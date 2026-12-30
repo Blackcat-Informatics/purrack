@@ -14,7 +14,7 @@ use purrack_oidc::{
 };
 use purrdf_sparql_eval::{HttpExchange, HttpExchangeRequest, HttpFailure, HttpMethod, HttpOutcome};
 
-use crate::client::{Client, canonical, http_url, success};
+use crate::client::{Client, canonical, http_url, success, without_userinfo};
 use crate::error::ReadError;
 
 const NONCE: &str = "dpop-nonce";
@@ -67,7 +67,7 @@ impl<E: HttpExchange> Client<E> {
     /// [`LoginError::Read`] and [`LoginError::Provider`].
     pub fn provider(&self, issuer: &str) -> Result<Provider, LoginError> {
         let not_url = || ReadError::Url {
-            url: issuer.to_owned(),
+            url: without_userinfo(issuer),
         };
         let url = Provider::metadata_url(issuer).ok_or_else(not_url);
         let url = url
@@ -119,12 +119,19 @@ impl<E: HttpExchange> Client<E> {
             let body = request.body.as_bytes();
             let response = self.exchange_with(HttpMethod::Post, &url, &headers, body);
             let response = response.map_err(LoginError::Read)?;
+            // The token must come from the address that was asked, not from a redirect.
+            if response.url() != url.as_str() {
+                return Err(LoginError::Flow(FlowError::Redirected));
+            }
             let text = core::str::from_utf8(response.body());
             let text =
                 text.map_err(|_error| LoginError::Flow(FlowError::Answer { part: "body" }))?;
             match Tokens::read(response.status().is_success(), text) {
                 Err(FlowError::NonceNeeded) if nonce.is_none() => {
-                    let given = response.header(NONCE).map(str::to_owned);
+                    let given = response
+                        .header(NONCE)
+                        .filter(|n| is_nonce(n))
+                        .map(str::to_owned);
                     let absent = LoginError::Flow(FlowError::Answer { part: "DPoP-Nonce" });
                     nonce = Some(given.ok_or(absent)?);
                 }
@@ -239,7 +246,10 @@ impl<E: HttpExchange, K: ProofKey, H: Clock + Entropy> Session<E, K, H> {
                 .and_then(|url| self::origin(&url))
                 .as_deref()
                 == Some(origin);
-            let given = response.header(NONCE).filter(|_| ours);
+            let given = response
+                .header(NONCE)
+                .filter(|_| ours)
+                .filter(|n| is_nonce(n));
             if let Some(given) = given {
                 nonces().insert(origin.to_owned(), given.to_owned());
             }
@@ -277,4 +287,13 @@ fn origin(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     let authority = rest.split(['/', '?', '#']).next()?;
     Some(format!("{scheme}://{authority}"))
+}
+
+/// A nonce that a proof can carry: visible, and with neither quotation mark nor backslash.
+/// Other text is not kept, since it would refuse every later proof.
+fn is_nonce(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && byte != b'"' && byte != b'\\')
 }

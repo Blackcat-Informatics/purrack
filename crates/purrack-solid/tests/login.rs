@@ -11,7 +11,8 @@ use std::cell::Cell;
 
 use purrack_exchange::{Clock, Entropy, Unavailable, UnixTime};
 use purrack_oidc::{
-    Application, Expected, Grant, Login, ProofKey, PublicKey, SignError, TokenError, TokenRules,
+    Application, Expected, FlowError, Grant, Login, ProofKey, PublicKey, SignError, TokenError,
+    TokenRules,
 };
 use purrack_solid::{Client, LoginError, ReadError, Session};
 use purrack_testkit::Replay;
@@ -175,4 +176,34 @@ fn a_token_is_refused_if_the_profile_lists_another_issuer() {
         refused,
         Err(LoginError::Token(TokenError::Issuer))
     ));
+}
+
+#[test]
+fn a_token_from_another_address_is_refused() {
+    let replay = Replay::from_json(include_str!("pod/login-redirect.json")).expect("exchanges");
+    let client = Client::new(&replay);
+    let provider = client.provider("https://login.test/").expect("a provider");
+    let application = Application {
+        id: "agent",
+        secret: Some("s1"),
+    };
+    let grant = Grant::agent(&provider).expect("a grant");
+    let refused = client.tokens(&provider, application, &grant, &Key, &Host::default());
+    assert!(matches!(
+        refused,
+        Err(LoginError::Flow(FlowError::Redirected))
+    ));
+}
+
+#[test]
+fn an_issuer_with_a_password_is_not_shown_in_an_error() {
+    let replay = Replay::from_json(r#"{"exchanges": []}"#).expect("exchanges");
+    let client = Client::new(&replay);
+    let refused = client.provider("https://user:hunter2@login.test/");
+    let shown = format!("{refused:?}");
+    assert!(matches!(
+        refused,
+        Err(LoginError::Read(ReadError::Url { .. }))
+    ));
+    assert!(!shown.contains("hunter2"), "{shown}");
 }

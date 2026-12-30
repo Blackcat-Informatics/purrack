@@ -140,6 +140,12 @@ fn visible(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
+/// Whether `url` is an absolute URL of HTTPS that names a host. A login sends its
+/// secret and its code to the provider, so each of its URLs must be secure.
+pub(crate) fn is_https_url(url: &str) -> bool {
+    url.starts_with("https://") && is_http_url(url)
+}
+
 /// Whether `url` is an absolute URL of HTTP or HTTPS that names a host and has no
 /// userinfo, which RFC 9110 forbids in a request.
 pub(crate) fn is_http_url(url: &str) -> bool {

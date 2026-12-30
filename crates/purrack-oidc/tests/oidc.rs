@@ -448,3 +448,13 @@ fn a_token_whose_issuer_the_profile_does_not_list_is_refused() {
     assert_eq!(refused, Err(TokenError::Issuer));
     assert_eq!(confirm(&[]), Err(TokenError::Issuer));
 }
+
+#[test]
+fn the_server_of_a_resource_challenge_is_read_by_its_as_uri() {
+    let named =
+        purrack_oidc::authorization_server(r#"DPoP algs="ES256", as_uri="https://login.test/""#);
+    assert_eq!(named, Ok(Some("https://login.test/".to_owned())));
+    let other = purrack_oidc::authorization_server(r#"Bearer realm="pod""#);
+    assert_eq!(other, Ok(None));
+    assert!(purrack_oidc::authorization_server(r#"DPoP as_uri="https://login.test/"#).is_err());
+}

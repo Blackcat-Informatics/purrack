@@ -4,12 +4,14 @@
 #![doc = include_str!("../README.md")]
 
 mod base64url;
+mod challenge;
 mod flow;
 mod key;
 mod proof;
 mod provider;
 mod token;
 
+pub use challenge::authorization_server;
 pub use flow::{Application, FlowError, Grant, Login, TokenRequest, Tokens};
 pub use key::{ProofKey, PublicKey, SignError};
 pub use proof::{ProofError, Target, proof};

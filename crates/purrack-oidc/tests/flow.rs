@@ -61,6 +61,8 @@ fn metadata_is_found_below_the_issuer_and_must_name_it() {
     );
     assert_eq!(below("https://a.test/?tenant=1"), None);
     assert_eq!(below("login.test"), None);
+    // A login sends its secret, so an issuer that is not secure is no issuer at all.
+    assert_eq!(below("http://login.test/"), None);
 
     // One slash makes another issuer, since tokens are compared with it as text.
     let other = Provider::read(METADATA, "https://login.test");
