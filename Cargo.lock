@@ -26,6 +26,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
+name = "purrack-acl"
+version = "0.1.0"
+dependencies = [
+ "purrdf-rdf",
+]
+
+[[package]]
 name = "purrack-atproto"
 version = "0.1.0"
 dependencies = [
@@ -47,6 +54,13 @@ dependencies = [
  "purrack-atproto",
  "purrdf-lex",
  "purrdf-xsd",
+]
+
+[[package]]
+name = "purrack-notify"
+version = "0.1.0"
+dependencies = [
+ "purrdf-lex",
 ]
 
 [[package]]
@@ -79,6 +93,13 @@ dependencies = [
  "purrdf-lex",
  "purrdf-sparql-eval",
  "purrdf-xsd",
+]
+
+[[package]]
+name = "purrack-write"
+version = "0.1.0"
+dependencies = [
+ "purrdf-core",
 ]
 
 [[package]]

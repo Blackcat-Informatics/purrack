@@ -13,6 +13,12 @@
 - Add `purrack-exchange`: the clock and entropy interfaces of a host, and the
   header fields `Link`, `WWW-Authenticate`, `ETag`, `Allow`, `Accept-Patch`,
   `Accept-Post` and `Accept-Put`.
+- Add `purrack-notify`: the descriptions, subscriptions, channels and messages of
+  the Solid Notifications Protocol. It opens no connection.
+- Add `purrack-acl`: Solid access control documents in WAC and ACP, the search
+  for the document that controls a resource, and the local evaluation of both.
+- Add `purrack-write`: the conditional requests that create, replace, patch and
+  delete resources in a Solid pod, with typed refusals. It sends nothing.
 - Add `purrack-repo`: the Merkle Search Tree of the AT Protocol, version 3
   commits, CAR files of whole repositories, slices whose changes are verified,
   proofs of a record or its absence, and the storage of the blocks in GTS files.
