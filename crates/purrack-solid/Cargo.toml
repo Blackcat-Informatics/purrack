@@ -13,6 +13,7 @@ publish.workspace = true
 readme = "README.md"
 
 [dependencies]
+purrack-acl = { path = "../purrack-acl" }
 purrack-exchange = { path = "../purrack-exchange" }
 purrdf-iri.workspace = true
 purrdf-rdf.workspace = true

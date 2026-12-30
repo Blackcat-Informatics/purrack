@@ -3,10 +3,14 @@
 
 use core::time::Duration;
 
+use purrack_acl::Dialect;
+use purrack_acl::acp::AcrDocument;
+use purrack_acl::wac::AclDocument;
 use purrdf_iri::{Iri, parse_uri};
 use purrdf_sparql_eval::remote_http::DEFAULT_TIMEOUT;
 use purrdf_sparql_eval::{HttpExchange, HttpExchangeRequest, HttpMethod, HttpOutcome};
 
+use crate::acl::{AccessControl, AccessDocument};
 use crate::container::Container;
 use crate::error::ReadError;
 use crate::profile::Profile;
@@ -14,7 +18,17 @@ use crate::resource::Resource;
 use crate::type_index::TypeIndex;
 
 const RDF: &str = "text/turtle, application/ld+json";
+const TURTLE: &str = "text/turtle";
 const ANY: &str = "*/*";
+const NOT_FOUND: u16 = 404;
+
+/// Whether a field `Content-Type` names Turtle, whatever its parameters are.
+fn is_turtle(media_type: &str) -> bool {
+    media_type
+        .split(';')
+        .next()
+        .is_some_and(|essence| essence.trim().eq_ignore_ascii_case(TURTLE))
+}
 
 /// The most requests that [`Client::storage_of`] sends for one URL. A walk that
 /// needs more ends in [`ReadError::WalkLimit`].
@@ -150,6 +164,67 @@ impl<E: HttpExchange> Client<E> {
     /// [`ReadError`] if the document cannot be read as RDF.
     pub fn type_index(&self, url: &str) -> Result<TypeIndex, ReadError> {
         Ok(TypeIndex::read(&*self.get_rdf(url)?.dataset()?))
+    }
+
+    /// Read the access control document of a resource, which its `acl` link names.
+    ///
+    /// The result is `None` if the resource answers 404, or if it names no document and
+    /// no line of its field `Link` is malformed. A caller that needs the rules that a
+    /// resource inherits walks up with [`purrack_acl::wac::Effective::discover`].
+    ///
+    /// The document is read as Turtle, and its language is the one that its response
+    /// states with a `Link` of `rel="type"`.
+    ///
+    /// # Errors
+    /// [`ReadError::Status`] if the resource or its document does not answer with a success,
+    /// [`ReadError::LinkField`] if a line of `Link` is malformed and names no document,
+    /// [`ReadError::AccessLinks`] if the resource names more than one document,
+    /// [`ReadError::AccessMedia`] if the document is not Turtle, and [`ReadError::Access`]
+    /// if it does not parse in its language.
+    pub fn access_control(&self, url: &str) -> Result<Option<AccessControl>, ReadError> {
+        let resource = self.send(&http_url(url)?, ANY)?;
+        if resource.status().code() == NOT_FOUND {
+            return Ok(None);
+        }
+        let resource = success(resource)?;
+        let mut targets = resource.related("acl")?;
+        if targets.len() > 1 {
+            return Err(ReadError::AccessLinks {
+                url: resource.url().to_owned(),
+                count: targets.len(),
+            });
+        }
+        let Some(target) = targets.pop() else {
+            return match resource.link_faults().first() {
+                Some(error) => Err(ReadError::LinkField {
+                    url: resource.url().to_owned(),
+                    error: *error,
+                }),
+                None => Ok(None),
+            };
+        };
+        let response = success(self.send(&http_url(&target)?, TURTLE)?)?;
+        if !response.media_type().is_some_and(is_turtle) {
+            return Err(ReadError::AccessMedia {
+                url: response.url().to_owned(),
+                media_type: response.media_type().map(str::to_owned),
+            });
+        }
+        let types = response.related("type")?;
+        let base = response.url();
+        let parsed = match Dialect::detect(types.iter().map(String::as_str)) {
+            Dialect::Wac => {
+                AclDocument::from_turtle(response.body(), base).map(AccessDocument::Wac)
+            }
+            Dialect::Acp => {
+                AcrDocument::from_turtle(response.body(), base).map(AccessDocument::Acp)
+            }
+        };
+        let document = parsed.map_err(|error| ReadError::Access {
+            url: base.to_owned(),
+            error: Box::new(error),
+        })?;
+        Ok(Some(AccessControl::new(base.to_owned(), document)))
     }
 
     /// Get the response for `url`, whatever its status is.

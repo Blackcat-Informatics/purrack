@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use purrack_solid::{AccessMode, Client, Location, ReadError, WacAllow, wac_allow};
+use purrack_solid::{AccessDocument, AccessMode, Client, Location, ReadError, WacAllow, wac_allow};
 use purrack_testkit::Replay;
 use purrdf_sparql_eval::HttpFailure;
 use purrdf_xsd::temporal::parse_datetime;
@@ -404,4 +404,82 @@ fn wac_allow_ignores_what_is_unknown_and_refuses_what_is_malformed() {
     }
     let error = wac_allow("user=\"read\", public").expect_err("no modes");
     assert_eq!(error.at, 12);
+}
+
+#[test]
+fn an_access_control_document_is_read_in_the_language_its_server_states() {
+    with(include_str!("pod/access.json"), |client| {
+        // A WAC document states no type, and its authorization names the agent.
+        let wac = client
+            .access_control(&at("notes/a"))
+            .expect("a read")
+            .expect("a document");
+        assert_eq!(wac.url(), at("notes/a.acl"));
+        let AccessDocument::Wac(document) = wac.document() else {
+            panic!("a WAC document");
+        };
+        let authorizations = document.authorizations();
+        assert_eq!(authorizations.len(), 1);
+        assert_eq!(authorizations[0].agents, ["https://alice.test/card#me"]);
+        assert_eq!(authorizations[0].access_to, [at("notes/a")]);
+        assert_eq!(authorizations[0].modes.len(), 3);
+
+        // An ACP document states the type of its access control resource.
+        let acp = client
+            .access_control(&at("acp/photo"))
+            .expect("a read")
+            .expect("a document");
+        assert_eq!(acp.url(), at("acp/photo.acr"));
+        let AccessDocument::Acp(document) = acp.document() else {
+            panic!("an ACP document");
+        };
+        let records = document.view().resources();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].resources, [at("acp/photo")]);
+    });
+}
+
+#[test]
+fn a_resource_with_no_document_gives_none_and_not_an_error() {
+    // A 404 and a resource without an `acl` link both leave the rules to the walk up.
+    with(include_str!("pod/access-absent.json"), |client| {
+        assert!(
+            client
+                .access_control(&at("gone"))
+                .expect("a 404 is no document")
+                .is_none()
+        );
+        assert!(
+            client
+                .access_control(&at("bare"))
+                .expect("no link is no document")
+                .is_none()
+        );
+    });
+}
+
+#[test]
+fn a_faulty_acl_link_or_document_is_an_error_that_shows_no_document_text() {
+    with(include_str!("pod/access-faults.json"), |client| {
+        // Two documents make the answer ambiguous, and a malformed line can hide the one link.
+        assert!(matches!(
+            client.access_control(&at("two")),
+            Err(ReadError::AccessLinks { count: 2, .. })
+        ));
+        assert!(matches!(
+            client.access_control(&at("garbled")),
+            Err(ReadError::LinkField { .. })
+        ));
+        // A document that is not Turtle is refused by its media type.
+        assert!(matches!(
+            client.access_control(&at("json")),
+            Err(ReadError::AccessMedia { .. })
+        ));
+        // A document that is Turtle but does not parse keeps its parser's text out of the error.
+        let invalid = client
+            .access_control(&at("bad"))
+            .expect_err("a document that does not parse");
+        assert!(matches!(invalid, ReadError::Access { .. }));
+        assert!(!invalid.to_string().contains("secret-token"), "{invalid}");
+    });
 }

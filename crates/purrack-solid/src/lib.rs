@@ -4,6 +4,7 @@
 #![doc = include_str!("../README.md")]
 
 mod access;
+mod acl;
 mod client;
 mod container;
 mod error;
@@ -13,6 +14,7 @@ mod type_index;
 mod vocab;
 
 pub use access::{AccessMode, WacAllow, wac_allow};
+pub use acl::{AccessControl, AccessDocument};
 pub use client::{Client, MAX_WALK_REQUESTS};
 pub use container::{Container, Member};
 pub use error::ReadError;

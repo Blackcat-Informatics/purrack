@@ -86,6 +86,29 @@ pub enum ReadError {
         /// The URL that answered.
         url: String,
     },
+    /// The resource names more than one access control document with its `acl` link.
+    AccessLinks {
+        /// The URL that answered.
+        url: String,
+        /// How many documents it names.
+        count: usize,
+    },
+    /// The access control document does not have the media type `text/turtle`.
+    AccessMedia {
+        /// The URL of the document.
+        url: String,
+        /// The field `Content-Type` as it was written, if there is one.
+        media_type: Option<String>,
+    },
+    /// The access control document does not parse in the language its server states.
+    /// The text of the error leaves out the parser's diagnostic, which can quote the
+    /// document. [`source`](core::error::Error::source) gives it.
+    Access {
+        /// The URL of the document.
+        url: String,
+        /// The fault that the parser found.
+        error: Box<purrack_acl::Error>,
+    },
 }
 
 impl fmt::Display for ReadError {
@@ -130,6 +153,23 @@ impl fmt::Display for ReadError {
                 write!(f, "the link target {target:?} does not resolve: {error}")
             }
             Self::NotContainer { url } => write!(f, "<{url}> does not end in a slash"),
+            Self::AccessLinks { url, count } => {
+                write!(f, "<{url}> names {count} access control documents, not one")
+            }
+            Self::AccessMedia {
+                url,
+                media_type: Some(media_type),
+            } => write!(
+                f,
+                "the access control document <{url}> has the media type {media_type:?}, not text/turtle"
+            ),
+            Self::AccessMedia {
+                url,
+                media_type: None,
+            } => write!(f, "the access control document <{url}> has no media type"),
+            Self::Access { url, .. } => {
+                write!(f, "<{url}> is no valid access control document")
+            }
             Self::WalkLimit { url, limit } => {
                 write!(f, "no storage of <{url}> within {limit} requests")
             }
@@ -143,6 +183,7 @@ impl core::error::Error for ReadError {
             Self::Document { diagnostic, .. } => Some(diagnostic.as_ref()),
             Self::Link { error, .. } => Some(error),
             Self::LinkField { error, .. } => Some(error),
+            Self::Access { error, .. } => Some(error.as_ref()),
             _ => None,
         }
     }
