@@ -10,7 +10,8 @@ write for it. For a [`did:plc`](https://web.plc.directory/spec/v0.1/did-plc), it
 replays the log of operations and shows who held the account over time.
 
 The crate sends no request. It names what to look up, and the caller passes the
-answers.
+answers. [`purrack-resolve`](../purrack-resolve/README.md) does so through the
+network of a host.
 
 ```rust
 use purrack_atproto::Did;
@@ -67,9 +68,10 @@ assert!(account.check_writer(&former, &key, now, hour).is_err());
 | Handles | DNS wins over HTTPS. A handle is confirmed only if it names the DID whose document claims it. A reserved handle has no `Lookup` |
 | No answer | If neither way gives a DID and one gives no answer, the handle is unresolved, which is not the same as absent |
 | Operation logs | `History::replay` checks the DID, each content identifier, each signature and the recovery rules. The caller passes the check of a signature, and the crate itself refuses the upper of its two values of `s`. An operation has at most 7500 bytes and ten rotation keys |
-| New operations | A `Draft` keeps what it does not change, also unknown keys and services. The caller signs its message, so no private key enters the crate. `History::append` on a clone checks the result before it goes to the directory. An account with more than five rotation keys, or a repeated one, needs a new list first |
+| New operations | A `Draft` keeps what it does not change, also unknown keys and services. A `SecretKey` of the host signs it for one `Purpose`, or the caller signs its message, so no private key enters the crate. `History::append` on a clone checks the result before it goes to the directory. An account with more than five rotation keys, or a repeated one, needs a new list first |
+| Own records | `txt_record`, `serve_handle` and `serve_document` give what a server says about its own accounts. A request for a name that the network does not admit, or for an account that the caller does not name, has no answer |
 | Status | The flag `active` decides, and the reason explains it. The status is a statement of one host without a signature |
-| Writing | A host may write if the document names it and its signing key, the document is recent, and the account is active. `Account::expire` ends that until a later lookup gives the document. The late answer of an earlier lookup changes nothing |
+| Writing | A host may write if the document names it and its signing key, the document is recent, and the account is active. `Account::expire` ends that until a later lookup gives the document. The late answer of an earlier lookup changes nothing. `Account::refute` is for a server that says that there is no document, and it holds even if the clock went back |
 
 A single owner creates an account, moves it and recovers it:
 

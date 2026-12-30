@@ -10,6 +10,8 @@ mod handle;
 mod key;
 mod network;
 mod plc;
+mod records;
+mod secret;
 
 pub use account::{Account, AccountStatus, Reason, WriteRefusal};
 pub use document::{DocumentError, Identity, MAX_DOCUMENT_BYTES};
@@ -20,3 +22,5 @@ pub use plc::{
     Draft, DraftError, History, MAX_LOG_BYTES, Operation, PlcError, PlcProblem, PlcState,
     RotationKey,
 };
+pub use records::{serve_document, serve_handle, txt_record};
+pub use secret::{Purpose, SecretKey, SignError};
