@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::io::Read;
 
-use purrack_atproto::Cid;
+use purrack_atproto::{Cid, Tid};
 use purrdf_gts::v2::RdfFold;
 
 use crate::car::Limits;
@@ -15,6 +15,27 @@ use crate::projection::{LabelToken, ProjectionError, Vocabulary, hidden_by_label
 use crate::repository::{Repository, RepositoryError, Slice};
 use crate::tree::Change;
 use crate::view::{Contents, RecordView};
+
+/// A request needs a revision that the follower has not applied yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Behind {
+    /// The revision of the last commit applied in full.
+    pub applied: Tid,
+    /// The revision that the request needs.
+    pub required: Tid,
+}
+
+impl core::fmt::Display for Behind {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "the applied revision {} is behind the required {}",
+            self.applied, self.required
+        )
+    }
+}
+
+impl core::error::Error for Behind {}
 
 /// The records of the last commit that was applied in full.
 ///
@@ -111,6 +132,22 @@ impl Follower {
         }
         self.commit = slice.commit;
         Ok(())
+    }
+
+    /// The follower, if the applied commit is at `required` or later.
+    ///
+    /// A request for the current revision names the revision that it needs, and it is
+    /// refused with [`Behind`] until a slice that reaches that revision is applied. The
+    /// caller waits by applying the slices it has, and asks again.
+    ///
+    /// # Errors
+    /// [`Behind`] if the applied revision is earlier than `required`.
+    pub fn at_least(&self, required: Tid) -> Result<&Self, Behind> {
+        let applied = self.commit.content().rev;
+        if applied < required {
+            return Err(Behind { applied, required });
+        }
+        Ok(self)
     }
 
     /// The records at the applied commit, in the order of their paths, as

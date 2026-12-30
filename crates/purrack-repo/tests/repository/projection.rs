@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use purrack_atproto::{Cid, Codec, Data, Did, Object, StrongRef};
 use purrack_repo::{
-    BlockMap, Follower, LabelError, LabelToken, ProjectionError, RecordView, Repository,
+    Behind, BlockMap, Follower, LabelError, LabelToken, ProjectionError, RecordView, Repository,
     RepositoryError, Vocabulary, hidden_by_labels, write_repository,
 };
 use purrdf_gts::v2::{Line, RdfFold, Term, TermId};
@@ -15,8 +15,8 @@ use purrdf_lex::json::{Kind, Limits as JsonLimits, occurrences};
 use purrdf_lex::json_escape::unescape;
 
 use super::host::{
-    POST, STRING, TERMS, Triple, clean, followed, name, repository, shown, stored, three_revisions,
-    triples,
+    POST, STRING, TERMS, Triple, admitted, clean, followed, name, repository, shown, slice_between,
+    stored, three_revisions, triples,
 };
 use super::{LIMITS, blocks_of, car, steps, unhex};
 
@@ -630,6 +630,42 @@ fn a_kept_json_text_gives_the_tokens_and_places_that_the_dataset_lacks() {
         kept.text = second;
         assert_eq!(compare(&kept, version, &native), Err(Mismatch::Octets));
     });
+}
+
+/// A request for the current revision is refused while the follower is behind, and it is
+/// answered once the slice of that revision is applied. Until then no dataset is given.
+#[test]
+fn a_request_for_a_later_revision_waits_until_its_slice_is_applied() {
+    let revisions = three_revisions();
+    let required = revisions[2].commit.content().rev;
+    let mut follower = Follower::new(&revisions[0]).expect("a start");
+    let behind = |follower: &Follower| follower.at_least(required).map(|_| ());
+    assert_eq!(
+        behind(&follower),
+        Err(Behind {
+            applied: revisions[0].commit.content().rev,
+            required
+        })
+    );
+    for pair in revisions.windows(2).take(1) {
+        let (slice, changes) = slice_between(&pair[0], &pair[1]);
+        follower
+            .apply(slice.as_slice(), LIMITS, &changes, |_| Ok(()))
+            .expect("an update");
+    }
+    assert!(matches!(behind(&follower), Err(Behind { required: r, .. }) if r == required));
+    let (slice, changes) = slice_between(&revisions[1], &revisions[2]);
+    follower
+        .apply(slice.as_slice(), LIMITS, &changes, |_| Ok(()))
+        .expect("an update");
+    // The ordinary caller: the request now gives the dataset at its revision.
+    let labels = [("test.cat.note/1", "host", true)];
+    let current = follower.at_least(required).expect("current");
+    let fold = current.project_selected(&TERMS, |view| admitted(&labels, &view.path));
+    assert_eq!(
+        triples(&fold.expect("a projection")),
+        clean(&revisions[2], &labels)
+    );
 }
 
 /// A repository that lost a record's block after it was read gives no partial records.
