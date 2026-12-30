@@ -67,6 +67,11 @@ pub enum RequestError {
     },
     /// The patch was refused by its own checks.
     Patch(PatchError),
+    /// The server's `Accept-Patch` names no format that this crate writes.
+    PatchFormat {
+        /// The field as given.
+        accept: String,
+    },
 }
 
 impl fmt::Display for RequestError {
@@ -81,6 +86,9 @@ impl fmt::Display for RequestError {
                 )
             }
             Self::Patch(error) => write!(f, "the patch is refused: {error}"),
+            Self::PatchFormat { accept } => {
+                write!(f, "the server accepts no N3 Patch: {accept:?}")
+            }
         }
     }
 }
@@ -89,7 +97,10 @@ impl core::error::Error for RequestError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::Patch(error) => Some(error),
-            Self::MediaType { .. } | Self::EntityTag { .. } | Self::ContainerPath { .. } => None,
+            Self::MediaType { .. }
+            | Self::EntityTag { .. }
+            | Self::ContainerPath { .. }
+            | Self::PatchFormat { .. } => None,
         }
     }
 }
@@ -232,6 +243,27 @@ pub fn patch_request(
         headers.push(("if-match".to_owned(), etag.to_owned()));
     }
     with_body(Method::Patch, target, headers, "text/n3", body.into_bytes())
+}
+
+/// The patch format to send, chosen from a server's `Accept-Patch` field.
+///
+/// The field lists media types separated by commas, each with optional parameters. The crate
+/// writes N3 Patch only, so the field must name `text/n3`.
+///
+/// # Errors
+/// [`RequestError::PatchFormat`] if the field does not name `text/n3`.
+pub fn choose_patch_format(accept_patch: &str) -> Result<&'static str, RequestError> {
+    let names_n3 = accept_patch.split(',').any(|media| {
+        let kind = media.split(';').next().map_or("", str::trim);
+        kind.eq_ignore_ascii_case("text/n3")
+    });
+    if names_n3 {
+        Ok("text/n3")
+    } else {
+        Err(RequestError::PatchFormat {
+            accept: accept_patch.to_owned(),
+        })
+    }
 }
 
 /// What the server answered to a write. The statuses named by the Solid Protocol are typed.

@@ -96,8 +96,12 @@ impl fmt::Display for PatchError {
 impl core::error::Error for PatchError {}
 
 /// An N3 Patch with one insert-delete section, as Solid §5.3.1 describes it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Patch {
+    /// The patch resource. The default is `<>`, which names the URL of the request.
+    pub subject: Term,
+    /// The prefixes that the N3 writes, by name and namespace. `solid` is always written.
+    pub prefixes: Vec<(String, String)>,
     /// The conditions: the triples that must hold before the patch applies.
     pub conditions: Vec<Triple>,
     /// The triples to insert.
@@ -105,6 +109,20 @@ pub struct Patch {
     /// The triples to delete.
     pub deletes: Vec<Triple>,
 }
+
+impl Default for Patch {
+    fn default() -> Self {
+        Self {
+            subject: Term::Iri(String::new()),
+            prefixes: Vec::new(),
+            conditions: Vec::new(),
+            inserts: Vec::new(),
+            deletes: Vec::new(),
+        }
+    }
+}
+
+const SOLID: &str = "http://www.w3.org/ns/solid/terms#";
 
 impl Patch {
     /// Check the patch before it is sent.
@@ -147,36 +165,64 @@ impl Patch {
 
     /// Write the patch in N3, if [`check`](Self::check) passes.
     ///
-    /// The patch names itself as `<>` with the type `solid:InsertDeletePatch`, and writes
-    /// each non-empty section in braces. The form of §5.3.1 in the Solid Protocol is not
-    /// checked against its text by this crate.
+    /// The output has the `@prefix` lines, one blank line, and then the patch resource with
+    /// its type and one line for each non-empty section. The sections are aligned on their
+    /// keywords. The text ends with the final period and no line feed. A namespace of
+    /// [`prefixes`](Self::prefixes) is written as a prefixed name when its local part is a
+    /// plain name, and any other IRI as `<iri>`.
     ///
     /// # Errors
     /// As [`check`](Self::check).
     pub fn to_n3(&self) -> Result<String, PatchError> {
         self.check()?;
-        let mut out = String::from(
-            "@prefix solid: <http://www.w3.org/ns/solid/terms#>.\n<> a solid:InsertDeletePatch",
+        let mut prefixes: Vec<(&str, &str)> = vec![("solid", SOLID)];
+        for (name, namespace) in &self.prefixes {
+            if name != "solid" {
+                prefixes.push((name, namespace));
+            }
+        }
+        let prefix_lines: Vec<String> = prefixes
+            .iter()
+            .map(|(name, namespace)| format!("@prefix {name}: <{namespace}>."))
+            .collect();
+        let head = format!(
+            "{} a solid:InsertDeletePatch",
+            n3_term(&self.subject, &prefixes)
         );
         let sections = [
-            ("solid:where", &self.conditions),
-            ("solid:inserts", &self.inserts),
-            ("solid:deletes", &self.deletes),
+            ("where", &self.conditions),
+            ("inserts", &self.inserts),
+            ("deletes", &self.deletes),
         ];
-        for (predicate, triples) in sections {
-            if triples.is_empty() {
-                continue;
-            }
-            out.push_str(";\n  ");
-            out.push_str(predicate);
-            out.push_str(" {");
-            for triple in triples {
-                out.push(' ');
-                out.push_str(&n3_triple(triple));
-            }
-            out.push_str(" }");
+        let present: Vec<_> = sections
+            .iter()
+            .filter(|(_, triples)| !triples.is_empty())
+            .collect();
+        let width = present
+            .iter()
+            .map(|(name, _)| "solid:".len() + name.len())
+            .max()
+            .unwrap_or_default();
+        let section_lines: Vec<String> = present
+            .iter()
+            .map(|(name, triples)| {
+                let body: Vec<String> = triples
+                    .iter()
+                    .map(|triple| n3_triple(triple, &prefixes))
+                    .collect();
+                let label = format!("solid:{name}");
+                format!("  {label:<width$} {{ {} }}", body.join(" "))
+            })
+            .collect();
+        // The prefix lines, one blank line, the subject, then each section after `;`.
+        let mut out = prefix_lines.join("\n");
+        out.push_str("\n\n");
+        out.push_str(&head);
+        for line in &section_lines {
+            out.push_str(";\n");
+            out.push_str(line);
         }
-        out.push_str(".\n");
+        out.push('.');
         Ok(out)
     }
 }
@@ -239,22 +285,38 @@ fn terms(triple: &Triple) -> impl Iterator<Item = &Term> {
     [&triple.subject, &triple.predicate, &triple.object].into_iter()
 }
 
-fn n3_triple(triple: &Triple) -> String {
+fn n3_triple(triple: &Triple, prefixes: &[(&str, &str)]) -> String {
     format!(
-        "{} {} {} .",
-        n3_term(&triple.subject),
-        n3_term(&triple.predicate),
-        n3_term(&triple.object)
+        "{} {} {}.",
+        n3_term(&triple.subject, prefixes),
+        n3_term(&triple.predicate, prefixes),
+        n3_term(&triple.object, prefixes)
     )
 }
 
-fn n3_term(term: &Term) -> String {
+fn n3_term(term: &Term, prefixes: &[(&str, &str)]) -> String {
     match term {
-        Term::Iri(iri) => format!("<{iri}>"),
+        Term::Iri(iri) => prefixed(iri, prefixes).unwrap_or_else(|| format!("<{iri}>")),
         Term::Literal(literal) => literal.clone(),
         Term::Blank(label) => format!("_:{label}"),
         Term::Variable(name) => format!("?{name}"),
         // Refused by `check` before any term is written.
         Term::Triple(_) => String::new(),
     }
+}
+
+/// The prefixed name of `iri`, by the longest namespace that gives a plain local part.
+fn prefixed(iri: &str, prefixes: &[(&str, &str)]) -> Option<String> {
+    prefixes
+        .iter()
+        .filter_map(|(name, namespace)| {
+            let local = iri.strip_prefix(namespace)?;
+            let plain = !local.is_empty()
+                && local
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            plain.then(|| (namespace.len(), format!("{name}:{local}")))
+        })
+        .max_by_key(|(length, _)| *length)
+        .map(|(_, name)| name)
 }

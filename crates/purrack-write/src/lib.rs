@@ -8,6 +8,6 @@ mod request;
 
 pub use patch::{Patch, PatchError, Section, Term, Triple, check_graph};
 pub use request::{
-    Method, Outcome, RequestError, WriteRequest, create, create_container, delete, patch_request,
-    replace,
+    Method, Outcome, RequestError, WriteRequest, choose_patch_format, create, create_container,
+    delete, patch_request, replace,
 };

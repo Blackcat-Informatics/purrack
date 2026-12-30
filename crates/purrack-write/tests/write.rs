@@ -4,8 +4,8 @@
 //! Requests to a pod, built from synthetic inputs and checked before any is sent.
 
 use purrack_write::{
-    Method, Outcome, Patch, PatchError, RequestError, Section, Term, Triple, check_graph, create,
-    create_container, delete, patch_request, replace,
+    Method, Outcome, Patch, PatchError, RequestError, Section, Term, Triple, check_graph,
+    choose_patch_format, create, create_container, delete, patch_request, replace,
 };
 
 const TARGET: &str = "https://pod.test/cat/notes/a";
@@ -39,6 +39,7 @@ fn valid() -> Patch {
             "https://terms.test/status",
             Term::Variable("s".into()),
         )],
+        ..Patch::default()
     }
 }
 
@@ -172,5 +173,54 @@ fn a_delete_of_a_non_empty_container_is_a_typed_conflict_and_a_bad_media_type_is
     assert!(matches!(
         create(TARGET, "text", Vec::new()),
         Err(RequestError::MediaType { .. })
+    ));
+}
+
+/// The example patch of Solid Protocol §5.3.1, as published, without the line feed after its
+/// final period.
+const EXAMPLE: &str = "@prefix solid: <http://www.w3.org/ns/solid/terms#>.
+@prefix ex: <http://www.example.org/terms#>.
+
+_:rename a solid:InsertDeletePatch;
+  solid:where   { ?person ex:familyName \"Garcia\". };
+  solid:inserts { ?person ex:givenName \"Alex\". };
+  solid:deletes { ?person ex:givenName \"Claudia\". }.";
+
+#[test]
+fn the_example_patch_of_the_protocol_is_written_byte_for_byte() {
+    let ex = "http://www.example.org/terms#";
+    let on = |name: &str| Term::Iri(format!("{ex}{name}"));
+    let person = || Term::Variable("person".to_owned());
+    let patch = Patch {
+        subject: Term::Blank("rename".to_owned()),
+        prefixes: vec![("ex".to_owned(), ex.to_owned())],
+        conditions: vec![Triple {
+            subject: person(),
+            predicate: on("familyName"),
+            object: Term::Literal("\"Garcia\"".to_owned()),
+        }],
+        inserts: vec![Triple {
+            subject: person(),
+            predicate: on("givenName"),
+            object: Term::Literal("\"Alex\"".to_owned()),
+        }],
+        deletes: vec![Triple {
+            subject: person(),
+            predicate: on("givenName"),
+            object: Term::Literal("\"Claudia\"".to_owned()),
+        }],
+    };
+    assert_eq!(patch.to_n3().expect("the example"), EXAMPLE);
+}
+
+#[test]
+fn the_patch_format_is_taken_from_the_servers_accept_patch_field() {
+    assert_eq!(
+        choose_patch_format("application/sparql-update, text/N3; charset=utf-8"),
+        Ok("text/n3")
+    );
+    assert!(matches!(
+        choose_patch_format("application/sparql-update"),
+        Err(RequestError::PatchFormat { .. })
     ));
 }
