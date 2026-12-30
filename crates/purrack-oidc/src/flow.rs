@@ -9,8 +9,8 @@ use purrdf_lex::percent::{self, UNRESERVED};
 use thin_rust_sha2::Sha256;
 
 use crate::base64url;
-use crate::proof::is_https_url;
 use crate::provider::Provider;
+use crate::transport::is_https_url;
 
 /// How this client names itself to a provider.
 #[derive(Clone, Copy)]

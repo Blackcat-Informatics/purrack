@@ -8,7 +8,7 @@ use core::fmt;
 
 use purrdf_lex::json::{Object, Value, write_compact};
 
-use crate::proof::is_https_url;
+use crate::transport::is_https_url;
 
 /// The JSON-LD context that the specification defines for a Client ID Document.
 pub const CONTEXT: &str = "https://www.w3.org/ns/solid/oidc-context.jsonld";

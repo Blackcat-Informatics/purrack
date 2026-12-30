@@ -203,9 +203,10 @@ fn an_issuer_with_a_password_is_not_shown_in_an_error() {
     let client = Client::new(&replay);
     let refused = client.provider("https://user:hunter2@login.test/");
     let shown = format!("{refused:?}");
+    // The transport rule refuses an issuer with userinfo, as it refuses plain HTTP.
     assert!(matches!(
         refused,
-        Err(LoginError::Read(ReadError::Url { .. }))
+        Err(LoginError::Read(ReadError::NotHttps { .. }))
     ));
     assert!(!shown.contains("hunter2"), "{shown}");
 }
@@ -261,4 +262,16 @@ fn the_authorization_server_is_found_on_the_second_line_of_the_field() {
     let mut lines = response.header_lines("www-authenticate");
     let named = lines.find_map(|line| purrack_oidc::authorization_server(line).ok().flatten());
     assert_eq!(named.as_deref(), Some("https://as.test/"));
+}
+
+#[test]
+fn a_provider_or_a_token_request_over_plain_http_is_refused_before_it_is_sent() {
+    let replay = Replay::from_json(r#"{"exchanges": []}"#).expect("exchanges");
+    let client = Client::new(&replay);
+    let refused = client.provider("http://login.test/");
+    assert!(matches!(
+        refused,
+        Err(LoginError::Read(ReadError::NotHttps { .. }))
+    ));
+    assert_eq!(replay.finish(), Ok(()));
 }

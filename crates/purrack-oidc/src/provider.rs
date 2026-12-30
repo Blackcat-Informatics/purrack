@@ -5,7 +5,7 @@ use core::fmt;
 
 use purrdf_lex::json::{self, Value};
 
-use crate::proof::is_https_url;
+use crate::transport::is_https_url;
 
 /// What the client needs from the metadata of a login provider.
 #[derive(Clone, Debug, PartialEq, Eq)]

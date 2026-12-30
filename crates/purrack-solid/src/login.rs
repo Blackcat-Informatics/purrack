@@ -12,6 +12,7 @@ use purrack_oidc::{
     Application, Expected, FlowError, Grant, IdToken, ProofError, ProofKey, Provider,
     ProviderError, Target, TokenError, TokenRequest, Tokens, proof, read_id_token,
 };
+use purrdf_iri::Iri;
 use purrdf_sparql_eval::{HttpExchange, HttpExchangeRequest, HttpFailure, HttpMethod, HttpOutcome};
 
 use crate::client::{Client, canonical, http_url, success, without_userinfo};
@@ -59,6 +60,17 @@ impl core::error::Error for LoginError {
     }
 }
 
+/// The one check of the transport rule in this crate: a request with a secret or a token goes
+/// only to an address that [`purrack_oidc::is_https_url`] accepts.
+fn require_https(url: &Iri) -> Result<(), ReadError> {
+    if purrack_oidc::is_https_url(url.as_str()) {
+        return Ok(());
+    }
+    Err(ReadError::NotHttps {
+        url: url.as_str().to_owned(),
+    })
+}
+
 impl<E: HttpExchange> Client<E> {
     /// Read the metadata of the login provider `issuer`, one of
     /// [`Profile::oidc_issuers`](crate::Profile::oidc_issuers).
@@ -67,6 +79,11 @@ impl<E: HttpExchange> Client<E> {
     /// [`LoginError::Read`], [`LoginError::Provider`], and [`FlowError::Redirected`] if the
     /// metadata comes from another address, since it decides where a code and a secret go.
     pub fn provider(&self, issuer: &str) -> Result<Provider, LoginError> {
+        if !purrack_oidc::is_https_url(issuer) {
+            return Err(LoginError::Read(ReadError::NotHttps {
+                url: without_userinfo(issuer),
+            }));
+        }
         let not_url = || ReadError::Url {
             url: without_userinfo(issuer),
         };
@@ -74,6 +91,7 @@ impl<E: HttpExchange> Client<E> {
         let url = url
             .and_then(|url| http_url(&url))
             .map_err(LoginError::Read)?;
+        require_https(&url).map_err(LoginError::Read)?;
         let headers = [("accept", "application/json")];
         let response = self.exchange_with(HttpMethod::Get, &url, &headers, &[]);
         let response = response.and_then(success).map_err(LoginError::Read)?;
@@ -105,6 +123,7 @@ impl<E: HttpExchange> Client<E> {
             .request(provider, application)
             .map_err(LoginError::Flow)?;
         let url = http_url(&request.url).map_err(LoginError::Read)?;
+        require_https(&url).map_err(LoginError::Read)?;
         let mut nonce: Option<String> = None;
         loop {
             let target = Target {
@@ -217,11 +236,7 @@ impl<E, K, H> Session<E, K, H> {
     /// it is not one of HTTPS.
     pub fn allow(mut self, url: &str) -> Result<Self, ReadError> {
         let url = http_url(url)?;
-        if !url.as_str().starts_with("https://") {
-            return Err(ReadError::NotHttps {
-                url: url.as_str().to_owned(),
-            });
-        }
+        require_https(&url)?;
         self.origins.extend(origin(url.as_str()));
         Ok(self)
     }

@@ -43,6 +43,7 @@ opens no connection and holds no key. The caller sends each request.
 | Claims | `iss`, `azp`, `nonce` and the key in `cnf` must be the expected ones. `aud` must be an array with `solid`, the client and nothing else. `webid` must be a URL of HTTP. `iat` and `exp` must be present, and `exp` must lie ahead. No tolerance is added to the time |
 | Community Solid Server | Version 7.3.1 gives an ID token that breaks two rules of Solid-OIDC, section 8.1: `aud` is the client alone, and `cnf` is absent. The caller accepts that form with [`TokenRules::CommunityServer`]. The other checks stay |
 | Redirects | The token answer must come from the address that was asked. The issuer, the endpoints and the redirect URL are HTTPS, without an exception for a loopback address, so the crate sends no secret and no code in clear. A host must not follow a redirect of a token request, because it could send the body again to another address |
+| Transport | [`is_https_url`] is the one rule for a request that carries a secret, a code or a token. The crate and `purrack-solid` call it for the issuer, the endpoints, the redirect URL, the client identifier, the token request and each origin of a session. Reads of resources are not under it |
 | Errors | No error and no `Debug` text repeats a token, a secret, a code or a nonce. A refusal keeps the error code of the provider |
 
 Not in this crate: the profile that lists an issuer, the transport of the requests and the
