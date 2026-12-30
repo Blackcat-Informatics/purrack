@@ -619,6 +619,94 @@
         ],
         "body": "[{\"@id\": \"https://pod.test/d\", \"http://www.w3.org/ns/solid/notifications#channel\": [{\"@context\": \"https://schema.org/\", \"@id\": \"https://pod.test/channels/9\", \"http://www.w3.org/ns/solid/notifications#topic\": [{\"@id\": \"https://pod.test/open\"}], \"http://www.w3.org/ns/solid/notifications#receiveFrom\": [{\"@id\": \"wss://pod.test/9\"}]}]}]"
       }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_jsonliteral",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<p_jsonliteral.meta>; rel=\"describedby\""
+          ]
+        ],
+        "body": "n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_jsonliteral.meta",
+        "headers": [
+          [
+            "accept",
+            "application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/ld+json"
+          ]
+        ],
+        "body": "[{\"@id\":\"https://pod.test/d\",\"http://www.w3.org/ns/solid/notifications#subscription\":[{\"@id\":\"https://pod.test/subscribe/socket\",\"http://www.w3.org/ns/solid/notifications#channelType\":[{\"@id\":\"http://www.w3.org/ns/solid/notifications#WebSocketChannel2023\"}]}],\"https://example.test/note\":[{\"@type\":\"@json\",\"@value\":{\"@context\":\"https://schema.org/\"}}]}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_import",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<p_import.meta>; rel=\"describedby\""
+          ]
+        ],
+        "body": "n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_import.meta",
+        "headers": [
+          [
+            "accept",
+            "application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/ld+json"
+          ]
+        ],
+        "body": "{\"@context\":{\"@version\":1.1,\"@import\":\"https://schema.org/\"},\"@id\":\"https://pod.test/x\",\"https://example.test/p\":\"v\"}"
+      }
     }
   ]
 }

@@ -261,6 +261,8 @@ fn a_subscription_for_one_topic_returns_the_channel_that_was_requested() {
     let read = |topic, kind| read_subscription_response(&response(topic, kind), &request);
     let channel = read("https://pod.test/cat/notes/a", CHANNEL).expect("the channel");
     assert_eq!(channel.id, "https://pod.test/channels/7");
+    let shown = format!("{channel:?}");
+    assert!(!shown.contains("channels/7"), "{shown}");
     assert_eq!(channel.features.rate.as_deref(), Some("PT5M"));
     assert_eq!(
         read("https://pod.test/cat/notes/b", CHANNEL),

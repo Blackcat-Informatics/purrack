@@ -260,6 +260,11 @@ fn a_description_with_a_fault_is_refused_and_one_in_another_context_is_passed_ov
         assert_eq!(read("p_rootarray").expect("passed over"), []);
         // A remote context in a nested node makes the document another one, not an error.
         assert_eq!(read("p_nested").expect("passed over"), []);
+        // An inline context that imports a remote one needs that one loaded.
+        assert_eq!(read("p_import").expect("passed over"), []);
+        // The data of a JSON literal is no context, so the description is read.
+        let literal = read("p_jsonliteral").expect("the description with a literal");
+        assert_eq!(literal[0].services.len(), 1);
         // Turtle is not JSON-LD, so the media type passes it over before any reader.
         assert_eq!(read("p_plain").expect("passed over"), []);
     });

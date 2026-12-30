@@ -50,8 +50,8 @@ pub struct Features {
 
 /// A notification channel.
 ///
-/// Its `Debug` text leaves out `id` and `receive_from`. On Community Solid Server both are the
-/// same secret address of the channel.
+/// Its `Debug` text leaves out `id` and `receive_from`. On Community Solid Server both hold the
+/// secret part of the channel's address.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Channel {
     /// The identifier of the channel.

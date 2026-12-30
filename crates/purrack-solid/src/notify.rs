@@ -370,8 +370,9 @@ impl<'a> Node<'a> {
 }
 
 /// Whether any node of the document names a remote context: a string, or an array that holds
-/// one, in a member `@context` at any depth, including the items of a root array. An inline
-/// context object needs no loading, so it does not count. The text has been read as JSON.
+/// one, in a member `@context` at any depth, including the items of a root array, or the
+/// `@import` of an inline context. Another inline context needs no loading, so it does not
+/// count, and neither does the data in an `@value`. The text has been read as JSON.
 fn names_a_remote_context(text: &str) -> bool {
     use purrdf_lex::json::Value;
     fn names(value: &Value) -> bool {
@@ -382,9 +383,10 @@ fn names_a_remote_context(text: &str) -> bool {
                     Some(Value::Array(items)) => {
                         items.iter().any(|item| matches!(item, Value::String(_)))
                     }
-                    _ => false,
+                    _ => matches!(value.get("@import"), Some(Value::String(_))),
                 };
-                remote || object.iter().any(|(_, child)| names(child))
+                let mut children = object.iter().filter(|(name, _)| *name != "@value");
+                remote || children.any(|(_, child)| names(child))
             }
             Value::Array(items) => items.iter().any(names),
             _ => false,
