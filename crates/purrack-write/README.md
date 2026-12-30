@@ -16,5 +16,10 @@ The crate sends nothing. A caller passes each request to its exchange.
   for an update. A container path ends in a slash. Every request carries a media type.
 - `Outcome` names the status codes 409, 412 and 422 and the success codes.
 
-Not in this crate: the transport, the Turtle and JSON-LD serializers, and the N3 Patch
-form that Solid §5.3.1 gives byte for byte. The byte form is unverified here.
+The rules come from the Solid Protocol, Draft Community Group Report of 12 May 2024,
+§§2.1, 2.2 and 5.3.1. The example patch of §5.3.1 was not retrieved in full, so its bytes
+are not compared with `Patch::to_n3`.
+
+Not in this crate: the transport, the Turtle and JSON-LD serializers, the N3 Patch form
+that Solid §5.3.1 gives byte for byte, the `Accept-Patch` format choice, and a loss code
+for each refused representation. The loss codes are not in the published PurRDF interface.
