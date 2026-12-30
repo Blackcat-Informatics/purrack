@@ -4,6 +4,7 @@
 //! What an engine cannot do by itself.
 
 use core::fmt;
+use core::time::Duration;
 
 /// A time, in microseconds since the Unix epoch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -30,7 +31,7 @@ impl UnixTime {
     }
 }
 
-/// The host cannot tell the time or supply random bytes.
+/// The host cannot tell the time, supply random bytes or reach a name server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unavailable {
     /// What is missing.
@@ -65,4 +66,16 @@ pub trait Entropy {
     /// [`Unavailable`] if the host cannot fill all of `out`. The content of
     /// `out` is then unspecified and must not be used.
     fn fill(&self, out: &mut [u8]) -> Result<(), Unavailable>;
+}
+
+/// The lookup of TXT records by the host.
+pub trait TxtLookup {
+    /// The TXT records at the DNS name `name`, each as its strings joined without a
+    /// separator. The list is empty if the name does not exist or has no such record.
+    ///
+    /// The host limits the size of the answer and the time to `timeout`.
+    ///
+    /// # Errors
+    /// [`Unavailable`] if no name server gave an answer, also if the host has no DNS.
+    fn txt(&self, name: &str, timeout: Duration) -> Result<Vec<String>, Unavailable>;
 }

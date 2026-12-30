@@ -32,8 +32,9 @@ states what the work aims for.
 | Crate | Content |
 | --- | --- |
 | [`purrack-atproto`](crates/purrack-atproto/README.md) | The AT Protocol data model, its identifiers and Lexicon validation |
-| [`purrack-exchange`](crates/purrack-exchange/README.md) | The clock and the random source that a host supplies, and typed HTTP header fields |
+| [`purrack-exchange`](crates/purrack-exchange/README.md) | The clock, the random source and the TXT lookup that a host supplies, and typed HTTP header fields |
 | [`purrack-identity`](crates/purrack-identity/README.md) | AT Protocol accounts: DID documents, public keys, handles, the host that may write and `did:plc` operation logs |
+| [`purrack-resolve`](crates/purrack-resolve/README.md) | The lookups of AT Protocol handles and DID documents through the network of the host |
 | [`purrack-repo`](crates/purrack-repo/README.md) | AT Protocol repositories: the tree of records, signed commits, CAR files, slices, proofs and storage in GTS |
 | [`purrack-solid`](crates/purrack-solid/README.md) | A Solid client that reads pods: profiles, storages, containers, type indexes, access control and notification descriptions, and sends subscriptions and inbox deliveries |
 | [`purrack-testkit`](crates/purrack-testkit/README.md) | Test support: an HTTP exchange that answers from a file |

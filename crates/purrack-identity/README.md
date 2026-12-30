@@ -10,7 +10,8 @@ write for it. For a [`did:plc`](https://web.plc.directory/spec/v0.1/did-plc), it
 replays the log of operations and shows who held the account over time.
 
 The crate sends no request. It names what to look up, and the caller passes the
-answers.
+answers. [`purrack-resolve`](../purrack-resolve/README.md) does so through the
+network of a host.
 
 ```rust
 use purrack_atproto::Did;

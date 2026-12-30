@@ -13,7 +13,10 @@
   HTTP exchange of the host.
 - Add `purrack-testkit`: an implementation of PurRDF's HTTP exchange that answers
   from a file and reports each request that the file lacks.
-- Add `purrack-exchange`: the clock and entropy interfaces of a host, and the
+- Add `purrack-resolve`: the lookup of AT Protocol handles over DNS and HTTPS and
+  of the documents of `did:plc` and `did:web`, through the host. It checks each
+  redirect against the network and keeps "no answer" apart from "no account".
+- Add `purrack-exchange`: the clock, entropy and TXT interfaces of a host, and the
   header fields `Link`, `WWW-Authenticate`, `ETag`, `Allow`, `Accept-Patch`,
   `Accept-Post` and `Accept-Put`.
 - Add `purrack-notify`: the descriptions, subscriptions, channels and messages of
