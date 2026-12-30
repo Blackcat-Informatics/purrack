@@ -150,6 +150,24 @@ impl Follower {
         Ok(self)
     }
 
+    /// Whether the applied commit and every record of this follower are those that a read
+    /// of `snapshot` gives.
+    ///
+    /// The snapshot is read from its own blocks, so the check does not depend on the slices
+    /// that the follower applied. A follower that applied every slice up to the commit of
+    /// the snapshot agrees with it. A follower behind it does not, whatever it holds.
+    ///
+    /// # Errors
+    /// [`RepositoryError`] as for [`Repository::records`]. An unreadable snapshot is an error,
+    /// not a disagreement.
+    pub fn agrees_with(&self, snapshot: &Repository) -> Result<bool, RepositoryError> {
+        if snapshot.commit.cid() != self.commit.cid() {
+            return Ok(false);
+        }
+        let records = snapshot.records()?;
+        Ok(self.records().eq(records))
+    }
+
     /// The records at the applied commit, in the order of their paths, as
     /// [`Repository::records`] gives them.
     pub fn records(&self) -> impl Iterator<Item = RecordView> + '_ {

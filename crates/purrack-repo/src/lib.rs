@@ -6,6 +6,7 @@
 mod blocks;
 pub mod car;
 mod commit;
+mod coverage;
 mod follower;
 mod projection;
 mod repository;
@@ -15,6 +16,7 @@ mod view;
 
 pub use blocks::{BlockMap, Blocks};
 pub use commit::{Commit, CommitError, Draft};
+pub use coverage::{Coverage, Outcome};
 pub use follower::{Behind, Follower};
 pub use projection::{LabelError, LabelToken, ProjectionError, Vocabulary, hidden_by_labels};
 pub use repository::{

@@ -9,7 +9,8 @@
   commits, CAR files of whole repositories, slices whose changes are verified,
   proofs of a record or its absence, the storage of the blocks in GTS files, and
   the records as RDF in the vocabulary of the caller, with or without the records
-  that labels hide, and kept up to date from the slices of new commits.
+  that labels hide, kept up to date from the slices of new commits, with a replay
+  against a snapshot and the outcome of every record and expected path of it.
 - Add `purrack-identity`: DID documents of the AT Protocol, public keys by role,
   the confirmation of handles, account status, the check of the host that may
   write, and `did:plc`: the replay of operation logs and new operations.

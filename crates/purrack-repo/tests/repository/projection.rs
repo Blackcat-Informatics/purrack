@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use purrack_atproto::{Cid, Codec, Data, Did, Object, StrongRef};
 use purrack_repo::{
-    Behind, BlockMap, Follower, LabelError, LabelToken, ProjectionError, RecordView, Repository,
-    RepositoryError, Vocabulary, hidden_by_labels, write_repository,
+    Behind, BlockMap, Follower, LabelError, LabelToken, Outcome, ProjectionError, RecordView,
+    Repository, RepositoryError, Vocabulary, hidden_by_labels, write_repository,
 };
 use purrdf_gts::v2::{Line, RdfFold, Term, TermId};
 use purrdf_lex::json::{Kind, Limits as JsonLimits, occurrences};
@@ -321,6 +321,93 @@ fn an_audience_names_only_its_records() {
         assert!(!some_lines.iter().any(names));
     }
     assert_ne!(stored(&whole, |_| ()).1, stored(&some, |_| ()).1);
+}
+
+/// Every path of a snapshot and every path that a caller expects has one outcome, and the
+/// dataset of the caller holds exactly the records that are projected or stale. Each outcome
+/// that a caller must account for occurs here: a withdrawn, withheld, stale and unfamiliar
+/// record, and an expected path that the snapshot omits.
+#[test]
+fn every_record_and_expected_path_has_one_outcome() {
+    let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
+    let unfamiliar = r#"{"$type": "test.own.thing", "text": "Other."}"#;
+    let repo = repository(&[
+        ("test.cat.note/1", note),
+        ("test.cat.note/2", note),
+        ("test.cat.note/3", note),
+        ("test.cat.post/1", POST),
+        ("test.own.thing/1", unfamiliar),
+    ]);
+    let views = repo.records().expect("records");
+    let version = |path: &str| {
+        let view = views
+            .iter()
+            .find(|view| view.path == path)
+            .expect("a record");
+        view.record
+    };
+    // The caller holds the current version of note/1, a version of another record for note/2
+    // and a path that the snapshot does not hold.
+    let expected = BTreeMap::from([
+        ("test.cat.note/1".to_owned(), version("test.cat.note/1")),
+        ("test.cat.note/2".to_owned(), version("test.cat.post/1")),
+        ("test.cat.note/9".to_owned(), version("test.cat.note/1")),
+    ]);
+    let label = LabelToken {
+        source: "moderator",
+        subject: "test.cat.post/1",
+        value: "spam",
+        created: 1,
+        negated: false,
+        expires: None,
+    };
+    let known = ["test.cat.note", "test.cat.post"];
+    let coverage = repo
+        .coverage(
+            &known,
+            &[label],
+            5,
+            |view| view.path != "test.cat.note/3",
+            &expected,
+        )
+        .expect("a coverage");
+    let got: Vec<(&str, Outcome)> = coverage
+        .outcomes()
+        .iter()
+        .map(|(path, outcome)| (path.as_str(), *outcome))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("test.cat.note/1", Outcome::Projected),
+            ("test.cat.note/2", Outcome::Stale),
+            ("test.cat.note/3", Outcome::Withheld),
+            ("test.cat.note/9", Outcome::Omitted),
+            ("test.cat.post/1", Outcome::Withdrawn),
+            ("test.own.thing/1", Outcome::Unfamiliar),
+        ]
+    );
+    // The caller's dataset holds the projected and stale records, and no other. Its audience
+    // is the same decisions, so it refuses the unfamiliar record as well.
+    let dataset = repo
+        .project_selected(&TERMS, |view| {
+            view.path != "test.cat.note/3"
+                && view.path != "test.cat.post/1"
+                && view.path != "test.own.thing/1"
+        })
+        .expect("a projection");
+    let in_dataset: BTreeSet<String> = triples(&dataset)
+        .into_iter()
+        .filter(|line| line.1 == TERMS.path)
+        .map(|line| line.2)
+        .collect();
+    let counted: BTreeSet<String> = coverage
+        .outcomes()
+        .iter()
+        .filter(|(_, outcome)| matches!(outcome, Outcome::Projected | Outcome::Stale))
+        .map(|(path, _)| format!("{path}^^{STRING}"))
+        .collect();
+    assert_eq!(in_dataset, counted);
 }
 
 #[test]

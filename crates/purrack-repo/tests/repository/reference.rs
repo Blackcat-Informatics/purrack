@@ -354,6 +354,9 @@ fn a_follower_of_the_other_programs_slices_matches_a_clean_rebuild() {
         let whole = write_repository(&commit, &blocks, Vec::new()).expect("a file");
         let whole = Repository::read(whole.as_slice(), LIMITS).expect("a repository");
         assert!(after.records().eq(whole.records().expect("records")));
+        // The replay of the snapshot agrees with the follower, and the one before it does not.
+        assert!(after.agrees_with(&whole).expect("a replay"));
+        assert!(!before.agrees_with(&whole).expect("a replay"));
         assert_eq!(
             lines(
                 after
