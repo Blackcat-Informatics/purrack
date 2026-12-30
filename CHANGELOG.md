@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- Add `purrack-notify`: the descriptions, subscriptions, channels and messages of
+  the Solid Notifications Protocol. It opens no connection.
 - Add `purrack-repo`: the Merkle Search Tree of the AT Protocol, version 3
   commits, CAR files of whole repositories, slices whose changes are verified,
   proofs of a record or its absence, and the storage of the blocks in GTS files.

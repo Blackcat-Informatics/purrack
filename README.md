@@ -34,6 +34,7 @@ work aims for.
 | [`purrack-atproto`](crates/purrack-atproto/README.md) | The AT Protocol data model, its identifiers and Lexicon validation |
 | [`purrack-identity`](crates/purrack-identity/README.md) | AT Protocol accounts: DID documents, public keys, handles, the host that may write and `did:plc` operation logs |
 | [`purrack-repo`](crates/purrack-repo/README.md) | AT Protocol repositories: the tree of records, signed commits, CAR files, slices, proofs and storage in GTS |
+| [`purrack-notify`](crates/purrack-notify/README.md) | Solid Notifications descriptions, subscription requests, channels and messages |
 
 ## Roadmap
 

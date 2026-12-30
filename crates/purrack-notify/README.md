@@ -3,20 +3,31 @@
 
 # purrack-notify
 
-Solid Notifications messages and subscription refusals. The crate decodes a notification
-message from its JSON-LD text into an [`Event`], and it checks a subscription request before
-the server answers it.
+The documents of the Solid Notifications Protocol: descriptions, subscriptions and messages.
+The crate reads and writes text, and a caller carries it over its own exchange.
 
-- [`decode`] reads `id`, `type` and `object`, which are required, and `state` and `published`,
-  which are read when present. The `type` is one of `Create`, `Update`, `Delete`, `Add` and
-  `Remove`; any other value is a typed error.
-- [`check_subscription`] refuses a request whose media type is not `application/ld+json`
-  with a 415, and a channel type that the server does not offer with a 422. The media type is
-  checked first.
+- [`read_description`] reads a description resource into its subscription services, each with
+  its channel type and features, and its existing channels.
+- [`SubscriptionRequest::to_json`] writes the body of a subscription request.
+  [`read_subscription_response`] reads the channel that the service created, and refuses one
+  with another type or without a requested topic. [`read_channel`] reads any channel.
+- [`decode`] reads a notification message into an [`Event`]. `id`, `type`, `object` and
+  `published` are required, and `state` and `target` are read when present. The types must
+  name exactly one of `Create`, `Update`, `Delete`, `Add` and `Remove`.
+- [`check_subscription`] refuses a request before a server answers it: with a 415 for a media
+  type other than `application/ld+json` or an unknown `profile`, and with a 422 for a channel
+  type that the server does not offer. The 415 checks come first.
 
-The crate opens no connection. A channel is a host seam, and no WebSocket or webhook is
-implemented here. The JSON reader is `purrdf_lex::json`.
+A description and a channel must use the context of the protocol, [`CONTEXT`], and its member
+names. The crate does not expand JSON-LD, so it refuses another context and does not read
+another form of the same graph. A message is read by its member names, whatever its context.
 
-The channel-type documents are separate from the protocol document. Which channel types a
-server offers is decided by the deployed server, so the crate takes the offered types from its
-caller.
+The rules come from the
+[Solid Notifications Protocol](https://solidproject.org/TR/notifications-protocol), §§2 and 3.
+The documents of the channel types are separate. The deployed server decides which types it
+offers, so the crate takes them from its caller and checks no rule of a single type.
+
+The JSON reader and writer are `purrdf_lex::json`. The tests use synthetic documents.
+
+Not in this crate: the request for a description resource and the links that lead to it, the
+connection of a channel, which is a seam of the host, and the delivery to an `ldp:inbox`.

@@ -3,7 +3,7 @@
 
 [package]
 name = "purrack-notify"
-description = "Solid Notifications messages and subscription refusals, decoded from recorded JSON-LD"
+description = "Solid Notifications descriptions, subscriptions and messages, read and written as JSON-LD"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
