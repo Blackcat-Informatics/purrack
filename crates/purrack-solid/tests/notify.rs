@@ -224,19 +224,36 @@ fn a_description_in_expanded_json_ld_gives_its_channels_and_needs_the_type_of_a_
 fn a_description_with_a_fault_is_refused_and_one_in_another_context_is_passed_over() {
     with(include_str!("pod/notify-variants.json"), |client| {
         let read =
-            |name: &str| client.notification_descriptions(&format!("https://pod.test/p_{name}"));
+            |name: &str| client.notification_descriptions(&format!("https://pod.test/{name}"));
+        let refused = |name: &str, field: &'static str| {
+            let outcome = read(name);
+            matches!(
+                outcome,
+                Err(ReadError::Notification { ref error, .. })
+                    if matches!(**error, DecodeError::NotText { field: f } | DecodeError::Missing { field: f } if f == field)
+            )
+        };
         // A service that is not an IRI, or a blank node where an identifier is needed.
-        assert!(matches!(read("badid"), Err(ReadError::Document { .. })));
-        assert!(matches!(read("numid"), Err(ReadError::Document { .. })));
+        assert!(matches!(read("p_badid"), Err(ReadError::Document { .. })));
+        assert!(matches!(read("p_numid"), Err(ReadError::Document { .. })));
+        assert!(refused("p_blankservice", "id"));
         assert!(matches!(
-            read("blankservice"),
-            Err(ReadError::Notification { error, .. }) if *error == DecodeError::Missing { field: "id" }
-        ));
-        assert!(matches!(
-            read("badtype"),
+            read("p_badtype"),
             Err(ReadError::Notification { .. })
         ));
-        // Turtle about another subject uses no term of the protocol, so it is passed over.
-        assert_eq!(read("plain").expect("passed over"), []);
+        // Two channel types, and a literal where a channel type is an IRI.
+        assert!(refused("p_twotypes", "channelType"));
+        assert!(refused("p_literaltype", "channelType"));
+        // A blank node where an IRI is required, in a channel and in its topics.
+        assert!(refused("p_blankreceive", "receiveFrom"));
+        assert!(refused("p_blanktopic", "topic"));
+        // An expanded description whose slashes are escaped is still read.
+        let escaped = read("p_escaped").expect("the escaped description");
+        assert_eq!(escaped[0].services.len(), 1);
+        // A document with a context that this crate does not load is passed over, even when
+        // its text names the notifications namespace.
+        assert_eq!(read("p_schemaclaim").expect("passed over"), []);
+        // Turtle is not JSON-LD, so the media type passes it over before any reader.
+        assert_eq!(read("p_plain").expect("passed over"), []);
     });
 }

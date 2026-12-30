@@ -49,7 +49,8 @@ its member names, whatever its context. An object that the crate reads is refuse
 repeats a member.
 
 The rules come from the
-[Solid Notifications Protocol](https://solidproject.org/TR/notifications-protocol), §§2 and 3.
+[Solid Notifications Protocol](https://solidproject.org/TR/notifications-protocol), §§2 and 3, of
+its version of 31 December 2022 (`notifications-protocol-20221231`).
 The documents of the channel types are separate. The type `WebSocketChannel2023` is defined by
 [the WebSocket channel document](https://solid.github.io/notifications/websocket-channel-2023),
 Editor's Draft of 27 December 2022, and the connection of [`Channel::connect`] follows it. The

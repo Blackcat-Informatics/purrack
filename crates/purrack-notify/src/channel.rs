@@ -49,7 +49,9 @@ pub struct Features {
 }
 
 /// A notification channel.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// Its `Debug` text leaves out `receive_from`, which can give access to the channel by itself.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Channel {
     /// The identifier of the channel.
     pub id: String,
@@ -65,6 +67,23 @@ pub struct Channel {
     pub sender: Option<String>,
     /// The features in force.
     pub features: Features,
+}
+
+impl core::fmt::Debug for Channel {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Channel")
+            .field("id", &self.id)
+            .field("channel_type", &self.channel_type)
+            .field("topics", &self.topics)
+            .field(
+                "receive_from",
+                &self.receive_from.as_ref().map(|_| "<redacted>"),
+            )
+            .field("send_to", &self.send_to)
+            .field("sender", &self.sender)
+            .field("features", &self.features)
+            .finish()
+    }
 }
 
 /// The channel that a client asks a subscription service for.

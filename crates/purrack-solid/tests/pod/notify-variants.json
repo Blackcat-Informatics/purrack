@@ -223,6 +223,270 @@
         ],
         "body": "<#a> <http://x/p> <http://x/o> .\n"
       }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_schemaclaim",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<p_schemaclaim.meta>; rel=\"describedby\""
+          ]
+        ],
+        "body": "schemaclaim"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_schemaclaim.meta",
+        "headers": [
+          [
+            "accept",
+            "application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/ld+json"
+          ]
+        ],
+        "body": "{\"@context\": [\"https://schema.org/\", {\"notify\": \"http://www.w3.org/ns/solid/notifications#\"}], \"@id\": \"https://pod.test/p_schemaclaim\", \"name\": \"note\", \"citation\": \"notify:subscription\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_escaped",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<p_escaped.meta>; rel=\"describedby\""
+          ]
+        ],
+        "body": "escaped"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_escaped.meta",
+        "headers": [
+          [
+            "accept",
+            "application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/ld+json"
+          ]
+        ],
+        "body": "[{\"@id\": \"https:\\/\\/pod.test\\/d\", \"http:\\/\\/www.w3.org\\/ns\\/solid\\/notifications#subscription\": [{\"@id\": \"https:\\/\\/pod.test\\/subscribe\\/socket\", \"http:\\/\\/www.w3.org\\/ns\\/solid\\/notifications#channelType\": [{\"@id\": \"http:\\/\\/www.w3.org\\/ns\\/solid\\/notifications#WebSocketChannel2023\"}]}]}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_twotypes",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<p_twotypes.meta>; rel=\"describedby\""
+          ]
+        ],
+        "body": "twotypes"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_twotypes.meta",
+        "headers": [
+          [
+            "accept",
+            "application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/ld+json"
+          ]
+        ],
+        "body": "[{\"@id\": \"https://pod.test/d\", \"http://www.w3.org/ns/solid/notifications#subscription\": [{\"@id\": \"https://pod.test/subscribe/socket\", \"http://www.w3.org/ns/solid/notifications#channelType\": [{\"@id\": \"http://www.w3.org/ns/solid/notifications#WebSocketChannel2023\"}, {\"@id\": \"http://www.w3.org/ns/solid/notifications#WebhookChannel2023\"}]}]}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_blankreceive",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<p_blankreceive.meta>; rel=\"describedby\""
+          ]
+        ],
+        "body": "blankreceive"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_blankreceive.meta",
+        "headers": [
+          [
+            "accept",
+            "application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/ld+json"
+          ]
+        ],
+        "body": "[{\"@id\": \"https://pod.test/d\", \"http://www.w3.org/ns/solid/notifications#channel\": [{\"@id\": \"https://pod.test/channels/1\", \"http://www.w3.org/ns/solid/notifications#topic\": [{\"@id\": \"https://pod.test/open\"}], \"http://www.w3.org/ns/solid/notifications#receiveFrom\": [{\"@id\": \"_:b1\"}]}]}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_blanktopic",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<p_blanktopic.meta>; rel=\"describedby\""
+          ]
+        ],
+        "body": "blanktopic"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_blanktopic.meta",
+        "headers": [
+          [
+            "accept",
+            "application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/ld+json"
+          ]
+        ],
+        "body": "[{\"@id\": \"https://pod.test/d\", \"http://www.w3.org/ns/solid/notifications#channel\": [{\"@id\": \"https://pod.test/channels/2\", \"http://www.w3.org/ns/solid/notifications#topic\": [{\"@id\": \"https://pod.test/open\"}, {\"@id\": \"_:b2\"}]}]}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_literaltype",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<p_literaltype.meta>; rel=\"describedby\""
+          ]
+        ],
+        "body": "literaltype"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_literaltype.meta",
+        "headers": [
+          [
+            "accept",
+            "application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/ld+json"
+          ]
+        ],
+        "body": "[{\"@id\": \"https://pod.test/d\", \"http://www.w3.org/ns/solid/notifications#channel\": [{\"@id\": \"https://pod.test/channels/3\", \"http://www.w3.org/ns/solid/notifications#topic\": [{\"@id\": \"https://pod.test/open\"}], \"http://www.w3.org/ns/solid/notifications#channelType\": [{\"@value\": \"WebSocketChannel2023\"}]}]}]"
+      }
     }
   ]
 }
