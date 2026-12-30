@@ -121,6 +121,11 @@ pub enum RequestError {
         /// The field as given.
         accept: String,
     },
+    /// The caller's encoder refused the checked graph. No request is built.
+    Encoding {
+        /// The encoder's reason.
+        message: String,
+    },
 }
 
 impl fmt::Display for RequestError {
@@ -149,6 +154,7 @@ impl fmt::Display for RequestError {
                     "the server accepts no graph format this crate writes: {accept:?}"
                 )
             }
+            Self::Encoding { message } => write!(f, "the encoder refused the graph: {message}"),
         }
     }
 }
@@ -162,7 +168,8 @@ impl core::error::Error for RequestError {
             | Self::ContainerPath { .. }
             | Self::PatchFormat { .. }
             | Self::Graph { .. }
-            | Self::GraphFormat { .. } => None,
+            | Self::GraphFormat { .. }
+            | Self::Encoding { .. } => None,
         }
     }
 }
@@ -187,7 +194,8 @@ impl RequestError {
             | Self::EntityTag { .. }
             | Self::ContainerPath { .. }
             | Self::PatchFormat { .. }
-            | Self::GraphFormat { .. } => None,
+            | Self::GraphFormat { .. }
+            | Self::Encoding { .. } => None,
         }
     }
 }
@@ -241,7 +249,9 @@ fn with_body(
     })
 }
 
-/// Create a resource only if none is there: `PUT` with `If-None-Match: *`.
+/// Create an opaque resource only if none is there: `PUT` with `If-None-Match: *`. The body is
+/// bytes the caller has already encoded; this operation does not check them as a graph. A graph
+/// goes through [`put_graph`].
 ///
 /// # Errors
 /// [`RequestError::MediaType`] if `content_type` is not a media type.
@@ -270,24 +280,26 @@ pub fn replace(
     with_body(Method::Put, target, headers, content_type, body)
 }
 
-/// Create or replace a graph with `PUT` in `format`. The `triples` are checked for triple terms
-/// before `body` is attached, so a refused `triples` builds no request.
+/// Create or replace a graph with `PUT` in `format`.
 ///
-/// The check covers `triples` only. The caller must pass `body` as the serialization of exactly
-/// `triples`: the crate neither parses nor compares `body`. A body that encodes a triple term,
-/// with `triples` that hold none, is sent.
+/// The triples are checked for triple terms first. Only if they pass does `encode` run, with
+/// the same `format` and triples, and its bytes become the body. A refused graph therefore
+/// reaches neither the encoder nor a request. The body and the check share one representation,
+/// so they cannot disagree.
 ///
 /// # Errors
-/// [`RequestError::Graph`] if a triple term is in the graph, [`RequestError::EntityTag`] for a
-/// weak or unquoted tag, and [`RequestError::MediaType`] for a bad media type.
+/// [`RequestError::Graph`] if a triple term is in the graph, [`RequestError::Encoding`] if
+/// `encode` refuses, [`RequestError::EntityTag`] for a weak or unquoted tag, and
+/// [`RequestError::MediaType`] for a bad media type.
 pub fn put_graph(
     target: &str,
     format: Format,
     precondition: Precondition<'_>,
     triples: &[Triple],
-    body: Vec<u8>,
+    encode: impl FnOnce(Format, &[Triple]) -> Result<Vec<u8>, String>,
 ) -> Result<WriteRequest, RequestError> {
     check_graph_for(format, triples)?;
+    let body = encode(format, triples).map_err(|message| RequestError::Encoding { message })?;
     let headers = match precondition {
         Precondition::CreateOnly => vec![("if-none-match".to_owned(), "*".to_owned())],
         Precondition::Match(etag) => {
@@ -298,18 +310,18 @@ pub fn put_graph(
     with_body(Method::Put, target, headers, format.media_type(), body)
 }
 
-/// Create a graph in a container with `POST`, so that the server names it. The `triples` are
-/// checked for triple terms before `body` is attached. As for [`put_graph`], the check covers
-/// `triples` only, and `body` must be the serialization of exactly `triples`.
+/// Create a graph in a container with `POST`, so that the server names it. The triples are
+/// checked, and `encode` runs only on the triples that pass, as for [`put_graph`].
 ///
 /// # Errors
-/// [`RequestError::ContainerPath`] if `container` does not end in a slash, and
-/// [`RequestError::Graph`] if a triple term is in the graph.
+/// [`RequestError::ContainerPath`] if `container` does not end in a slash,
+/// [`RequestError::Graph`] if a triple term is in the graph, and [`RequestError::Encoding`] if
+/// `encode` refuses.
 pub fn post_graph(
     container: &str,
     format: Format,
     triples: &[Triple],
-    body: Vec<u8>,
+    encode: impl FnOnce(Format, &[Triple]) -> Result<Vec<u8>, String>,
 ) -> Result<WriteRequest, RequestError> {
     if !container.ends_with('/') {
         return Err(RequestError::ContainerPath {
@@ -317,6 +329,7 @@ pub fn post_graph(
         });
     }
     check_graph_for(format, triples)?;
+    let body = encode(format, triples).map_err(|message| RequestError::Encoding { message })?;
     with_body(
         Method::Post,
         container,

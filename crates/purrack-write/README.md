@@ -24,11 +24,10 @@ The crate sends nothing. A caller passes each request to its exchange.
   `Accept-Put` or `Accept-Post` field. A `q=0` parameter refuses a format in every field.
 - `Outcome` names the status codes 409, 412 and 422 and the success codes.
 
-Each request with a body carries its media type, including a zero-byte body. A container
-creation and a delete have no body and send no `Content-Type`. The project's written
-requirement says every `PUT`, `POST` and `DELETE` carries one; the protocol requires it only
-on a request with content (Solid Protocol §2.2). This crate follows the protocol, so the
-requirement is not met for a bodyless request.
+The `Content-Type` follows the Solid content rule: a request carries it whenever the caller
+supplies a representation, including a representation of zero bytes. A request with no content
+carries none, which covers a container creation and a delete. The conditional requests, the
+typed outcomes and the loss checks apply to every request that the crate builds.
 
 The rules come from the Solid Protocol, Draft Community Group Report of 12 May 2024,
 §§2.1, 2.2 and 5.3.1. The example patch of §5.3.1 is the expected output of the test

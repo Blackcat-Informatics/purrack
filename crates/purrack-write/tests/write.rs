@@ -165,13 +165,25 @@ fn a_container_is_created_only_at_a_path_that_ends_in_a_slash() {
             .headers
             .contains(&("if-none-match".to_owned(), "*".to_owned()))
     );
+    assert!(
+        container
+            .headers
+            .iter()
+            .all(|(name, _)| name != "content-type"),
+        "a bodyless container creation carries no Content-Type"
+    );
 }
 
 #[test]
 fn a_delete_of_a_non_empty_container_is_a_typed_conflict_and_a_bad_media_type_is_refused() {
-    assert_eq!(
-        delete(TARGET, None).expect("a request").method,
-        Method::Delete
+    let deleted = delete(TARGET, None).expect("a request");
+    assert_eq!(deleted.method, Method::Delete);
+    assert!(
+        deleted
+            .headers
+            .iter()
+            .all(|(name, _)| name != "content-type"),
+        "a bodyless delete carries no Content-Type"
     );
     assert_eq!(Outcome::from_status(409), Outcome::Conflict);
     assert_eq!(Outcome::from_status(422), Outcome::Unprocessable);
@@ -436,7 +448,7 @@ fn an_accepted_graph_is_sent_as_recorded_and_its_response_is_mapped() {
         Format::Turtle,
         Precondition::CreateOnly,
         std::slice::from_ref(&plain),
-        body.clone(),
+        |_, _| Ok(body.clone()),
     )
     .expect("a plain graph is accepted");
     assert_eq!(exchange.send(request, 201), Outcome::Written);
@@ -459,14 +471,12 @@ fn a_graph_with_a_triple_term_is_refused_for_turtle_and_json_ld_before_any_reque
     let graph = vec![reifier_with_triple_term()];
     let profile = solid_profile().expect("the Solid pairs extend the builtin profile");
     let exchange = Recorded::default();
+    let encoded = std::cell::Cell::new(false);
     for format in [Format::Turtle, Format::JsonLd] {
-        let error = put_graph(
-            TARGET,
-            format,
-            Precondition::CreateOnly,
-            &graph,
-            b"<x>".to_vec(),
-        )
+        let error = put_graph(TARGET, format, Precondition::CreateOnly, &graph, |_, _| {
+            encoded.set(true);
+            Ok(Vec::new())
+        })
         .expect_err("a triple term cannot be written in this format");
         assert_eq!(error, RequestError::Graph { format });
         let ledger = error.loss().expect("the refusal is a loss");
@@ -485,11 +495,19 @@ fn a_graph_with_a_triple_term_is_refused_for_turtle_and_json_ld_before_any_reque
                 .contains(purrack_write::loss::code(format))
         );
         assert!(
-            post_graph(CONTAINER, format, &graph, Vec::new()).is_err(),
+            post_graph(CONTAINER, format, &graph, |_, _| {
+                encoded.set(true);
+                Ok(Vec::new())
+            })
+            .is_err(),
             "a POST is refused the same way"
         );
     }
     assert!(exchange.sent.is_empty(), "a refused graph is never sent");
+    assert!(
+        !encoded.get(),
+        "the encoder runs only on triples that pass the check"
+    );
 }
 
 #[test]
@@ -514,7 +532,7 @@ fn the_graph_format_comes_from_accept_put_and_accept_post() {
     ));
 
     let chosen = choose_graph_format("application/ld+json").expect("JSON-LD");
-    let posted = post_graph(CONTAINER, chosen, &[], Vec::new()).expect("a POST");
+    let posted = post_graph(CONTAINER, chosen, &[], |_, _| Ok(Vec::new())).expect("a POST");
     assert_eq!(posted.method.as_str(), "POST");
     assert_eq!(
         posted.headers.first(),
@@ -529,7 +547,7 @@ fn a_zero_byte_representation_still_carries_its_media_type() {
         Format::Turtle,
         Precondition::CreateOnly,
         &[],
-        Vec::new(),
+        |_, _| Ok(Vec::new()),
     )
     .expect("an empty graph");
     assert_eq!(
@@ -558,5 +576,42 @@ fn a_neighbouring_reification_without_a_triple_term_removes_its_assertion_from_t
     assert!(
         deletes.contains(&format!("<{REIFIER}> <{RDF_REIFIES}> <https://a.test/o2>.")),
         "the sent patch deletes the reification: {text}"
+    );
+}
+
+#[test]
+fn the_body_of_an_accepted_neighbour_is_the_one_the_caller_encodes_from_the_checked_triples() {
+    let neighbour = triple(iri(REIFIER), RDF_REIFIES, iri("https://a.test/o2"));
+    let mut exchange = Recorded::default();
+    // The caller's encoder: N-Triples lines for IRI-only triples, written from the same slice.
+    let request = put_graph(
+        TARGET,
+        Format::Turtle,
+        Precondition::CreateOnly,
+        std::slice::from_ref(&neighbour),
+        |format, triples| {
+            assert_eq!(
+                format,
+                Format::Turtle,
+                "the selected format reaches the encoder"
+            );
+            let mut text = String::new();
+            for triple in triples {
+                let (Term::Iri(s), Term::Iri(p), Term::Iri(o)) =
+                    (&triple.subject, &triple.predicate, &triple.object)
+                else {
+                    return Err("only IRI triples are encoded here".to_owned());
+                };
+                let line = format!("<{s}> <{p}> <{o}> .\n");
+                text.push_str(&line);
+            }
+            Ok(text.into_bytes())
+        },
+    )
+    .expect("the neighbour is accepted");
+    assert_eq!(exchange.send(request, 201), Outcome::Written);
+    assert_eq!(
+        exchange.sent[0].body.as_deref(),
+        Some(format!("<{REIFIER}> <{RDF_REIFIES}> <https://a.test/o2> .\n").as_bytes())
     );
 }
