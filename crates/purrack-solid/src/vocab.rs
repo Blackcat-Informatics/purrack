@@ -19,4 +19,6 @@ pub(crate) const SIZE: &str = "http://www.w3.org/ns/posix/stat#size";
 pub(crate) const STORAGE: &str = "http://www.w3.org/ns/pim/space#storage";
 /// The class of a storage.
 pub(crate) const STORAGE_CLASS: &str = "http://www.w3.org/ns/pim/space#Storage";
+/// The relation from a storage to the description of its notifications.
+pub(crate) const STORAGE_DESCRIPTION: &str = "http://www.w3.org/ns/solid/terms#storageDescription";
 pub(crate) const TYPE_REGISTRATION: &str = "http://www.w3.org/ns/solid/terms#TypeRegistration";

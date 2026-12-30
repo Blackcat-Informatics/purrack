@@ -115,6 +115,23 @@ pub enum ReadError {
         /// The URL of the document.
         url: String,
     },
+    /// A notification description or a response to a subscription does not parse. The text
+    /// of the error leaves out the cause, which can quote the document, and
+    /// [`source`](core::error::Error::source) gives it.
+    Notification {
+        /// The URL of the document, or of the service that a request was sent to.
+        url: String,
+        /// The fault that the reader found.
+        error: Box<purrack_notify::DecodeError>,
+    },
+    /// The response is not `application/ld+json`, which a notification description and a
+    /// subscription response must be.
+    NotJsonLd {
+        /// The URL that answered.
+        url: String,
+        /// The field `Content-Type` as it was written, if there is one.
+        media_type: Option<String>,
+    },
 }
 
 impl fmt::Display for ReadError {
@@ -182,6 +199,20 @@ impl fmt::Display for ReadError {
                     "<{url}> is in Access Control Policy, and the walk reads only WAC"
                 )
             }
+            Self::Notification { url, .. } => {
+                write!(f, "<{url}> is no valid notification document")
+            }
+            Self::NotJsonLd {
+                url,
+                media_type: Some(media_type),
+            } => write!(
+                f,
+                "<{url}> has the media type {media_type:?}, not application/ld+json"
+            ),
+            Self::NotJsonLd {
+                url,
+                media_type: None,
+            } => write!(f, "<{url}> has no media type, not application/ld+json"),
             Self::WalkLimit { url, limit } => {
                 write!(f, "no storage of <{url}> within {limit} requests")
             }
@@ -196,6 +227,7 @@ impl core::error::Error for ReadError {
             Self::Link { error, .. } => Some(error),
             Self::LinkField { error, .. } => Some(error),
             Self::Access { error, .. } => Some(error.as_ref()),
+            Self::Notification { error, .. } => Some(error.as_ref()),
             _ => None,
         }
     }

@@ -79,6 +79,7 @@ version = "0.1.0"
 dependencies = [
  "purrack-acl",
  "purrack-exchange",
+ "purrack-notify",
  "purrack-testkit",
  "purrdf-iri",
  "purrdf-rdf",

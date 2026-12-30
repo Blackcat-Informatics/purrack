@@ -1,0 +1,47 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/plain",
+        "headers": [["accept", "*/*"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Link", "<plain.notify>; rel=\"describedby\""]],
+        "body": "plain"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/plain.notify",
+        "headers": [["accept", "application/ld+json"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Content-Type", "text/turtle"]],
+        "body": "<> <https://pod.test/p> <https://pod.test/o> .\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "https://pod.test/subscribe/hook",
+        "headers": [
+          ["accept", "application/ld+json"],
+          ["content-type", "application/ld+json"]
+        ],
+        "body": "{\"@context\":[\"https://www.w3.org/ns/solid/notifications-context/v1\"],\"type\":\"WebSocketChannel2023\",\"topic\":[\"https://pod.test/cat/notes/a\"]}"
+      },
+      "response": {
+        "status": 422,
+        "headers": []
+      }
+    }
+  ]
+}
