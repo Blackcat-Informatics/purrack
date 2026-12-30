@@ -7,7 +7,33 @@
     {
       "request": {
         "method": "GET",
-        "target": "https://User:PassWord@p.test/x",
+        "target": "https://p.test/y",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 302,
+        "headers": [
+          [
+            "Set-Cookie",
+            "id=cookie-value"
+          ],
+          [
+            "Location",
+            "/login?code=token-value"
+          ]
+        ],
+        "body": "body-text"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://p.test/link",
         "headers": [
           [
             "accept",
@@ -17,30 +43,13 @@
       },
       "response": {
         "status": 200,
-        "headers": [],
-        "body": ""
-      }
-    },
-    {
-      "request": {
-        "method": "GET",
-        "target": "https://User:PassWord@p.test/y",
         "headers": [
           [
-            "accept",
-            "*/*"
-          ]
-        ]
-      },
-      "response": {
-        "status": 403,
-        "headers": [
-          [
-            "Set-Cookie",
-            "id=cookie-value"
+            "Link",
+            "<https://User:PassWord@p.test/a%zz>; rel=\"acl\""
           ]
         ],
-        "body": "body-text"
+        "body": ""
       }
     }
   ]

@@ -10,14 +10,14 @@ use purrdf_rdf::{RdfDataset, classify, parse_dataset};
 use purrdf_sparql_eval::{HttpResponse, HttpStatus};
 
 use crate::access::{WacAllow, wac_allow};
-use crate::client::{canonical, without_password};
+use crate::client::{canonical, without_userinfo};
 use crate::error::ReadError;
 use crate::vocab;
 
 /// The response for one resource, with its body as it came.
 ///
-/// [`Debug`](fmt::Debug) leaves out the password of the URL, the values of the header
-/// fields and the bytes of the body, which can be private.
+/// [`Debug`](fmt::Debug) leaves out the values of the header fields and the bytes of the
+/// body, which can be private.
 #[derive(Clone)]
 pub struct Resource {
     url: Iri,
@@ -31,7 +31,7 @@ impl fmt::Debug for Resource {
         let headers = self.response.headers.iter();
         let names: Vec<&str> = headers.map(|(name, _)| name.as_str()).collect();
         f.debug_struct("Resource")
-            .field("url", &without_password(self.url()))
+            .field("url", &self.url())
             .field("status", &self.status())
             .field("header_names", &names)
             .field("body_length", &self.body().len())
@@ -119,7 +119,7 @@ impl Resource {
             .map(|link| match self.url.resolve(link.target()) {
                 Ok(url) => Ok(url.into_text()),
                 Err(error) => Err(ReadError::Link {
-                    target: link.target().to_owned(),
+                    target: without_userinfo(link.target()),
                     error,
                 }),
             })
@@ -169,13 +169,13 @@ impl Resource {
         let media_type = self.media_type();
         let Some(media_type) = media_type.filter(|name| classify(name).is_ok()) else {
             return Err(ReadError::NotRdf {
-                url: without_password(self.url()),
+                url: self.url().to_owned(),
                 media_type: media_type.map(str::to_owned),
             });
         };
         parse_dataset(self.body(), media_type, Some(self.url())).map_err(|diagnostic| {
             ReadError::Document {
-                url: without_password(self.url()),
+                url: self.url().to_owned(),
                 media_type: media_type.to_owned(),
                 diagnostic: Box::new(diagnostic),
             }

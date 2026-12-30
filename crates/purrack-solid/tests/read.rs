@@ -84,32 +84,39 @@ fn a_webid_in_another_spelling_finds_its_subject() {
 }
 
 #[test]
-fn userinfo_keeps_its_case_in_the_request() {
-    with(include_str!("pod/userinfo.json"), |client| {
-        assert!(client.get("https://User:PassWord@P.test/y").is_err());
-        let resource = client
-            .get("https://User:PassWord@P.test/x")
-            .expect("a resource");
-        assert_eq!(resource.url(), "https://User:PassWord@p.test/x");
+fn a_url_with_userinfo_is_refused_before_a_request_and_not_repeated() {
+    with(r#"{"exchanges": []}"#, |client| {
+        for url in [
+            "https://User:PassWord@p.test/y",
+            "https://PassWord@p.test/y",
+            "ftp://User:PassWord@p.test/y",
+            // These are no valid URLs, so where the userinfo ends is not certain.
+            "https://User:Pass/PassWord@p.test/y",
+            "https:/User:PassWord@p.test/y",
+            "User:PassWord@p.test/y",
+        ] {
+            let error = client.get(url).expect_err("a refusal");
+            assert!(matches!(error, ReadError::Url { .. }), "{url}");
+            let text = format!("{error} {error:?}");
+            assert!(text.contains("***@p.test/y"), "{text}");
+            assert!(!text.contains("Pass"), "{text}");
+        }
     });
 }
 
 #[test]
-fn an_error_shows_no_password_header_value_or_body() {
-    with(include_str!("pod/userinfo.json"), |client| {
-        client
-            .get("https://User:PassWord@p.test/x")
-            .expect("a resource");
-        for url in [
-            "https://User:PassWord@p.test/y",
-            "ftp://User:PassWord@p.test/y",
-        ] {
-            let error = client.get(url).expect_err("a refusal");
-            let text = format!("{error} {error:?}");
-            assert!(text.contains("User:***@p.test/y"), "{text}");
-            for private in ["PassWord", "cookie-value", "body-text"] {
-                assert!(!text.contains(private), "{text}");
-            }
+fn an_error_shows_no_private_part_of_a_response() {
+    with(include_str!("pod/private.json"), |client| {
+        // The refusal has a cookie, a token in its location and a body.
+        let refused = client.get("https://p.test/y").expect_err("a refusal");
+        // The target of a link does not resolve and has userinfo.
+        let resource = client.get("https://p.test/link").expect("a resource");
+        let link = resource.related("acl").expect_err("a bad target");
+        assert!(matches!(link, ReadError::Link { .. }));
+        let text = format!("{refused} {refused:?} {link} {link:?}");
+        assert!(text.contains("/login"), "{text}");
+        for private in ["cookie-value", "token-value", "body-text", "PassWord"] {
+            assert!(!text.contains(private), "{private}: {text}");
         }
     });
 }

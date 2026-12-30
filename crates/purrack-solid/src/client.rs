@@ -109,7 +109,7 @@ impl<E: HttpExchange> Client<E> {
                 .link_faults()
                 .first()
                 .map(|error| ReadError::LinkField {
-                    url: without_password(resource.url()),
+                    url: resource.url().to_owned(),
                     error: *error,
                 });
             if let Some(error) = success(resource).err().or(link_fault) {
@@ -120,7 +120,7 @@ impl<E: HttpExchange> Client<E> {
             };
             if requests == MAX_WALK_REQUESTS {
                 return Err(ReadError::WalkLimit {
-                    url: without_password(&start),
+                    url: start,
                     limit: MAX_WALK_REQUESTS,
                 });
             }
@@ -139,9 +139,7 @@ impl<E: HttpExchange> Client<E> {
         let resource = self.get_rdf(url)?;
         let url = without_query(resource.iri());
         if !url.ends_with('/') {
-            return Err(ReadError::NotContainer {
-                url: without_password(&url),
-            });
+            return Err(ReadError::NotContainer { url });
         }
         Ok(Container::read(&*resource.dataset()?, resource.url()))
     }
@@ -173,10 +171,10 @@ impl<E: HttpExchange> Client<E> {
                 Ok(Resource::new(answered, response))
             }
             Ok(_) => Err(ReadError::NoResponse {
-                url: without_password(target),
+                url: target.to_owned(),
             }),
             Err(failure) => Err(ReadError::Exchange {
-                url: without_password(target),
+                url: target.to_owned(),
                 failure,
             }),
         }
@@ -192,7 +190,7 @@ fn success(resource: Resource) -> Result<Resource, ReadError> {
 
 fn http_url(url: &str) -> Result<Iri, ReadError> {
     let not_http = || ReadError::Url {
-        url: without_password(url),
+        url: without_userinfo(url),
     };
     let text = canonical(url).ok_or_else(not_http)?;
     // The canonical text is built from a parsed URL, so the parser refuses it
@@ -203,7 +201,7 @@ fn http_url(url: &str) -> Result<Iri, ReadError> {
 /// The spelling of an HTTP URL that the client sends and compares: a lower-case
 /// scheme and host, no default port, escaped dots read as dots, dot segments
 /// removed, a root path for an origin, and no fragment. `None` if the text is
-/// not an absolute URL of HTTP or HTTPS.
+/// not an absolute URL of HTTP or HTTPS, or has userinfo.
 pub(crate) fn canonical(url: &str) -> Option<String> {
     let iri = parse_uri(url).ok()?;
     let scheme = iri.scheme()?.to_ascii_lowercase();
@@ -211,12 +209,11 @@ pub(crate) fn canonical(url: &str) -> Option<String> {
         return None;
     }
     let authority = iri.authority()?;
-    // Only the host is case-insensitive; the userinfo is kept as written.
-    let (userinfo, host) = match authority.rsplit_once('@') {
-        Some((user, host)) => (format!("{user}@"), host),
-        None => (String::new(), authority),
-    };
-    let host = host.to_ascii_lowercase();
+    // RFC 9110 section 4.2.4 forbids a sender to write userinfo in an HTTP URL.
+    if authority.contains('@') {
+        return None;
+    }
+    let host = authority.to_ascii_lowercase();
     let default_port = if scheme == "https" { ":443" } else { ":80" };
     let host = host.strip_suffix(default_port).unwrap_or(&host);
     if host.is_empty() {
@@ -227,7 +224,7 @@ pub(crate) fn canonical(url: &str) -> Option<String> {
         .query()
         .map_or_else(String::new, |query| format!("?{query}"));
     Some(format!(
-        "{scheme}://{userinfo}{host}{}{query}",
+        "{scheme}://{host}{}{query}",
         remove_dot_segments(&path)
     ))
 }
@@ -256,17 +253,14 @@ fn remove_dot_segments(path: &str) -> String {
     format!("/{}", kept.join("/"))
 }
 
-/// The URL for an error text: the password of its userinfo is replaced by `***`. The text
-/// can be one that is no valid URL.
-pub(crate) fn without_password(url: &str) -> String {
-    let hidden = url.split_once("//").and_then(|(scheme, rest)| {
-        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-        let (authority, path) = rest.split_at(end);
-        let (userinfo, host) = authority.rsplit_once('@')?;
-        let (user, _) = userinfo.split_once(':')?;
-        Some(format!("{scheme}//{user}:***@{host}{path}"))
+/// `text` for an error, with `***` in place of what can be userinfo. The text can be one that
+/// is no valid URL, so everything from the first colon to the last `@` is hidden.
+pub(crate) fn without_userinfo(text: &str) -> String {
+    let hidden = text.rsplit_once('@').map(|(before, after)| {
+        let kept = before.split_once(':').map_or("", |(first, _)| first);
+        format!("{kept}:***@{after}")
     });
-    hidden.unwrap_or_else(|| url.to_owned())
+    hidden.unwrap_or_else(|| text.to_owned())
 }
 
 fn without_fragment(url: &Iri) -> &str {

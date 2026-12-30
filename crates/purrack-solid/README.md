@@ -36,7 +36,7 @@ assert_eq!(names, ["https://pod.test/cat/notes/", "https://pod.test/cat/photo"])
 
 | Subject | Rule |
 | --- | --- |
-| Requests | `GET` only. The client adds no credentials, and it sends userinfo in a URL as written. An error shows `***` in place of a password. A profile, a listing and a type index ask for Turtle or JSON-LD. The host enforces the time limit and bounds the size of a body |
+| Requests | `GET` only. The client adds no credentials, and it refuses a URL with userinfo, which RFC 9110 does not allow in a request. A profile, a listing and a type index ask for Turtle or JSON-LD. The host enforces the time limit and bounds the size of a body |
 | Redirects | The client follows none. A host that follows one reports the URL that answered, and relative references resolve against that URL. A redirect that the host returns is a `ReadError::Status`, which keeps the response with its header fields. A redirect that the host hides as opaque gives `ReadError::NoResponse`, since its status and location are unknown |
 | Media types | `Client::get` gives the bytes of any resource. Where RDF is needed, another media type is an error that names it. A JSON-LD document must carry its context inline, since no remote context is loaded. Relative references resolve against the URL that answered, with its query, as RFC 3986 requires. A listing names its container with or without the query |
 | Storage | `Resource::is_storage` reads the `Link` field of one response. A link with an anchor counts only if the anchor is the URL that answered. `Client::storage_of` walks up the path, with at most `MAX_WALK_REQUESTS` requests, and then gives `ReadError::WalkLimit`. The walk starts at the URL that answered, which can be on another origin after a redirect. `Profile::storages` holds what a profile claims |
@@ -46,6 +46,6 @@ assert_eq!(names, ["https://pod.test/cat/notes/", "https://pod.test/cat/photo"])
 | Auxiliary resources | `Resource::related` finds them by their link relation. No URL is derived from the name of a resource |
 | `WAC-Allow` | An unknown permission group or access mode is passed over, and a malformed line is ignored, as section 6.1 of [Web Access Control](https://solidproject.org/TR/2024/wac-20240512) requires |
 | Type indexes | A registration has the type `solid:TypeRegistration` and gives resources or containers for its classes, by [Type Indexes](https://solid.github.io/type-indexes/) 1.0.0 |
-| URLs | A URL is absolute, with the scheme `http` or `https`. The client sends a request in one spelling: lower-case scheme and host, no default port, userinfo kept as written, dot segments removed, a root path for an origin, and no fragment. It compares a WebID and the URLs of a listing in the same spelling, with their fragments kept. Only ASCII characters are accepted |
+| URLs | A URL is absolute, with the scheme `http` or `https`. The client sends a request in one spelling: lower-case scheme and host, no default port, dot segments removed, a root path for an origin, and no fragment. It compares a WebID and the URLs of a listing in the same spelling, with their fragments kept. Only ASCII characters are accepted |
 
 The client does not log in, write, or read access rules.

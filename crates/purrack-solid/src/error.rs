@@ -8,16 +8,21 @@ use purrdf_iri::IriError;
 use purrdf_rdf::RdfDiagnostic;
 use purrdf_sparql_eval::HttpFailure;
 
-use crate::client::without_password;
+use crate::client::without_userinfo;
 use crate::resource::Resource;
 
-/// Why a pod could not be read. A URL in an error has `***` in place of a password.
+/// Why a pod could not be read.
+///
+/// The text of an error does not repeat userinfo of a URL, header values other than a
+/// media type and the path of a location, or the bytes of a body. The diagnostic of a
+/// parser is an exception: it can quote the document.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ReadError {
-    /// The text is no absolute URL of HTTP or HTTPS.
+    /// The text is no absolute URL of HTTP or HTTPS, or it has userinfo, which RFC 9110
+    /// does not allow in a request.
     Url {
-        /// The text as it was given.
+        /// The text as it was given, with `***` in place of what can be userinfo.
         url: String,
     },
     /// The host gave no outcome for the request. `failure` says why.
@@ -63,7 +68,7 @@ pub enum ReadError {
     },
     /// The target of a link does not resolve against the URL of its response.
     Link {
-        /// The target as it was written.
+        /// The target as it was written, with `***` in place of what can be userinfo.
         target: String,
         /// The fault in it.
         error: IriError,
@@ -85,7 +90,7 @@ pub enum ReadError {
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Url { url } => write!(f, "{url:?} is no absolute HTTP URL"),
+            Self::Url { url } => write!(f, "{url:?} is no absolute HTTP URL without userinfo"),
             Self::Exchange { url, failure } => {
                 write!(f, "the host gave no outcome for <{url}>: {failure:?}")
             }
@@ -93,11 +98,12 @@ impl fmt::Display for ReadError {
                 write!(f, "the host gave no status and header fields for <{url}>")
             }
             Self::Status(response) => {
-                let url = without_password(response.url());
-                write!(f, "<{url}> answered {}", response.status())?;
+                write!(f, "<{}> answered {}", response.url(), response.status())?;
                 match response.header("location") {
                     Some(location) => {
-                        write!(f, " with the location {:?}", without_password(location))
+                        // A query can hold a token.
+                        let path = location.split(['?', '#']).next().unwrap_or_default();
+                        write!(f, " with the location {:?}", without_userinfo(path))
                     }
                     None => Ok(()),
                 }
