@@ -32,8 +32,8 @@ but not described, and matchers with a property that the crate does not know. Wh
 list has an entry, the server can decide differently.
 
 The rules come from [WAC](https://solidproject.org/TR/wac), §§3 to 5 and 7, and
-[ACP](https://solidproject.org/TR/acp), §§4, 6 and 7.2. The pseudocode of ACP §6.4.2
-settles the case of a policy with `acp:allOf` and no `acp:anyOf`: it is satisfied if all of
+[ACP](https://solidproject.org/TR/acp), §§4, 6 and 7.2. The comments in the pseudocode of
+ACP §6.4.2 and the first example of §4.3.1 settle the case of a policy with `acp:allOf` and no `acp:anyOf`: it is satisfied if all of
 its `acp:allOf` matchers are.
 
 The tests use synthetic documents. No test contacts a server.

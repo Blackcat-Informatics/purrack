@@ -278,6 +278,9 @@ impl Effective {
     /// Finds the document by a walk from the resource up to `root`, the URL of the
     /// root container of the storage.
     ///
+    /// The walk ignores the query and the fragment of `resource`, so the document of the
+    /// path controls every query on it.
+    ///
     /// `fetch` receives the URL of a resource or container, not of its document. It
     /// reads the `acl` link of that URL and returns the document, or `None` only if
     /// the server answered 404 for it. Every other failure is an error, because a

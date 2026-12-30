@@ -92,12 +92,13 @@ impl Graph {
         })
     }
 
-    /// Writes the statements as Turtle with absolute IRIs.
+    /// Writes the statements as Turtle with absolute IRIs. Callers of the crate write through
+    /// a document type, so the check of a WAC root document cannot be skipped by accident.
     ///
     /// # Errors
     ///
     /// [`Error::Write`] if a term is not valid in RDF.
-    pub fn to_turtle(&self) -> Result<Vec<u8>, Error> {
+    pub(crate) fn to_turtle(&self) -> Result<Vec<u8>, Error> {
         flat_dataset_from_quads(&self.quads)
             .and_then(|dataset| serialize_dataset(&*dataset, TURTLE, SerializeGraph::DefaultGraph))
             .map_err(|cause| Error::Write(Box::new(cause)))
