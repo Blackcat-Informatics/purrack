@@ -1,0 +1,59 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/notes/a",
+        "headers": [["accept", "*/*"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Link", "<a.acl>; rel=\"acl\""]],
+        "body": "a note"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/notes/a.acl",
+        "headers": [["accept", "text/turtle"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Content-Type", "text/turtle; charset=utf-8"]],
+        "body": "@prefix acl: <http://www.w3.org/ns/auth/acl#> .\n<#owner> a acl:Authorization ; acl:agent <https://alice.test/card#me> ; acl:accessTo <a> ; acl:mode acl:Read, acl:Write, acl:Control .\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/acp/photo",
+        "headers": [["accept", "*/*"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Link", "<photo.acr>; rel=\"acl\""]],
+        "body": "a photo"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/acp/photo.acr",
+        "headers": [["accept", "text/turtle"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          ["Content-Type", "text/turtle"],
+          ["Link", "<http://www.w3.org/ns/solid/acp#AccessControlResource>; rel=\"type\""]
+        ],
+        "body": "@prefix acp: <http://www.w3.org/ns/solid/acp#> .\n<> a acp:AccessControlResource ; acp:resource <photo> .\n"
+      }
+    }
+  ]
+}

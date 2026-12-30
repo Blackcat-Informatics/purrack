@@ -1,0 +1,55 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/inner/x",
+        "headers": [["accept", "*/*"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Link", "<x.acl>; rel=\"acl\""]],
+        "body": "x"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/inner/x.acl",
+        "headers": [["accept", "text/turtle"]]
+      },
+      "response": {
+        "status": 404,
+        "headers": []
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/inner/",
+        "headers": [["accept", "*/*"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Link", "<.acl>; rel=\"acl\""]],
+        "body": "inner"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/inner/.acl",
+        "headers": [["accept", "text/turtle"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Content-Type", "text/turtle"]],
+        "body": "@prefix acl: <http://www.w3.org/ns/auth/acl#> .\n<#owner> a acl:Authorization ; acl:agent <https://alice.test/card#me> ; acl:default <./> ; acl:mode acl:Read .\n"
+      }
+    }
+  ]
+}
