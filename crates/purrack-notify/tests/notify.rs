@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
-//! Notification messages and subscription refusals, from synthetic recorded JSON-LD.
+//! Notification messages and subscription refusals, from synthetic JSON-LD.
 
 use purrack_notify::{
     CONTEXT, DecodeError, Features, Kind, Refusal, SubscriptionRequest, check_subscription, decode,
@@ -176,6 +176,16 @@ fn a_profile_must_name_the_context_among_its_uris() {
         check("application/ld+json; profile=\"https://pod.test/a https://pod.test/b\"")
             .expect_err("no known profile in the list");
     assert_eq!(mixed_unknown.status(), 415);
+    // A backslash escapes a quote, so it neither ends the string nor hides what follows.
+    let hidden = check(r#"application/ld+json; note="\""; profile="https://pod.test/bad""#);
+    assert_eq!(hidden.expect_err("a bad profile").status(), 415);
+    assert!(check(r#"application/ld+json; note="a\"; profile=b""#).is_ok());
+    let escaped = CONTEXT.replace('/', r"\/");
+    assert!(check(&format!("application/ld+json; profile=\"{escaped}\"")).is_ok());
+    let open = check(&format!("application/ld+json; profile=\"{CONTEXT}"));
+    assert_eq!(open.expect_err("an open string").status(), 415);
+    let twice = format!("application/ld+json; profile=\"{CONTEXT}\"; profile=other");
+    assert_eq!(check(&twice).expect_err("a second profile").status(), 415);
     // A quoted semicolon does not start a new parameter, and other parameters are ignored.
     assert_eq!(check("application/ld+json; note=\"x; profile=y\""), Ok(()));
 }
@@ -235,12 +245,12 @@ fn a_subscription_for_one_topic_returns_the_channel_that_was_requested() {
         },
     };
     let body = request.to_json().expect("a request with a topic");
-    assert_eq!(
-        body,
-        format!(
-            r#"{{"@context":["{CONTEXT}"],"type":"{CHANNEL}","topic":["https://pod.test/cat/notes/a"],"rate":"PT1M"}}"#
-        )
+    let expected = format!(
+        r#"{{"@context": ["{CONTEXT}"], "type": "{CHANNEL}", "rate": "PT1M",
+          "topic": ["https://pod.test/cat/notes/a"]}}"#
     );
+    let read = |text: &str| purrdf_lex::json::read(text).expect("JSON");
+    assert_eq!(read(&body), read(&expected));
 
     let response = |topic: &str, kind: &str| {
         format!(
@@ -327,4 +337,77 @@ fn a_body_with_an_unknown_context_or_without_a_topic_is_refused_with_422() {
         }
     );
     refusal("not json");
+}
+
+#[test]
+fn every_kind_and_every_target_is_read() {
+    for (name, expected) in [("Create", Kind::Create), ("Delete", Kind::Delete)] {
+        let text = UPDATE.replace("\"Update\"", &format!("[\"{name}\", \"{name}\"]"));
+        assert_eq!(decode(&text).map(|event| event.kind), Ok(expected));
+    }
+    let single = "\"https://pod.test/cat/notes/\"";
+    let several = ADD.replace(single, r#"["https://pod.test/x/", "https://pod.test/y/"]"#);
+    let targets = decode(&several).expect("two targets").targets;
+    assert_eq!(targets, ["https://pod.test/x/", "https://pod.test/y/"]);
+    assert_eq!(
+        decode(&ADD.replace(single, "7")),
+        Err(DecodeError::NotText { field: "target" })
+    );
+    let null = decode(&ADD.replace(single, "null")).expect("null is an absent member");
+    assert_eq!(null.targets, [] as [String; 0]);
+}
+
+#[test]
+fn a_repeated_member_is_refused_at_every_level() {
+    let repeated = |field: &str| DecodeError::Repeated {
+        field: field.to_owned(),
+    };
+    let object = "\"object\": \"https://pod.test/cat/notes/a\",";
+    let message = UPDATE.replace(object, &format!("{object} {object}"));
+    assert_eq!(decode(&message), Err(repeated("object")));
+
+    let topic = "\"topic\": \"https://pod.test/cat/notes/a\",";
+    let description = DESCRIPTION.replace(topic, &format!("{topic} {topic}"));
+    assert_eq!(read_description(&description), Err(repeated("topic")));
+
+    let context = format!("\"@context\": \"{CONTEXT}\",");
+    let foreign = format!("{context} \"@context\": \"https://pod.test/context\",");
+    let request = body(CHANNEL).replace(&context, &foreign);
+    let refusal = check_subscription("application/ld+json", &request, &[CHANNEL]);
+    assert_eq!(
+        refusal,
+        Err(Refusal::UnprocessableBody {
+            cause: repeated("@context")
+        })
+    );
+}
+
+#[test]
+fn a_description_with_an_incomplete_record_is_refused() {
+    for (member, renamed, field) in [
+        ("\"id\": \"https://pod.test/cat/notes/a.meta\"", "id", "id"),
+        (
+            "\"channelType\": \"WebhookChannel2023\"",
+            "channelType",
+            "channelType",
+        ),
+        (
+            "\"topic\": \"https://pod.test/cat/notes/a\"",
+            "topic",
+            "topic",
+        ),
+    ] {
+        assert_eq!(DESCRIPTION.matches(member).count(), 1, "{member}");
+        let without = member.replacen(renamed, "other", 1);
+        assert_eq!(
+            read_description(&DESCRIPTION.replace(member, &without)),
+            Err(DecodeError::Missing { field })
+        );
+    }
+    // JSON-LD treats an array of one value as that value.
+    let list = DESCRIPTION.replace(
+        "\"type\": \"WebSocketChannel2023\"",
+        "\"type\": [\"WebSocketChannel2023\"]",
+    );
+    assert_eq!(read_description(&list), read_description(DESCRIPTION));
 }

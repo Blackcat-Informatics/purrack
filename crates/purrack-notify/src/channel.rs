@@ -5,7 +5,9 @@
 
 use purrdf_lex::json::{self, Object, Value};
 
-use crate::{CONTEXT, DecodeError, at_least_one, optional, parse, required, texts, values};
+use crate::{
+    CONTEXT, DecodeError, at_least_one, optional, parse, refuse_repeats, required, texts, values,
+};
 
 /// What a description resource says about the notifications for a resource or a storage.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,6 +175,7 @@ fn in_context(text: &str) -> Result<Value, DecodeError> {
 }
 
 fn service(value: &Value) -> Result<Service, DecodeError> {
+    refuse_repeats(value)?;
     Ok(Service {
         id: required(value, "id")?.to_owned(),
         channel_type: required(value, "channelType")?.to_owned(),
@@ -181,6 +184,7 @@ fn service(value: &Value) -> Result<Service, DecodeError> {
 }
 
 fn channel(value: &Value) -> Result<Channel, DecodeError> {
+    refuse_repeats(value)?;
     Ok(Channel {
         id: required(value, "id")?.to_owned(),
         channel_type: required(value, "type")?.to_owned(),

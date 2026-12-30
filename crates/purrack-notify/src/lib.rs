@@ -67,7 +67,13 @@ pub enum DecodeError {
         /// The member name.
         field: &'static str,
     },
-    /// A member is present but is not a string.
+    /// An object has two members with one name, so its meaning is not certain.
+    Repeated {
+        /// The member name.
+        field: String,
+    },
+    /// A member is present but is not one string, or not a list of strings if it can hold
+    /// several.
     NotText {
         /// The member name.
         field: &'static str,
@@ -91,6 +97,7 @@ impl fmt::Display for DecodeError {
         match self {
             Self::NotJson { message } => write!(f, "the document is not JSON: {message}"),
             Self::Missing { field } => write!(f, "the document has no {field:?} member"),
+            Self::Repeated { field } => write!(f, "the document repeats the {field:?} member"),
             Self::NotText { field } => write!(f, "the {field:?} member is not a string"),
             Self::UnknownKind { kind } => write!(f, "the message type {kind:?} is not known"),
             Self::UnknownContext => write!(f, "the document does not use the context {CONTEXT}"),
@@ -106,17 +113,19 @@ impl core::error::Error for DecodeError {}
 /// Decode one notification message from its JSON-LD text.
 ///
 /// `id`, `type`, `object` and `published` are required. `state` and `target` are read when
-/// present. A message can state several types. Exactly one of them must be a [`Kind`], and
-/// the others are ignored.
+/// present. A message can state several types. They must name exactly one [`Kind`], and other
+/// types are ignored. The identifiers and the time are kept as the message writes them, and
+/// their form is not checked.
 ///
 /// # Errors
-/// [`DecodeError`] when the text is not JSON, a required member is absent, a member is not a
-/// string, or the types do not name exactly one kind.
+/// [`DecodeError`] when the text is not JSON, a required member is absent or repeated, a
+/// member is not a string, or the types do not name exactly one kind.
 pub fn decode(text: &str) -> Result<Event, DecodeError> {
     let message = parse(text)?;
     let types = at_least_one(&message, "type")?;
     let mut kinds = types.iter().filter_map(|name| kind(name));
-    let (Some(kind), None) = (kinds.next(), kinds.next()) else {
+    let first = kinds.clone().next();
+    let (Some(kind), true) = (kinds.next(), kinds.all(|other| Some(other) == first)) else {
         return Err(DecodeError::UnknownKind {
             kind: types.join(", "),
         });
@@ -143,30 +152,44 @@ fn kind(name: &str) -> Option<Kind> {
 }
 
 fn parse(text: &str) -> Result<Value, DecodeError> {
-    json::read(text).map_err(|error| DecodeError::NotJson {
+    let document = json::read(text).map_err(|error| DecodeError::NotJson {
         message: error.to_string(),
-    })
+    })?;
+    refuse_repeats(&document)?;
+    Ok(document)
 }
 
-fn required<'v>(document: &'v Value, field: &'static str) -> Result<&'v str, DecodeError> {
-    let value = document.get(field).ok_or(DecodeError::Missing { field })?;
-    value.as_str().ok_or(DecodeError::NotText { field })
-}
-
-fn optional(document: &Value, field: &'static str) -> Result<Option<String>, DecodeError> {
-    match document.get(field) {
-        None => Ok(None),
-        Some(value) => value
-            .as_str()
-            .map(|text| Some(text.to_owned()))
-            .ok_or(DecodeError::NotText { field }),
+/// The reader keeps repeated names, and a lookup finds only the first.
+fn refuse_repeats(value: &Value) -> Result<(), DecodeError> {
+    match value.as_object().and_then(json::Object::first_duplicate) {
+        Some(field) => Err(DecodeError::Repeated {
+            field: field.to_owned(),
+        }),
+        None => Ok(()),
     }
 }
 
-/// The values of a member that holds one value or an array, which JSON-LD treats alike.
+fn required<'v>(document: &'v Value, field: &'static str) -> Result<&'v str, DecodeError> {
+    match values(document, field) {
+        [] => Err(DecodeError::Missing { field }),
+        [value] => value.as_str().ok_or(DecodeError::NotText { field }),
+        _ => Err(DecodeError::NotText { field }),
+    }
+}
+
+fn optional(document: &Value, field: &'static str) -> Result<Option<String>, DecodeError> {
+    match required(document, field) {
+        Ok(text) => Ok(Some(text.to_owned())),
+        Err(DecodeError::Missing { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The values of a member. JSON-LD treats one value and an array of that value alike, and
+/// treats `null` as an absent member.
 fn values<'v>(document: &'v Value, field: &str) -> &'v [Value] {
     match document.get(field) {
-        None => &[],
+        None | Some(Value::Null) => &[],
         Some(Value::Array(items)) => items,
         Some(value) => core::slice::from_ref(value),
     }
@@ -192,7 +215,8 @@ fn at_least_one(document: &Value, field: &'static str) -> Result<Vec<String>, De
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Refusal {
-    /// 415: the request is not `application/ld+json`.
+    /// 415: the request is not `application/ld+json`, or its `Content-Type` has a quoted
+    /// string that does not end.
     UnsupportedMediaType {
         /// The media type as given, without its parameters.
         media_type: String,
@@ -237,30 +261,29 @@ impl Refusal {
 /// [`Refusal::UnsupportedProfile`] for a `profile` list without [`CONTEXT`],
 /// [`Refusal::UnprocessableBody`] for a body that is not JSON, has another context, or lacks
 /// a type or a topic, and [`Refusal::UnsupportedChannel`] for a channel type not in `offered`.
-/// Other parameters are ignored.
+/// Each `profile` must list the context if the parameter is repeated. Other parameters are
+/// ignored.
+///
+/// A member that the result has no field for, such as a feature of one channel type, is not
+/// reported. A server that supports such features reads them from the body itself.
 pub fn check_subscription(
     content_type: &str,
     body: &str,
     offered: &[&str],
 ) -> Result<SubscriptionRequest, Refusal> {
-    let mut parts = split_outside_quotes(content_type, ';').into_iter();
+    let refuse_media_type = |media_type: &str| Refusal::UnsupportedMediaType {
+        media_type: media_type.to_owned(),
+    };
+    let parts = header_parts(content_type).ok_or_else(|| refuse_media_type(content_type))?;
+    let mut parts = parts.iter().map(|part| part.trim());
     let media_type = parts.next().unwrap_or_default();
     if !media_type.eq_ignore_ascii_case(JSON_LD) {
-        return Err(Refusal::UnsupportedMediaType {
-            media_type: media_type.to_owned(),
-        });
+        return Err(refuse_media_type(media_type));
     }
-    for part in parts {
-        let Some((name, value)) = part.split_once('=') else {
-            continue;
-        };
-        if !name.trim().eq_ignore_ascii_case("profile") {
-            continue;
-        }
-        // JSON-LD gives `profile` as a space-separated list. One known URI satisfies it, and
-        // a list with no known URI is refused.
-        let value = value.trim().trim_matches('"');
-        if !value.split_whitespace().any(|uri| uri == CONTEXT) {
+    for (name, value) in parts.filter_map(|part| part.split_once('=')) {
+        if name.eq_ignore_ascii_case("profile")
+            && !value.split_whitespace().any(|uri| uri == CONTEXT)
+        {
             return Err(Refusal::UnsupportedProfile {
                 profile: value.to_owned(),
             });
@@ -276,21 +299,22 @@ pub fn check_subscription(
     Ok(request)
 }
 
-/// Splits `text` at each `separator` that lies outside a quoted string.
-fn split_outside_quotes(text: &str, separator: char) -> Vec<&str> {
+/// The parts of a header value between semicolons, with quoted strings replaced by their
+/// content, or `None` if a quoted string does not end. A backslash in a quoted string stands
+/// for the character after it, which can be a quote.
+fn header_parts(value: &str) -> Option<Vec<String>> {
     let mut parts = Vec::new();
+    let mut part = String::new();
     let mut quoted = false;
-    let mut start = 0;
-    for (at, character) in text.char_indices() {
+    let mut characters = value.chars();
+    while let Some(character) = characters.next() {
         match character {
             '"' => quoted = !quoted,
-            c if c == separator && !quoted => {
-                parts.push(text.get(start..at).unwrap_or_default().trim());
-                start = at + c.len_utf8();
-            }
-            _ => {}
+            '\\' if quoted => part.push(characters.next()?),
+            ';' if !quoted => parts.push(core::mem::take(&mut part)),
+            other => part.push(other),
         }
     }
-    parts.push(text.get(start..).unwrap_or_default().trim());
-    parts
+    parts.push(part);
+    (!quoted).then_some(parts)
 }
