@@ -22,8 +22,8 @@ use crate::view::{Contents, RecordView};
 /// a commit costs the reading of its changed records and not of the others. Its records
 /// and datasets are those that a [`Repository`] read at the same commit gives.
 ///
-/// Every record stays in memory, and each dataset is built from the records when it is
-/// asked for. So no dataset outlives a decision about who may read it.
+/// Every record stays in memory. The follower keeps no dataset: each one is built from the
+/// records when it is asked for, so it follows the audience and the labels given then.
 #[derive(Clone, Debug)]
 pub struct Follower {
     commit: Commit,

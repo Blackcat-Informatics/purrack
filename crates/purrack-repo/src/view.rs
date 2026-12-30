@@ -30,7 +30,8 @@ pub struct RecordView {
     pub commit: Cid,
     /// The root of the tree of that commit.
     pub tree_root: Cid,
-    /// The value as stored. Records with the same content share one copy.
+    /// The value as stored. Records with the same content that were read
+    /// together share one copy.
     pub value: Arc<Object>,
     /// Every CID link in the value, in document order.
     pub links: Arc<[Cid]>,

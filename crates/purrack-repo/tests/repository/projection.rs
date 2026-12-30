@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use purrack_atproto::{Cid, Codec, Data, Did, Object, StrongRef};
 use purrack_repo::{
-    Follower, LabelError, LabelToken, ProjectionError, RecordView, Repository, RepositoryError,
-    Vocabulary, hidden_by_labels, write_repository,
+    BlockMap, Follower, LabelError, LabelToken, ProjectionError, RecordView, Repository,
+    RepositoryError, Vocabulary, hidden_by_labels, write_repository,
 };
 use purrdf_gts::v2::{Line, RdfFold, Term, TermId};
 use purrdf_lex::json::{Kind, Limits as JsonLimits, occurrences};
@@ -630,6 +630,21 @@ fn a_kept_json_text_gives_the_tokens_and_places_that_the_dataset_lacks() {
         kept.text = second;
         assert_eq!(compare(&kept, version, &native), Err(Mismatch::Octets));
     });
+}
+
+/// A repository that lost a record's block after it was read gives no partial records.
+#[test]
+fn a_block_lost_after_the_read_gives_no_records() {
+    let mut repo = steps()[0].read();
+    let lost = repo.records().expect("records")[0].record;
+    let mut blocks = BlockMap::default();
+    for (cid, bytes) in repo.blocks.iter().filter(|(cid, _)| **cid != lost) {
+        blocks.insert(cid.codec(), bytes.to_vec());
+    }
+    repo.blocks = blocks;
+    let missing = |error| matches!(error, RepositoryError::Missing(cid) if cid == lost);
+    assert!(repo.records().is_err_and(missing));
+    assert!(Follower::new(&repo).is_err_and(missing));
 }
 
 /// A follower that applies slices in turn agrees with a clean rebuild after each one, across

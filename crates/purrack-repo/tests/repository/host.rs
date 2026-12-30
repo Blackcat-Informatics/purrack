@@ -201,7 +201,8 @@ pub(crate) fn at_revision(repo: &Repository, micros: u64) -> Repository {
 pub(crate) fn three_revisions() -> [Repository; 3] {
     let note = r#"{"$type": "test.cat.note", "text": "Purr."}"#;
     let changed = r#"{"$type": "test.cat.note", "text": "Purr, again."}"#;
-    let other = r#"{"$type": "test.cat.note", "text": "Meow."}"#;
+    // Two paths share one content version, until one changes and the other goes.
+    let other = note;
     [
         at_revision(
             &repository(&[

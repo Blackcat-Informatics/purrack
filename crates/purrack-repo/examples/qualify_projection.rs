@@ -118,11 +118,12 @@ const TOKENS: [LabelToken<'static>; 3] = [
 ];
 
 /// Observation times on each side of each of those instants, and the paths then visible.
-const OBSERVED: [(i64, &[&str]); 7] = [
+const OBSERVED: [(i64, &[&str]); 8] = [
     (0, &["test.cat.note/1", "test.cat.post/1"]),
     (1, &["test.cat.post/1"]),
     (9, &["test.cat.post/1"]),
     (10, &["test.cat.note/1", "test.cat.post/1"]),
+    (14, &["test.cat.note/1", "test.cat.post/1"]),
     (15, &["test.cat.note/1"]),
     (19, &["test.cat.note/1"]),
     (20, &["test.cat.note/1", "test.cat.post/1"]),
