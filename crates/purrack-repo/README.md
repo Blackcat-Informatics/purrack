@@ -54,7 +54,7 @@ assert_eq!(proof.record, None);
 | Limits of a tree | A node has at most 256 entries, and a key has at most 1024 bytes |
 | Missing blocks | A question that needs an absent block fails, and never reads as an absent key |
 | Commits | Version 3, where the field `prev` must be there and can be null. The revision, the top of the tree and the identifier of the commit are separate values |
-| Signatures | `Commit::verify` binds the commit to the DID of the account and its present signing key. The caller passes the ECDSA check, and `purrack-identity` refuses the upper of the two values of `s` |
+| Signatures | `Draft::sign_with` asks a key that the host holds for commits. `Commit::verify` binds the commit to the DID of the account and its present signing key. The caller passes the ECDSA check, and `purrack-identity` refuses the upper of the two values of `s` |
 | CAR files | Version 1 with limits for a block and for the file. Each block is checked against its identifier. Blocks come in any order and can repeat |
 | Whole repositories | `Repository::read` needs every node and record, and leaves out each block that the commit does not reach. `write_repository` puts each parent before its parts |
 | Slices | `write_slice` holds the new blocks of a commit and what the check of its changes needs. `Slice::read` undoes the stated changes, at most one for each key, and compares the result with the tree before. The slice of a commit without changes can lack the top node |

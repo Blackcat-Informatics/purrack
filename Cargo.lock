@@ -82,6 +82,7 @@ dependencies = [
  "purrack-identity",
  "purrack-testkit",
  "purrdf-iri",
+ "purrdf-lex",
  "purrdf-sparql-eval",
 ]
 

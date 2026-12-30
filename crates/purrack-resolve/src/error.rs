@@ -6,7 +6,7 @@
 use core::fmt;
 
 use purrack_atproto::Did;
-use purrack_identity::{DocumentError, MethodError};
+use purrack_identity::{DocumentError, MethodError, PlcError};
 use purrdf_sparql_eval::HttpFailure;
 
 /// Why a DID gave no document.
@@ -29,6 +29,8 @@ pub enum ResolveError {
     NoResponse,
     /// The answer is not the document of the DID.
     Document(DocumentError),
+    /// The operation log of the DID does not hold.
+    Log(PlcError),
 }
 
 impl ResolveError {
@@ -53,11 +55,38 @@ impl fmt::Display for ResolveError {
             Self::Exchange(failure) => write!(f, "the host gave no response: {failure:?}"),
             Self::NoResponse => f.write_str("the host gave no readable response"),
             Self::Document(error) => error.fmt(f),
+            Self::Log(error) => error.fmt(f),
         }
     }
 }
 
 impl core::error::Error for ResolveError {}
+
+/// Why the directory did not confirm an operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PublishError {
+    /// The directory refused the operation with this status. Nothing changed.
+    Refused(u16),
+    /// The directory may have taken the operation. Read the
+    /// [history](crate::Resolver::history) before another try.
+    Unknown(ResolveError),
+}
+
+impl fmt::Display for PublishError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(status) => {
+                write!(
+                    f,
+                    "the directory refused the operation with status {status}"
+                )
+            }
+            Self::Unknown(error) => write!(f, "the operation is not confirmed: {error}"),
+        }
+    }
+}
+
+impl core::error::Error for PublishError {}
 
 /// Why a handle gave no account.
 #[derive(Clone, Debug, PartialEq, Eq)]

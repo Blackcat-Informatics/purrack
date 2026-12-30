@@ -6,7 +6,7 @@
 use core::fmt;
 
 use purrack_atproto::{Cid, Codec, Data, DataError, Did, Limits, Object, Tid};
-use purrack_identity::{Identity, VerifySignature};
+use purrack_identity::{Identity, Purpose, SecretKey, SignError, VerifySignature};
 
 /// The version of the repository format.
 const VERSION: i64 = 3;
@@ -51,6 +51,8 @@ pub enum CommitError {
     NoSigningKey,
     /// The signature is not one of the present signing key.
     Signature,
+    /// The host did not sign.
+    Sign(SignError),
 }
 
 impl fmt::Display for CommitError {
@@ -63,6 +65,7 @@ impl fmt::Display for CommitError {
             Self::Signature => {
                 f.write_str("the signing key of the account did not sign the commit")
             }
+            Self::Sign(error) => error.fmt(f),
         }
     }
 }
@@ -71,6 +74,7 @@ impl core::error::Error for CommitError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::Data(error) => Some(error),
+            Self::Sign(error) => Some(error),
             _ => None,
         }
     }
@@ -107,6 +111,16 @@ impl Draft {
             cid: Cid::of(Codec::Drisl, &bytes),
             bytes,
         })
+    }
+
+    /// The commit, signed by the signing key that the host holds.
+    ///
+    /// # Errors
+    /// [`CommitError::Data`] as for [`message`](Self::message), and [`CommitError::Sign`] if
+    /// the host does not sign.
+    pub fn sign_with(self, key: &impl SecretKey) -> Result<Commit, CommitError> {
+        let signature = key.sign(Purpose::Commit, &self.message()?);
+        Ok(self.sign(signature.map_err(CommitError::Sign)?)?)
     }
 
     fn fields(&self) -> Vec<(String, Data)> {

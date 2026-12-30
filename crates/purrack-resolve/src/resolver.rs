@@ -8,16 +8,17 @@ use core::time::Duration;
 use purrack_atproto::{Did, Handle};
 use purrack_exchange::TxtLookup;
 use purrack_identity::{
-    Account, Answer, Confirmation, Discovery, DocumentError, Endpoint, Identity, Lookup, Method,
-    Network,
+    Account, Answer, Confirmation, Discovery, DocumentError, Endpoint, History, Identity, Lookup,
+    Method, MethodError, Network, PlcError, PlcProblem, VerifySignature,
 };
 use purrdf_iri::{Iri, parse_uri};
+use purrdf_lex::json::{self, Value};
 use purrdf_sparql_eval::remote_http::DEFAULT_TIMEOUT;
 use purrdf_sparql_eval::{
     HttpExchange, HttpExchangeRequest, HttpFailure, HttpMethod, HttpOutcome, HttpResponse,
 };
 
-use crate::error::{HandleError, ResolveError};
+use crate::error::{HandleError, PublishError, ResolveError};
 
 /// The most redirects that a lookup of a handle over HTTPS follows. After one more, the
 /// lookup has no answer.
@@ -62,9 +63,91 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
     /// [`ResolveError`] if the DID has no such address, if no document came from it, or if
     /// the document is about another DID.
     pub fn identity(&self, did: &Did) -> Result<Identity, ResolveError> {
+        let text = self.document_text(did)?;
+        Identity::from_document(did, &text, self.network).map_err(ResolveError::Document)
+    }
+
+    /// Read the document of `did`, and also give it as it came.
+    ///
+    /// # Errors
+    /// As for [`identity`](Self::identity).
+    pub(crate) fn document(&self, did: &Did) -> Result<(Identity, Value), ResolveError> {
+        let text = self.document_text(did)?;
+        let identity = Identity::from_document(did, &text, self.network);
+        let identity = identity.map_err(ResolveError::Document)?;
+        let document = json::read(&text);
+        let document = document.map_err(|_error| ResolveError::Document(DocumentError::Json))?;
+        Ok((identity, document))
+    }
+
+    fn document_text(&self, did: &Did) -> Result<String, ResolveError> {
         let method = Method::of(did, self.network).map_err(ResolveError::Method)?;
         let url = method.document_url(did, &self.directory);
-        let response = match self.get(&url, "application/did+ld+json, application/json") {
+        let body = self.read(&url, "application/did+ld+json, application/json")?;
+        String::from_utf8(body).map_err(|_error| ResolveError::Document(DocumentError::Json))
+    }
+
+    /// Read and verify every operation of a `did:plc`, also the undone ones. This is the
+    /// evidence of who held the account at an earlier time.
+    ///
+    /// The directory can leave out operations, and [`History::replay`] says which ones.
+    ///
+    /// # Errors
+    /// [`ResolveError`] as for [`identity`](Self::identity), also for a DID of another method,
+    /// and [`ResolveError::Log`] if the log does not hold.
+    pub fn history(&self, did: &Did, verify: VerifySignature<'_>) -> Result<History, ResolveError> {
+        let method = Method::of(did, self.network).map_err(ResolveError::Method)?;
+        if method != Method::Plc {
+            return Err(ResolveError::Method(MethodError::Unsupported));
+        }
+        let url = History::audit_log_url(did, &self.directory);
+        let log = String::from_utf8(self.read(&url, "application/json")?);
+        let problem = PlcProblem::NotALog;
+        let log = log.map_err(|_error| ResolveError::Log(PlcError { entry: 0, problem }))?;
+        History::replay(did, &log, self.network, verify).map_err(ResolveError::Log)
+    }
+
+    /// Send the last operation of `next` to the directory.
+    ///
+    /// `next` is the history of the DID with that operation [appended](History::append), so
+    /// its signature and the rules of the method are checked already. The directory takes the
+    /// operation only if the one that it replaces is still in force there. A stale history
+    /// thus undoes nothing.
+    ///
+    /// # Errors
+    /// [`PublishError`] if the directory refuses, or if its answer is not known.
+    pub fn publish(&self, next: &History) -> Result<(), PublishError> {
+        let Some((operation, before)) = next.operations().split_last() else {
+            return Ok(());
+        };
+        let index = Some(before.len());
+        let replaced = before
+            .iter()
+            .rfind(|earlier| earlier.undone_by.is_none() || earlier.undone_by == index)
+            .map(|earlier| earlier.cid.to_string());
+        let mut headers = vec![("content-type", "application/json")];
+        if let Some(cid) = &replaced {
+            headers.push(("if-match", cid));
+        }
+        let url = Method::Plc.document_url(next.did(), &self.directory);
+        let body = operation.signed.to_json();
+        let sent = self.send(HttpMethod::Post, &url, &headers, body.as_bytes());
+        let unknown = |error| Err(PublishError::Unknown(error));
+        match sent {
+            Ok(HttpOutcome::Response(response)) => match response.status.code() {
+                200..=299 => Ok(()),
+                status @ 400..=499 => Err(PublishError::Refused(status)),
+                status => unknown(ResolveError::Status(status)),
+            },
+            Ok(HttpOutcome::OpaqueRedirect) => unknown(ResolveError::Redirected),
+            Ok(_) => unknown(ResolveError::NoResponse),
+            Err(failure) => unknown(ResolveError::Exchange(failure)),
+        }
+    }
+
+    /// The body at `url`, from that address alone.
+    fn read(&self, url: &str, accept: &str) -> Result<Vec<u8>, ResolveError> {
+        let response = match self.get(url, accept) {
             Ok(HttpOutcome::Response(response)) => response,
             Ok(HttpOutcome::OpaqueRedirect) => return Err(ResolveError::Redirected),
             Ok(_) => return Err(ResolveError::NoResponse),
@@ -74,15 +157,16 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
             return Err(ResolveError::Redirected);
         }
         match response.status.code() {
-            200..=299 => {}
-            _ if response.status.is_redirect() => return Err(ResolveError::Redirected),
-            404 => return Err(ResolveError::NotFound),
-            410 => return Err(ResolveError::Gone),
-            status => return Err(ResolveError::Status(status)),
+            200..=299 => Ok(response.body),
+            _ if response.status.is_redirect() => Err(ResolveError::Redirected),
+            404 => Err(ResolveError::NotFound),
+            410 => Err(ResolveError::Gone),
+            status => Err(ResolveError::Status(status)),
         }
-        let text = core::str::from_utf8(&response.body)
-            .map_err(|_error| ResolveError::Document(DocumentError::Json))?;
-        Identity::from_document(did, text, self.network).map_err(ResolveError::Document)
+    }
+
+    pub(crate) const fn network(&self) -> Network {
+        self.network
     }
 
     /// Ask DNS and HTTPS which DID `handle` names. Both are asked, so the result also shows
@@ -200,12 +284,22 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
     }
 
     fn get(&self, target: &str, accept: &str) -> Result<HttpOutcome, HttpFailure> {
+        self.send(HttpMethod::Get, target, &[("accept", accept)], &[])
+    }
+
+    fn send(
+        &self,
+        method: HttpMethod,
+        target: &str,
+        headers: &[(&'static str, &str)],
+        body: &[u8],
+    ) -> Result<HttpOutcome, HttpFailure> {
         self.exchange.exchange(HttpExchangeRequest {
-            method: HttpMethod::Get,
+            method,
             target,
-            fixed_headers: &[("accept", accept)],
+            fixed_headers: headers,
             profile_headers: &[],
-            body: &[],
+            body,
             timeout: self.timeout,
             stop: None,
         })

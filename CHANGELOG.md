@@ -15,7 +15,9 @@
   from a file and reports each request that the file lacks.
 - Add `purrack-resolve`: the lookup of AT Protocol handles over DNS and HTTPS and
   of the documents of `did:plc` and `did:web`, through the host. It checks each
-  redirect against the network and keeps "no answer" apart from "no account".
+  redirect against the network and keeps "no answer" apart from "no account". It
+  reads operation logs, sends new operations to the directory, applies identity
+  events and answers eight methods of `com.atproto.identity`.
 - Add `purrack-exchange`: the clock, entropy and TXT interfaces of a host, and the
   header fields `Link`, `WWW-Authenticate`, `ETag`, `Allow`, `Accept-Patch`,
   `Accept-Post` and `Accept-Put`.
@@ -33,7 +35,8 @@
 - Add `purrack-identity`: DID documents of the AT Protocol, public keys by role,
   the confirmation of handles, account status, the check of the host that may
   write, and `did:plc`: the replay of operation logs and new operations.
-  A generated fixture holds the life of one synthetic account.
+  A generated fixture holds the life of one synthetic account. The host signs with
+  keys that serve one purpose, and a server gives the records of its own accounts.
 - Add `purrack-atproto`: the AT Protocol data model in DRISL-CBOR and JSON,
   its identifiers, and the validation of records under pinned Lexicons.
 - Offer code under MIT, Apache-2.0 or MulanPSL-2.0 and documentation under

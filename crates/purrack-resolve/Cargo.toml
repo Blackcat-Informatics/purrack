@@ -17,6 +17,7 @@ purrack-atproto = { path = "../purrack-atproto" }
 purrack-exchange = { path = "../purrack-exchange" }
 purrack-identity = { path = "../purrack-identity" }
 purrdf-iri.workspace = true
+purrdf-lex.workspace = true
 purrdf-sparql-eval.workspace = true
 
 [dev-dependencies]

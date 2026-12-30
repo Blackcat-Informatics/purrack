@@ -4,7 +4,11 @@
 #![doc = include_str!("../README.md")]
 
 mod error;
+mod event;
 mod resolver;
+mod xrpc;
 
-pub use error::{HandleError, ResolveError};
+pub use error::{HandleError, PublishError, ResolveError};
+pub use event::EventOutcome;
 pub use resolver::{MAX_REDIRECTS, Resolver};
+pub use xrpc::{LocalAccount, XrpcError};

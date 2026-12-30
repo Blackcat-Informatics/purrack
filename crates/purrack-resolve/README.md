@@ -9,6 +9,10 @@ names, what the document of a DID says, and whether the two name each other. The
 rules are those of [`purrack-identity`](../purrack-identity/README.md). This crate
 sends the requests, through the HTTP exchange and the TXT lookup of the host.
 
+It also reads the operation log of a `did:plc`, sends new operations to the directory,
+applies the events of the network to an account, and gives the answers of a server to the
+XRPC methods of `com.atproto.identity`. It contains no server and no connection for events.
+
 ```rust
 use std::time::Duration;
 
@@ -55,8 +59,27 @@ assert_eq!(identity.did().as_str(), "did:web:cat.test");
 | No answer | A failure, a time limit and a status such as 500 are no answer. The handle is then unresolved, which is not the same as absent. A host without DNS returns an error for each TXT lookup, and HTTPS decides |
 | Documents | `did:plc` from the directory that the caller names, and `did:web` from its own host. The statuses 404 and 410 say that there is no document. Any other failure says nothing about the account |
 | Changes | `Resolver::refresh` reads the document of an account again. If the server says that there is none, the account expires and no host may write for it. If there is no answer, the last document holds until its age ends that right |
+| Operation logs | `Resolver::history` reads and verifies the log. `Resolver::publish` sends an operation that is already appended to a history. It names the operation that this one replaces, so a stale history undoes nothing at the directory. An answer such as 502 leaves open whether the directory took it |
+| Events | An `#identity` event makes the crate look up the document and the handle again. Nothing in the event itself is believed. Without an answer the account is stale |
 | Names | A handle, a DID or a redirect that names a host which the `Network` does not admit gets no request. That covers reserved domains, IP addresses and, on the public network, plain HTTP and, for a redirect, any port but 443 |
 | Redirects | A lookup of a handle over HTTPS follows at most `MAX_REDIRECTS` redirects. A DID document must come from its own address, so a redirect is an error. The type of an answer is not checked, and its content decides |
+
+## XRPC methods
+
+| Method | Answer |
+| --- | --- |
+| `resolveHandle`, `resolveDid` | `Resolver::resolve_handle`, `Resolver::resolve_did` |
+| `resolveIdentity`, `refreshIdentity` | `Resolver::resolve_identity`, since the crate caches nothing |
+| `getRecommendedDidCredentials` | `LocalAccount::recommended_credentials` |
+| `signPlcOperation` | `Resolver::sign_plc_operation`. The caller checks the token first, since the operation can give the account to another server |
+| `submitPlcOperation` | `Resolver::submit_plc_operation`. It refuses an operation that changes the server, a key of the server or the handle |
+| `updateHandle` | `Resolver::update_handle`. The handle must already name the account |
+| `requestPlcOperationSignature` | None. It sends a code by email, and the crate has no mail |
+
+The caller authenticates the account for each method that takes a `LocalAccount`. An
+`XrpcError` holds the status and the body of the answer.
+
+## Duties of the host
 
 The host has these duties, since only it sees the network:
 
