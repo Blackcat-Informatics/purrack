@@ -7,8 +7,8 @@ use core::fmt;
 
 use purrdf_core::loss::LossLedger;
 
-use crate::loss::refusal_ledger;
-use crate::patch::{Patch, PatchError};
+use crate::loss::{refusal_ledger, triple_term_ledger};
+use crate::patch::{Patch, PatchError, Triple, check_graph};
 
 /// The method of a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +34,42 @@ impl Method {
             Self::Delete => "DELETE",
         }
     }
+}
+
+/// A body format that a write can carry. Each format has a loss pair in [`crate::loss`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    /// Turtle, `text/turtle`.
+    Turtle,
+    /// JSON-LD, `application/ld+json`.
+    JsonLd,
+    /// N3 Patch, `text/n3`.
+    N3Patch,
+}
+
+impl Format {
+    /// Every format that this crate writes.
+    pub const ALL: [Self; 3] = [Self::Turtle, Self::JsonLd, Self::N3Patch];
+
+    /// The media type of the format, which is the `Content-Type` of its body.
+    #[must_use]
+    pub const fn media_type(self) -> &'static str {
+        match self {
+            Self::Turtle => "text/turtle",
+            Self::JsonLd => "application/ld+json",
+            Self::N3Patch => "text/n3",
+        }
+    }
+}
+
+/// The guard of a `PUT`: a create must find no resource, and an update must find the strong
+/// entity tag it names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Precondition<'a> {
+    /// `If-None-Match: *`, for a resource that must not exist.
+    CreateOnly,
+    /// `If-Match` with this strong entity tag, for a resource that must still be this version.
+    Match(&'a str),
 }
 
 /// A request that a caller sends with its exchange. Nothing here sends it.
@@ -75,6 +111,16 @@ pub enum RequestError {
         /// The field as given.
         accept: String,
     },
+    /// The graph has a triple term, which the format cannot carry. No request is built.
+    Graph {
+        /// The format that the graph was to be written in.
+        format: Format,
+    },
+    /// The server's `Accept-Put` or `Accept-Post` names no graph format that this crate writes.
+    GraphFormat {
+        /// The field as given.
+        accept: String,
+    },
 }
 
 impl fmt::Display for RequestError {
@@ -92,6 +138,17 @@ impl fmt::Display for RequestError {
             Self::PatchFormat { accept } => {
                 write!(f, "the server accepts no N3 Patch: {accept:?}")
             }
+            Self::Graph { format } => write!(
+                f,
+                "the graph is refused: {} cannot carry a triple term",
+                format.media_type()
+            ),
+            Self::GraphFormat { accept } => {
+                write!(
+                    f,
+                    "the server accepts no graph format this crate writes: {accept:?}"
+                )
+            }
         }
     }
 }
@@ -103,7 +160,9 @@ impl core::error::Error for RequestError {
             Self::MediaType { .. }
             | Self::EntityTag { .. }
             | Self::ContainerPath { .. }
-            | Self::PatchFormat { .. } => None,
+            | Self::PatchFormat { .. }
+            | Self::Graph { .. }
+            | Self::GraphFormat { .. } => None,
         }
     }
 }
@@ -116,17 +175,19 @@ impl From<PatchError> for RequestError {
 
 impl RequestError {
     /// The loss of a refused request, as a ledger of the pair from the RDF 1.2 dataset to the
-    /// Solid N3 Patch target, or `None` when the refusal is not a loss.
+    /// Solid target of its format, or `None` when the refusal is not a loss.
     ///
     /// The ledger is checked by [`crate::loss::solid_profile`], which registers its code.
     #[must_use]
     pub fn loss(&self) -> Option<LossLedger> {
         match self {
-            Self::Patch(error) => refusal_ledger(error),
+            Self::Patch(error) => refusal_ledger(Format::N3Patch, error),
+            Self::Graph { format } => Some(triple_term_ledger(*format)),
             Self::MediaType { .. }
             | Self::EntityTag { .. }
             | Self::ContainerPath { .. }
-            | Self::PatchFormat { .. } => None,
+            | Self::PatchFormat { .. }
+            | Self::GraphFormat { .. } => None,
         }
     }
 }
@@ -160,6 +221,8 @@ fn check_entity_tag(value: &str) -> Result<(), RequestError> {
     }
 }
 
+/// Build a request with a body. The `Content-Type` is always set, including for a zero-byte
+/// body, because a representation of no bytes still has a media type.
 fn with_body(
     method: Method,
     target: &str,
@@ -205,6 +268,66 @@ pub fn replace(
     check_entity_tag(etag)?;
     let headers = vec![("if-match".to_owned(), etag.to_owned())];
     with_body(Method::Put, target, headers, content_type, body)
+}
+
+/// Create or replace a graph with `PUT` in `format`. The graph is checked for triple terms
+/// before its body is attached, so a refused graph builds no request.
+///
+/// # Errors
+/// [`RequestError::Graph`] if a triple term is in the graph, [`RequestError::EntityTag`] for a
+/// weak or unquoted tag, and [`RequestError::MediaType`] for a bad media type.
+pub fn put_graph(
+    target: &str,
+    format: Format,
+    precondition: Precondition<'_>,
+    triples: &[Triple],
+    body: Vec<u8>,
+) -> Result<WriteRequest, RequestError> {
+    check_graph_for(format, triples)?;
+    let headers = match precondition {
+        Precondition::CreateOnly => vec![("if-none-match".to_owned(), "*".to_owned())],
+        Precondition::Match(etag) => {
+            check_entity_tag(etag)?;
+            vec![("if-match".to_owned(), etag.to_owned())]
+        }
+    };
+    with_body(Method::Put, target, headers, format.media_type(), body)
+}
+
+/// Create a graph in a container with `POST`, so that the server names it. The graph is checked
+/// for triple terms before its body is attached.
+///
+/// # Errors
+/// [`RequestError::ContainerPath`] if `container` does not end in a slash, and
+/// [`RequestError::Graph`] if a triple term is in the graph.
+pub fn post_graph(
+    container: &str,
+    format: Format,
+    triples: &[Triple],
+    body: Vec<u8>,
+) -> Result<WriteRequest, RequestError> {
+    if !container.ends_with('/') {
+        return Err(RequestError::ContainerPath {
+            target: container.to_owned(),
+        });
+    }
+    check_graph_for(format, triples)?;
+    with_body(
+        Method::Post,
+        container,
+        Vec::new(),
+        format.media_type(),
+        body,
+    )
+}
+
+/// A triple term in a graph is refused for the format; any other refusal is a syntax refusal.
+fn check_graph_for(format: Format, triples: &[Triple]) -> Result<(), RequestError> {
+    match check_graph(triples) {
+        Ok(()) => Ok(()),
+        Err(PatchError::TripleTerm) => Err(RequestError::Graph { format }),
+        Err(error) => Err(RequestError::Patch(error)),
+    }
 }
 
 /// Create a container at a path that ends in a slash. The body is empty and holds no
@@ -306,27 +429,47 @@ fn is_zero_quality(parameter: &str) -> bool {
         && value.chars().all(|c| c == '0' || c == '.')
 }
 
+/// Whether a server's `Accept-*` field names `media_type` with a quality above zero. The field
+/// lists media types separated by commas, each with optional parameters.
+fn accepts(field: &str, media_type: &str) -> bool {
+    field.split(',').any(|entry| {
+        let mut parts = entry.split(';');
+        let kind = parts.next().map_or("", str::trim);
+        kind.eq_ignore_ascii_case(media_type) && !parts.any(is_zero_quality)
+    })
+}
+
 /// The patch format to send, chosen from a server's `Accept-Patch` field.
 ///
-/// The field lists media types separated by commas, each with optional parameters. The crate
-/// writes N3 Patch only, so the field must name `text/n3` with a quality above zero: a
-/// `q=0` parameter says the server does not accept that type.
+/// The crate writes N3 Patch only, so the field must name `text/n3` with a quality above zero:
+/// a `q=0` parameter says the server does not accept that type.
 ///
 /// # Errors
 /// [`RequestError::PatchFormat`] if the field does not name `text/n3` at a quality above zero.
 pub fn choose_patch_format(accept_patch: &str) -> Result<&'static str, RequestError> {
-    let names_n3 = accept_patch.split(',').any(|media| {
-        let mut parts = media.split(';');
-        let kind = parts.next().map_or("", str::trim);
-        kind.eq_ignore_ascii_case("text/n3") && !parts.any(is_zero_quality)
-    });
-    if names_n3 {
-        Ok("text/n3")
+    if accepts(accept_patch, Format::N3Patch.media_type()) {
+        Ok(Format::N3Patch.media_type())
     } else {
         Err(RequestError::PatchFormat {
             accept: accept_patch.to_owned(),
         })
     }
+}
+
+/// The graph format to send, chosen from a server's `Accept-Put` or `Accept-Post` field.
+///
+/// The crate writes Turtle and JSON-LD. The first of them, in that order, that the field names
+/// with a quality above zero is chosen.
+///
+/// # Errors
+/// [`RequestError::GraphFormat`] if the field names neither format at a quality above zero.
+pub fn choose_graph_format(accept: &str) -> Result<Format, RequestError> {
+    [Format::Turtle, Format::JsonLd]
+        .into_iter()
+        .find(|format| accepts(accept, format.media_type()))
+        .ok_or_else(|| RequestError::GraphFormat {
+            accept: accept.to_owned(),
+        })
 }
 
 /// What the server answered to a write. The statuses named by the Solid Protocol are typed.

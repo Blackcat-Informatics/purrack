@@ -7,9 +7,9 @@ use purrack_write::loss::{
     SOLID_PATCH, SOURCE, TRIPLE_TERM_REFUSED, refusal_ledger, solid_profile,
 };
 use purrack_write::{
-    Method, Outcome, Patch, PatchError, RequestError, Section, Term, Triple, check_graph,
-    choose_patch_format, create, create_container, create_in_container, delete, patch_request,
-    replace,
+    Format, Method, Outcome, Patch, PatchError, Precondition, RequestError, Section, Term, Triple,
+    check_graph, choose_graph_format, choose_patch_format, create, create_container,
+    create_in_container, delete, patch_request, post_graph, put_graph, replace,
 };
 use purrdf_core::loss::{LossProfile, check_ledger_sound_in};
 
@@ -233,7 +233,8 @@ fn the_patch_format_is_taken_from_the_servers_accept_patch_field() {
 #[test]
 fn a_triple_term_refusal_is_a_loss_that_only_the_extended_profile_accepts() {
     let profile = solid_profile().expect("the Solid pair extends the builtin profile");
-    let ledger = refusal_ledger(&PatchError::TripleTerm).expect("a triple term is a loss");
+    let ledger =
+        refusal_ledger(Format::N3Patch, &PatchError::TripleTerm).expect("a triple term is a loss");
     assert!(check_ledger_sound_in(&profile, &ledger, SOURCE, SOLID_PATCH).is_ok());
     assert!(
         check_ledger_sound_in(&LossProfile::builtin(), &ledger, SOURCE, SOLID_PATCH).is_err(),
@@ -252,10 +253,13 @@ fn a_triple_term_refusal_is_a_loss_that_only_the_extended_profile_accepts() {
         "the builtin Turtle pair keeps its code"
     );
     assert!(
-        refusal_ledger(&PatchError::BlankNode {
-            section: Section::Inserts,
-            label: "b".to_owned(),
-        })
+        refusal_ledger(
+            Format::N3Patch,
+            &PatchError::BlankNode {
+                section: Section::Inserts,
+                label: "b".to_owned(),
+            }
+        )
         .is_none(),
         "a syntax refusal records no loss"
     );
@@ -291,7 +295,7 @@ fn a_reifier_with_a_triple_term_is_refused_and_its_neighbour_without_one_is_writ
         .to_n3()
         .expect_err("a patch with a reifier's triple term is refused");
     assert_eq!(error, PatchError::TripleTerm);
-    assert!(refusal_ledger(&error).is_some());
+    assert!(refusal_ledger(Format::N3Patch, &error).is_some());
 
     let mut permitted = valid();
     permitted.inserts.push(neighbour);
@@ -325,7 +329,7 @@ fn a_patch_subject_that_n3_cannot_name_is_refused_before_anything_is_written() {
         .expect_err("a triple-term subject is refused");
     assert_eq!(error, PatchError::TripleTerm);
     assert!(
-        refusal_ledger(&error).is_some(),
+        refusal_ledger(Format::N3Patch, &error).is_some(),
         "a triple-term subject is recorded as a loss"
     );
 }
@@ -389,5 +393,170 @@ fn the_patch_format_comes_from_accept_patch_and_a_refused_patch_carries_its_loss
             .render_json_in(&profile)
             .contains(TRIPLE_TERM_REFUSED),
         "the loss reaches the caller with its code"
+    );
+}
+
+const CONTAINER: &str = "https://pod.test/cat/notes/";
+const REIFIER: &str = "https://a.test/r";
+const RDF_REIFIES: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies";
+
+/// A recorded exchange with a synthetic server: each request that is sent is kept in order, and
+/// the status given for it is the answer.
+#[derive(Default)]
+struct Recorded {
+    sent: Vec<purrack_write::WriteRequest>,
+}
+
+impl Recorded {
+    fn send(&mut self, request: purrack_write::WriteRequest, status: u16) -> Outcome {
+        self.sent.push(request);
+        Outcome::from_status(status)
+    }
+}
+
+fn reifier_with_triple_term() -> Triple {
+    triple(
+        iri(REIFIER),
+        RDF_REIFIES,
+        Term::Triple(Box::new(triple(
+            iri(TARGET),
+            "https://a.test/p",
+            iri("https://a.test/o"),
+        ))),
+    )
+}
+
+#[test]
+fn an_accepted_graph_is_sent_as_recorded_and_its_response_is_mapped() {
+    let mut exchange = Recorded::default();
+    let plain = triple(iri(REIFIER), "https://a.test/p", iri("https://a.test/o"));
+    let body = b"<https://a.test/r> <https://a.test/p> <https://a.test/o>.".to_vec();
+    let request = put_graph(
+        TARGET,
+        Format::Turtle,
+        Precondition::CreateOnly,
+        std::slice::from_ref(&plain),
+        body.clone(),
+    )
+    .expect("a plain graph is accepted");
+    assert_eq!(exchange.send(request, 201), Outcome::Written);
+    assert_eq!(
+        exchange.sent,
+        vec![purrack_write::WriteRequest {
+            method: Method::Put,
+            target: TARGET.to_owned(),
+            headers: vec![
+                ("content-type".to_owned(), "text/turtle".to_owned()),
+                ("if-none-match".to_owned(), "*".to_owned()),
+            ],
+            body: Some(body),
+        }]
+    );
+}
+
+#[test]
+fn a_graph_with_a_triple_term_is_refused_for_turtle_and_json_ld_before_any_request_exists() {
+    let graph = vec![reifier_with_triple_term()];
+    let profile = solid_profile().expect("the Solid pairs extend the builtin profile");
+    let exchange = Recorded::default();
+    for format in [Format::Turtle, Format::JsonLd] {
+        let error = put_graph(
+            TARGET,
+            format,
+            Precondition::CreateOnly,
+            &graph,
+            b"<x>".to_vec(),
+        )
+        .expect_err("a triple term cannot be written in this format");
+        assert_eq!(error, RequestError::Graph { format });
+        let ledger = error.loss().expect("the refusal is a loss");
+        assert!(
+            check_ledger_sound_in(
+                &profile,
+                &ledger,
+                SOURCE,
+                purrack_write::loss::target(format)
+            )
+            .is_ok()
+        );
+        assert!(
+            ledger
+                .render_json_in(&profile)
+                .contains(purrack_write::loss::code(format))
+        );
+        assert!(
+            post_graph(CONTAINER, format, &graph, Vec::new()).is_err(),
+            "a POST is refused the same way"
+        );
+    }
+    assert!(exchange.sent.is_empty(), "a refused graph is never sent");
+}
+
+#[test]
+fn the_graph_format_comes_from_accept_put_and_accept_post() {
+    assert_eq!(choose_graph_format("text/turtle"), Ok(Format::Turtle));
+    assert_eq!(
+        choose_graph_format("application/ld+json, text/turtle;q=0.4"),
+        Ok(Format::Turtle),
+        "Turtle is preferred when the server names both"
+    );
+    assert_eq!(
+        choose_graph_format("application/ld+json"),
+        Ok(Format::JsonLd)
+    );
+    assert!(matches!(
+        choose_graph_format("application/ld+json;q=0"),
+        Err(RequestError::GraphFormat { .. })
+    ));
+    assert!(matches!(
+        choose_graph_format("text/n3"),
+        Err(RequestError::GraphFormat { .. })
+    ));
+
+    let chosen = choose_graph_format("application/ld+json").expect("JSON-LD");
+    let posted = post_graph(CONTAINER, chosen, &[], Vec::new()).expect("a POST");
+    assert_eq!(posted.method.as_str(), "POST");
+    assert_eq!(
+        posted.headers.first(),
+        Some(&("content-type".to_owned(), "application/ld+json".to_owned()))
+    );
+}
+
+#[test]
+fn a_zero_byte_representation_still_carries_its_media_type() {
+    let created = put_graph(
+        TARGET,
+        Format::Turtle,
+        Precondition::CreateOnly,
+        &[],
+        Vec::new(),
+    )
+    .expect("an empty graph");
+    assert_eq!(
+        created.headers.first(),
+        Some(&("content-type".to_owned(), "text/turtle".to_owned()))
+    );
+    assert_eq!(created.body, Some(Vec::new()));
+}
+
+#[test]
+fn a_neighbouring_reification_without_a_triple_term_removes_its_assertion_from_the_sent_patch() {
+    let assertion = triple(iri(REIFIER), RDF_REIFIES, iri("https://a.test/o2"));
+    let mut neighbour = valid();
+    neighbour.deletes.push(assertion);
+    let mut exchange = Recorded::default();
+    let request = patch_request(TARGET, Some("\"v1\""), &neighbour, "text/n3")
+        .expect("the valid neighbour is written");
+    assert_eq!(exchange.send(request, 204), Outcome::Written);
+
+    let sent = exchange.sent.first().expect("one request was sent");
+    let text = std::str::from_utf8(sent.body.as_deref().expect("a body")).expect("N3 is text");
+    let deletes = text
+        .lines()
+        .find(|line| line.trim_start().starts_with("solid:deletes"))
+        .expect("the patch has a deletes section");
+    assert!(
+        deletes.contains(&format!("<{REIFIER}> <{RDF_REIFIES}> <https://a.test/o2>.")),
+        "the sent patch deletes the reification: {text}"
     );
 }
