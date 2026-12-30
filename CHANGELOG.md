@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- Add `purrack-acl`: Solid access control documents in WAC and ACP, the search
+  for the document that controls a resource, and the local evaluation of both.
 - Add `purrack-write`: the conditional requests that create, replace, patch and
   delete resources in a Solid pod, with typed refusals. It sends nothing.
 - Add `purrack-repo`: the Merkle Search Tree of the AT Protocol, version 3

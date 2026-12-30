@@ -15,6 +15,7 @@ publish = false
 [workspace.dependencies]
 purrdf-core = "5.1.5"
 purrdf-gts = "5.1.5"
+purrdf-rdf = "5.1.5"
 purrdf-iri = "5.1.5"
 purrdf-lex = "5.1.5"
 purrdf-text = "5.1.5"
