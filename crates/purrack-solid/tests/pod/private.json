@@ -51,6 +51,28 @@
         ],
         "body": ""
       }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://p.test/z",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 302,
+        "headers": [
+          [
+            "Location",
+            "https://User:Pass?Word@p.test/"
+          ]
+        ],
+        "body": ""
+      }
     }
   ]
 }

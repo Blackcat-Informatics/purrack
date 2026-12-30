@@ -13,9 +13,10 @@ use crate::resource::Resource;
 
 /// Why a pod could not be read.
 ///
-/// The text of an error does not repeat userinfo of a URL, header values other than a
-/// media type and the path of a location, or the bytes of a body. The diagnostic of a
-/// parser is an exception: it can quote the document.
+/// The text of an error hides what can be the password in a URL that is refused, in a link
+/// target and in a location, and it leaves out the query of a location. It repeats the
+/// message of the host, the target of a link and the media type, and the diagnostic of a
+/// parser can quote the document.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ReadError {
@@ -102,8 +103,9 @@ impl fmt::Display for ReadError {
                 match response.header("location") {
                     Some(location) => {
                         // A query can hold a token.
-                        let path = location.split(['?', '#']).next().unwrap_or_default();
-                        write!(f, " with the location {:?}", without_userinfo(path))
+                        let shown = without_userinfo(location);
+                        let path = shown.split(['?', '#']).next().unwrap_or_default();
+                        write!(f, " with the location {path:?}")
                     }
                     None => Ok(()),
                 }

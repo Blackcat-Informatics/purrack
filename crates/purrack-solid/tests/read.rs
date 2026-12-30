@@ -109,13 +109,15 @@ fn an_error_shows_no_private_part_of_a_response() {
     with(include_str!("pod/private.json"), |client| {
         // The refusal has a cookie, a token in its location and a body.
         let refused = client.get("https://p.test/y").expect_err("a refusal");
+        // The location of this one is no valid URL, and its password has a `?`.
+        let malformed = client.get("https://p.test/z").expect_err("a refusal");
         // The target of a link does not resolve and has userinfo.
         let resource = client.get("https://p.test/link").expect("a resource");
         let link = resource.related("acl").expect_err("a bad target");
         assert!(matches!(link, ReadError::Link { .. }));
-        let text = format!("{refused} {refused:?} {link} {link:?}");
+        let text = format!("{refused} {refused:?} {malformed} {malformed:?} {link} {link:?}");
         assert!(text.contains("/login"), "{text}");
-        for private in ["cookie-value", "token-value", "body-text", "PassWord"] {
+        for private in ["cookie-value", "token-value", "body-text", "Pass"] {
             assert!(!text.contains(private), "{private}: {text}");
         }
     });
