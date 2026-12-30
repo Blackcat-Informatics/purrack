@@ -260,6 +260,67 @@ fn read_at(text: &str, seconds: u64) -> Result<IdToken, TokenError> {
     read_by(TokenRules::SolidOidc, text, seconds)
 }
 
+/// The claims of the token of the Community Solid Server, version 7, which names the
+/// client alone in `aud` and has no `cnf`.
+fn community_claims() -> String {
+    let cnf = r#","cnf":{"jkt":"0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I"}"#;
+    CLAIMS.replace(cnf, "").replace(
+        r#"["https://app.test/id","solid"]"#,
+        r#""https://app.test/id""#,
+    )
+}
+
+#[test]
+fn the_community_rules_accept_a_string_audience_that_the_strict_rules_refuse() {
+    let text = token(r#"{"alg":"ES256"}"#, &community_claims());
+    assert!(read_by(TokenRules::CommunityServer, &text, 1999).is_ok());
+    assert_eq!(
+        read_by(TokenRules::SolidOidc, &text, 1999),
+        Err(TokenError::Claim { name: "aud" })
+    );
+}
+
+#[test]
+fn the_community_rules_accept_no_cnf_that_the_strict_rules_refuse() {
+    // Only the absence of `cnf` is relaxed here, so the audience stays as the specification has it.
+    let without = CLAIMS.replace(
+        r#","cnf":{"jkt":"0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I"}"#,
+        "",
+    );
+    let text = token(r#"{"alg":"ES256"}"#, &without);
+    assert!(read_by(TokenRules::CommunityServer, &text, 1999).is_ok());
+    assert_eq!(
+        read_by(TokenRules::SolidOidc, &text, 1999),
+        Err(TokenError::Claim { name: "cnf" })
+    );
+}
+
+#[test]
+fn the_community_rules_relax_only_those_two_points() {
+    // A `cnf` that is there must match, and an audience that is a list must name the client and `solid` alone.
+    let wrong_key = CLAIMS.replace("0ZcO", "1ZcO");
+    let text = token(r#"{"alg":"ES256"}"#, &wrong_key);
+    assert_eq!(
+        read_by(TokenRules::CommunityServer, &text, 1999),
+        Err(TokenError::Mismatch { name: "jkt" })
+    );
+    let extra = CLAIMS.replace(r#""solid"]"#, r#""solid","https://evil.test"]"#);
+    let text = token(r#"{"alg":"ES256"}"#, &extra);
+    assert_eq!(
+        read_by(TokenRules::CommunityServer, &text, 1999),
+        Err(TokenError::Mismatch { name: "aud" })
+    );
+    let other = community_claims().replace(
+        r#""aud":"https://app.test/id""#,
+        r#""aud":"https://b.test/""#,
+    );
+    let text = token(r#"{"alg":"ES256"}"#, &other);
+    assert_eq!(
+        read_by(TokenRules::CommunityServer, &text, 1999),
+        Err(TokenError::Mismatch { name: "aud" })
+    );
+}
+
 #[test]
 fn the_rules_of_the_community_server_accept_its_token_and_keep_the_other_checks() {
     let read = |claims: &str| {
