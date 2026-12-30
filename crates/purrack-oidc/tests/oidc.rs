@@ -10,7 +10,7 @@ use purrack_oidc::{
     Expected, IdToken, ProofError, ProofKey, PublicKey, SignError, Target, TokenError, TokenRules,
     proof, read_id_token,
 };
-use thin_rust_base64::{Whitespace, decode_to_slice, encode_to_slice, encoded_len};
+use thin_rust_base64::{decode_url_to_slice, encode_url_to_slice, encoded_url_len};
 
 /// The proof of RFC 9449, figure 2, without its line wrapping.
 const TOKEN_REQUEST: &str = "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6Imw4dEZyaHgtMzR0VjNoUklDUkRZOXpDa0RscEJoRjQyVVFVZldWQVdCRnMiLCJ5IjoiOVZFNGpmX09rX282NHpiVFRsY3VOSmFqSG10NnY5VERWclUwQ2R2R1JEQSIsImNydiI6IlAtMjU2In19.eyJqdGkiOiItQndDM0VTYzZhY2MybFRjIiwiaHRtIjoiUE9TVCIsImh0dSI6Imh0dHBzOi8vc2VydmVyLmV4YW1wbGUuY29tL3Rva2VuIiwiaWF0IjoxNTYyMjYyNjE2fQ.2-GxA6T8lP4vfrg8v-FdWP0A0zdrj8igiMLvqRMUvwnQg4PtFLbdLXiOSsX0x7NVY-FNyJK70nfbV37xRZT3Lg";
@@ -21,20 +21,15 @@ const THUMBPRINT: &str = "0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I";
 
 #[expect(clippy::expect_used, reason = "a broken fixture must stop the test")]
 fn encode(bytes: &[u8]) -> String {
-    let mut text = vec![0; encoded_len(bytes.len()).expect("a length")];
-    encode_to_slice(bytes, &mut text).expect("room for the text");
-    let text = String::from_utf8(text).expect("ASCII");
-    text.trim_end_matches('=')
-        .replace('+', "-")
-        .replace('/', "_")
+    let mut text = vec![0; encoded_url_len(bytes.len()).expect("a length")];
+    encode_url_to_slice(bytes, &mut text).expect("room for the text");
+    String::from_utf8(text).expect("ASCII")
 }
 
 #[expect(clippy::expect_used, reason = "a broken fixture must stop the test")]
 fn decode<const N: usize>(text: &str) -> [u8; N] {
-    let mut text = text.replace('-', "+").replace('_', "/");
-    text.push_str(&"=".repeat(text.len().next_multiple_of(4) - text.len()));
     let mut bytes = [0; N];
-    let len = decode_to_slice(text.as_bytes(), Whitespace::Refuse, &mut bytes).expect("base64");
+    let len = decode_url_to_slice(text.as_bytes(), &mut bytes).expect("base64url");
     assert_eq!(len, N);
     bytes
 }

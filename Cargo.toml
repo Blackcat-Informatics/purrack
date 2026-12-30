@@ -21,7 +21,7 @@ purrdf-rdf = "5.1.5"
 purrdf-sparql-eval = "5.1.5"
 purrdf-text = "5.1.5"
 purrdf-xsd = "5.1.5"
-thin-rust-base64 = "0.1.1"
+thin-rust-base64 = "0.1.2"
 thin-rust-sha2 = "0.1.2"
 
 [workspace.lints.rust]
