@@ -52,8 +52,8 @@ fn a_profile_leads_to_a_storage_that_its_server_confirms() {
 
 #[test]
 fn the_walk_up_passes_a_refusal_and_finds_the_storage() {
-    // The storage refuses its content and still names its type. A link of that
-    // response with an anchor speaks for another resource.
+    // The storage refuses its content and still names its type. The container below it
+    // has a storage link with an anchor, which speaks for another resource.
     with(include_str!("pod/walk.json"), |client| {
         let storage = client.storage_of(&at("notes/a?v=1#part"));
         assert_eq!(storage.expect("an answer").as_deref(), Some(POD));
@@ -153,9 +153,25 @@ fn an_unknown_storage_differs_from_no_storage() {
         let unknown = client.storage_of("https://b.test/x/y");
         assert!(matches!(
             unknown,
-            Err(ReadError::Status { url, status, .. })
-                if url == "https://b.test/x/" && status.code() == 403
+            Err(ReadError::Status(response))
+                if response.url() == "https://b.test/x/"
+                    && response.status().code() == 403
+                    && response.header("www-authenticate") == Some("DPoP algs=\"ES256\"")
         ));
+        // One has a malformed line, which could name the storage.
+        let malformed = client.storage_of("https://e.test/x");
+        assert!(matches!(
+            malformed,
+            Err(ReadError::LinkField { url, .. }) if url == "https://e.test/"
+        ));
+        // A malformed line on the way does not hide the storage above it.
+        assert_eq!(
+            client
+                .storage_of("https://f.test/x")
+                .expect("an answer")
+                .as_deref(),
+            Some("https://f.test/")
+        );
         // The root redirects to a storage that does not hold the resource.
         assert!(matches!(client.storage_of("https://c.test/x"), Ok(None)));
         // No response is no answer.
@@ -309,8 +325,9 @@ fn a_resource_keeps_its_bytes_and_header_fields() {
         // The caller decides about a redirect that the host did not follow.
         assert!(matches!(
             client.get(&at("moved")),
-            Err(ReadError::Status { status, location: Some(to), .. })
-                if status.is_redirect() && to == "/cat/moved/"
+            Err(ReadError::Status(response))
+                if response.status().is_redirect()
+                    && response.header("location") == Some("/cat/moved/")
         ));
 
         // A URL that is not one of HTTP sends no request.

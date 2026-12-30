@@ -51,7 +51,9 @@ impl Resource {
         &self.url
     }
 
-    pub(crate) const fn status(&self) -> HttpStatus {
+    /// The status of the response.
+    #[must_use]
+    pub const fn status(&self) -> HttpStatus {
         self.response.status
     }
 

@@ -81,7 +81,12 @@
       },
       "response": {
         "status": 403,
-        "headers": []
+        "headers": [
+          [
+            "WWW-Authenticate",
+            "DPoP algs=\"ES256\""
+          ]
+        ]
       }
     },
     {
@@ -150,6 +155,85 @@
         ]
       },
       "transport": "the name does not resolve"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://e.test/x",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": []
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://e.test/",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<http://www.w3.org/ns/pim/space#Storage>; rel=\"type\", <x y>; rel=acl"
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://f.test/x",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<x y>; rel=acl"
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://f.test/",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<http://www.w3.org/ns/pim/space#Storage>; rel=\"type\""
+          ]
+        ]
+      }
     }
   ]
 }

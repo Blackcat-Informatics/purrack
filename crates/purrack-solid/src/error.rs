@@ -3,9 +3,12 @@
 
 use core::fmt;
 
+use purrack_exchange::header::HeaderError;
 use purrdf_iri::IriError;
 use purrdf_rdf::RdfDiagnostic;
-use purrdf_sparql_eval::{HttpFailure, HttpStatus};
+use purrdf_sparql_eval::HttpFailure;
+
+use crate::resource::Resource;
 
 /// Why a pod could not be read.
 #[derive(Debug)]
@@ -28,14 +31,16 @@ pub enum ReadError {
         /// The URL that was asked for.
         url: String,
     },
-    /// The status is not a success.
-    Status {
+    /// The status is not a success. The response keeps its header fields, such as the
+    /// `Location` of a redirect and the `WWW-Authenticate` of a refusal.
+    Status(Box<Resource>),
+    /// A line of the field `Link` is malformed, so it is not known if the resource is a
+    /// storage.
+    LinkField {
         /// The URL that answered.
         url: String,
-        /// The status.
-        status: HttpStatus,
-        /// The field `Location` as it was written, which a redirect carries.
-        location: Option<String>,
+        /// The first fault in the field.
+        error: HeaderError,
     },
     /// RDF is needed, and the response has another media type.
     NotRdf {
@@ -86,16 +91,15 @@ impl fmt::Display for ReadError {
             Self::NoResponse { url } => {
                 write!(f, "the host gave no status and header fields for <{url}>")
             }
-            Self::Status {
-                url,
-                status,
-                location,
-            } => {
-                write!(f, "<{url}> answered {status}")?;
-                match location {
+            Self::Status(response) => {
+                write!(f, "<{}> answered {}", response.url(), response.status())?;
+                match response.header("location") {
                     Some(location) => write!(f, " with the location {location:?}"),
                     None => Ok(()),
                 }
+            }
+            Self::LinkField { url, error } => {
+                write!(f, "<{url}> has a malformed field Link: {error}")
             }
             Self::NotRdf {
                 url,
@@ -126,6 +130,7 @@ impl core::error::Error for ReadError {
         match self {
             Self::Document { diagnostic, .. } => Some(diagnostic.as_ref()),
             Self::Link { error, .. } => Some(error),
+            Self::LinkField { error, .. } => Some(error),
             _ => None,
         }
     }

@@ -20,8 +20,8 @@ const ANY: &str = "*/*";
 /// needs more ends in [`ReadError::WalkLimit`].
 pub const MAX_WALK_REQUESTS: usize = 32;
 
-/// Reads pods through the HTTP exchange of the host. Each request is a `GET`
-/// without credentials.
+/// Reads pods through the HTTP exchange of the host. Each request is a `GET`, to
+/// which the client adds no credentials.
 #[derive(Clone, Debug)]
 pub struct Client<E> {
     exchange: E,
@@ -81,17 +81,21 @@ impl<E: HttpExchange> Client<E> {
     /// Find the storage that holds a resource, by asking for the resource and
     /// then for each container above it, until one says that it is a storage.
     ///
+    /// The walk starts at the URL that answered. If the host followed a redirect of the
+    /// resource, that URL and the storage can be on another origin than `url`.
+    ///
     /// The result is `None` if every container answered and none is a storage.
     ///
     /// # Errors
-    /// [`ReadError::Status`] if no storage was found and a resource on the way
-    /// refused to answer, because that one may be the storage. Any other
+    /// If no storage was found, the first resource on the way that may be the storage
+    /// gives the error: [`ReadError::Status`] if it refused to answer, and
+    /// [`ReadError::LinkField`] if a line of its field `Link` is malformed. Any other
     /// [`ReadError`] if the host gave no outcome, and [`ReadError::WalkLimit`] if
     /// the walk would send more than [`MAX_WALK_REQUESTS`] requests.
     pub fn storage_of(&self, url: &str) -> Result<Option<String>, ReadError> {
         let first = self.send(&http_url(url)?, ANY)?;
         let start = without_query(first.iri());
-        let mut refusal = None;
+        let mut unknown = None;
         let mut resource = first;
         let mut path = start.clone();
         let mut requests = 1;
@@ -101,11 +105,18 @@ impl<E: HttpExchange> Client<E> {
             if resource.is_storage() && here.ends_with('/') && start.starts_with(&here) {
                 return Ok(Some(here));
             }
-            if let Err(error) = success(resource) {
-                refusal.get_or_insert(error);
+            let link_fault = resource
+                .link_faults()
+                .first()
+                .map(|error| ReadError::LinkField {
+                    url: resource.url().to_owned(),
+                    error: *error,
+                });
+            if let Some(error) = success(resource).err().or(link_fault) {
+                unknown.get_or_insert(error);
             }
             let Some(parent) = parent(&path) else {
-                return refusal.map_or(Ok(None), Err);
+                return unknown.map_or(Ok(None), Err);
             };
             if requests == MAX_WALK_REQUESTS {
                 return Err(ReadError::WalkLimit {
@@ -174,11 +185,7 @@ fn success(resource: Resource) -> Result<Resource, ReadError> {
     if resource.status().is_success() {
         return Ok(resource);
     }
-    Err(ReadError::Status {
-        url: resource.url().to_owned(),
-        status: resource.status(),
-        location: resource.header("location").map(str::to_owned),
-    })
+    Err(ReadError::Status(Box::new(resource)))
 }
 
 fn http_url(url: &str) -> Result<Iri, ReadError> {

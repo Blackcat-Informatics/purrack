@@ -36,11 +36,11 @@ assert_eq!(names, ["https://pod.test/cat/notes/", "https://pod.test/cat/photo"])
 
 | Subject | Rule |
 | --- | --- |
-| Requests | `GET` only, without credentials. A profile, a listing and a type index ask for Turtle or JSON-LD. The host enforces the time limit and bounds the size of a body |
-| Redirects | The client follows none. A host that follows one reports the URL that answered, and relative references resolve against that URL. A redirect that the host returns is a status with its location. A redirect that the host hides as opaque gives `ReadError::NoResponse`, since its status and location are unknown |
+| Requests | `GET` only. The client adds no credentials, and it sends userinfo in a URL as written. A profile, a listing and a type index ask for Turtle or JSON-LD. The host enforces the time limit and bounds the size of a body |
+| Redirects | The client follows none. A host that follows one reports the URL that answered, and relative references resolve against that URL. A redirect that the host returns is a `ReadError::Status`, which keeps the response with its header fields. A redirect that the host hides as opaque gives `ReadError::NoResponse`, since its status and location are unknown |
 | Media types | `Client::get` gives the bytes of any resource. Where RDF is needed, another media type is an error that names it. A JSON-LD document must carry its context inline, since no remote context is loaded. Relative references resolve against the URL that answered, with its query, as RFC 3986 requires. A listing names its container with or without the query |
-| Storage | `Resource::is_storage` reads the `Link` field of one response. `Client::storage_of` walks up the path, with at most `MAX_WALK_REQUESTS` requests, and then gives `ReadError::WalkLimit`. `Profile::storages` holds what a profile claims |
-| Unknown storage | The walk goes on past a refusal, since storages do not overlap. If it finds none, a refusal on the way is an error and not the answer that there is no storage |
+| Storage | `Resource::is_storage` reads the `Link` field of one response. `Client::storage_of` walks up the path, with at most `MAX_WALK_REQUESTS` requests, and then gives `ReadError::WalkLimit`. The walk starts at the URL that answered, which can be on another origin after a redirect. `Profile::storages` holds what a profile claims |
+| Unknown storage | The walk goes on past a refusal or a malformed `Link` line, since storages do not overlap. If it finds none, the first of these is an error and not the answer that there is no storage |
 | Profiles | Only statements of the default graph with the WebID as their subject count. `Client::profile_in` reads one more document that the caller names, and no document is followed by itself |
 | Containers | A member lies directly below the container. Other resources that a listing names as contained stand apart in `Container::misplaced` |
 | Auxiliary resources | `Resource::related` finds them by their link relation. No URL is derived from the name of a resource |

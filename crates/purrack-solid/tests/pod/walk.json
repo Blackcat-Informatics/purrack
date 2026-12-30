@@ -33,7 +33,12 @@
       },
       "response": {
         "status": 403,
-        "headers": []
+        "headers": [
+          [
+            "link",
+            "<http://www.w3.org/ns/pim/space#Storage>; rel=\"type\"; anchor=\"/dog/\""
+          ]
+        ]
       }
     },
     {
@@ -52,7 +57,7 @@
         "headers": [
           [
             "link",
-            "<http://www.w3.org/ns/pim/space#Storage>; rel=\"type\"; anchor=\"/dog/\", <http://www.w3.org/ns/ldp#Container>; rel=\"type\""
+            "<http://www.w3.org/ns/ldp#Container>; rel=\"type\""
           ],
           [
             "Link",
