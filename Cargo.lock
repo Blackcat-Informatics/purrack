@@ -53,6 +53,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "purrack-notify"
+version = "0.1.0"
+dependencies = [
+ "purrdf-lex",
+]
+
+[[package]]
 name = "purrack-repo"
 version = "0.1.0"
 dependencies = [
