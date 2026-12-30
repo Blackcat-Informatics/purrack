@@ -241,5 +241,24 @@ fn a_session_authenticates_no_origin_of_plain_http() {
     let tokens = Tokens::read(true, r#"{"access_token":"a2","token_type":"DPoP"}"#);
     let session = Session::new(&replay, &tokens.expect("a token"), Key, draws_after(1));
     let refused = session.allow("http://pod.test/");
-    assert!(matches!(refused, Err(ReadError::Url { .. })));
+    assert!(matches!(refused, Err(ReadError::NotHttps { .. })));
+}
+
+#[test]
+fn the_authorization_server_is_found_on_the_second_line_of_the_field() {
+    let file = r#"{"exchanges": [{
+        "request": {"method": "GET", "target": "https://pod.test/a", "headers": [["accept", "*/*"]]},
+        "response": {"status": 401, "headers": [
+            ["WWW-Authenticate", "Bearer realm=\"pod\""],
+            ["WWW-Authenticate", "DPoP as_uri=\"https://as.test/\""]
+        ]}
+    }]}"#;
+    let replay = Replay::from_json(file).expect("exchanges");
+    let refused = Client::new(&replay).get("https://pod.test/a");
+    let Err(ReadError::Status(response)) = refused else {
+        panic!("no refusal by status");
+    };
+    let mut lines = response.header_lines("www-authenticate");
+    let named = lines.find_map(|line| purrack_oidc::authorization_server(line).ok().flatten());
+    assert_eq!(named.as_deref(), Some("https://as.test/"));
 }

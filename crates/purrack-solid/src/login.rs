@@ -88,6 +88,9 @@ impl<E: HttpExchange> Client<E> {
     /// Ask the provider for tokens that are bound to `key`. If the provider needs
     /// its nonce in the proof, the request is sent once more with it.
     ///
+    /// The host must not follow a redirect of this request. It could send the code or the
+    /// secret again to another address, before this method refuses the answer.
+    ///
     /// # Errors
     /// [`LoginError::Read`], [`LoginError::Proof`] and [`LoginError::Flow`].
     pub fn tokens(
@@ -210,14 +213,14 @@ impl<E, K, H> Session<E, K, H> {
     /// agent. The origin is one of HTTPS, so the access token never goes in clear.
     ///
     /// # Errors
-    /// [`ReadError::Url`] if `url` is not one of HTTPS.
+    /// [`ReadError::Url`] if `url` is not one of HTTP at all, and [`ReadError::NotHttps`] if
+    /// it is not one of HTTPS.
     pub fn allow(mut self, url: &str) -> Result<Self, ReadError> {
-        let not_secure = || ReadError::Url {
-            url: without_userinfo(url),
-        };
         let url = http_url(url)?;
         if !url.as_str().starts_with("https://") {
-            return Err(not_secure());
+            return Err(ReadError::NotHttps {
+                url: url.as_str().to_owned(),
+            });
         }
         self.origins.extend(origin(url.as_str()));
         Ok(self)

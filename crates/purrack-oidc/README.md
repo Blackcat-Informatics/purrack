@@ -42,7 +42,7 @@ opens no connection and holds no key. The caller sends each request.
 | ID token | Only a token directly from the token endpoint over TLS may be read, since its signature is not checked. [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation) permits this |
 | Claims | `iss`, `azp`, `nonce` and the key in `cnf` must be the expected ones. `aud` must be an array with `solid`, the client and nothing else. `webid` must be a URL of HTTP. `iat` and `exp` must be present, and `exp` must lie ahead. No tolerance is added to the time |
 | Community Solid Server | Version 7.3.1 gives an ID token that breaks two rules of Solid-OIDC, section 8.1: `aud` is the client alone, and `cnf` is absent. The caller accepts that form with [`TokenRules::CommunityServer`]. The other checks stay |
-| Redirects | The token answer must come from the address that was asked. The issuer, the endpoints and the redirect URL are HTTPS, without an exception for a loopback address, so the secret and the code never go in clear |
+| Redirects | The token answer must come from the address that was asked. The issuer, the endpoints and the redirect URL are HTTPS, without an exception for a loopback address, so the crate sends no secret and no code in clear. A host must not follow a redirect of a token request, because it could send the body again to another address |
 | Errors | No error and no `Debug` text repeats a token, a secret, a code or a nonce. A refusal keeps the error code of the provider |
 
 Not in this crate: the profile that lists an issuer, the transport of the requests and the

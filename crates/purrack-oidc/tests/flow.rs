@@ -165,6 +165,14 @@ fn an_answer_to_another_login_is_refused_before_its_error_counts() {
         code: "access_denied".to_owned(),
     };
     assert_eq!(finish(&format!("{ours}&error=access_denied")), Err(refused));
+    // The browser sent no proof, so there is none to repeat with a nonce.
+    let refused = FlowError::Refused {
+        code: "use_dpop_nonce".to_owned(),
+    };
+    assert_eq!(
+        finish(&format!("{ours}&error=use_dpop_nonce")),
+        Err(refused)
+    );
     // A code with a line break does not reach a log.
     assert_eq!(finish(&format!("{ours}&error=a%0Ab")), invalid("error"));
 }

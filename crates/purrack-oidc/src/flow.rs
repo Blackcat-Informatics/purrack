@@ -35,7 +35,7 @@ impl fmt::Debug for Application<'_> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FlowError {
-    /// The redirect URL is not one of HTTP, or has a fragment.
+    /// The redirect URL is not one of HTTPS, or has a fragment.
     RedirectUrl,
     /// The host has no random source.
     Host(Unavailable),
