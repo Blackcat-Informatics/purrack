@@ -369,21 +369,26 @@ impl<'a> Node<'a> {
     }
 }
 
-/// Whether a node of the document, or one of the items of a root array, names a remote context:
-/// a string, or an array that holds one. An inline context object needs no loading, so it does
-/// not count. The text has been read as JSON already.
+/// Whether any node of the document names a remote context: a string, or an array that holds
+/// one, in a member `@context` at any depth, including the items of a root array. An inline
+/// context object needs no loading, so it does not count. The text has been read as JSON.
 fn names_a_remote_context(text: &str) -> bool {
     use purrdf_lex::json::Value;
-    let Ok(document) = purrdf_lex::json::read(text) else {
-        return false;
-    };
-    let nodes: Vec<&Value> = match &document {
-        Value::Array(items) => items.iter().collect(),
-        other => vec![other],
-    };
-    nodes.into_iter().any(|node| match node.get("@context") {
-        Some(Value::String(_)) => true,
-        Some(Value::Array(items)) => items.iter().any(|item| matches!(item, Value::String(_))),
-        _ => false,
-    })
+    fn names(value: &Value) -> bool {
+        match value {
+            Value::Object(object) => {
+                let remote = match value.get("@context") {
+                    Some(Value::String(_)) => true,
+                    Some(Value::Array(items)) => {
+                        items.iter().any(|item| matches!(item, Value::String(_)))
+                    }
+                    _ => false,
+                };
+                remote || object.iter().any(|(_, child)| names(child))
+            }
+            Value::Array(items) => items.iter().any(names),
+            _ => false,
+        }
+    }
+    purrdf_lex::json::read(text).is_ok_and(|document| names(&document))
 }

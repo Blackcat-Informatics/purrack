@@ -258,6 +258,8 @@ fn a_description_with_a_fault_is_refused_and_one_in_another_context_is_passed_ov
         assert_eq!(inline[0].services[0].channel_type, "WebSocketChannel2023");
         // A root array whose item names a remote context is passed over, not an error.
         assert_eq!(read("p_rootarray").expect("passed over"), []);
+        // A remote context in a nested node makes the document another one, not an error.
+        assert_eq!(read("p_nested").expect("passed over"), []);
         // Turtle is not JSON-LD, so the media type passes it over before any reader.
         assert_eq!(read("p_plain").expect("passed over"), []);
     });
