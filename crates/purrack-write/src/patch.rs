@@ -15,11 +15,12 @@ pub enum Term {
     /// escapes and an optional `@language` or `^^<datatype>`. The datatype is an IRI without
     /// escapes.
     Literal(String),
-    /// A blank node, without its `_:` prefix: the name characters of N3. A label with a `.`
-    /// is refused, although N3 allows one inside a label.
+    /// A blank node, without its `_:` prefix: the name characters of N3, of which the first is
+    /// a letter, a digit or `_`. A label with a `.` is refused, although N3 allows one inside
+    /// a label.
     Blank(String),
     /// A variable, without its `?` prefix: the name characters of N3, of which the first is
-    /// not a digit.
+    /// a letter or `_`.
     Variable(String),
     /// A triple term. RDF 1.2 allows it, and no representation of this crate can write it.
     Triple(Box<Triple>),
@@ -81,7 +82,8 @@ pub enum PatchError {
         text: String,
     },
     /// A triple of the patch has a term where RDF does not allow its kind: a literal as the
-    /// subject, or anything but an IRI or a variable as the predicate.
+    /// subject, or anything but an IRI or a variable as the predicate. A condition with a
+    /// literal subject is refused too, because it matches no RDF graph.
     Position {
         /// `"subject"` or `"predicate"`.
         position: &'static str,
