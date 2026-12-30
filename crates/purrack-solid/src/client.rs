@@ -34,8 +34,9 @@ fn is_turtle(media_type: &str) -> bool {
 /// needs more ends in [`ReadError::WalkLimit`].
 pub const MAX_WALK_REQUESTS: usize = 32;
 
-/// Reads pods through the HTTP exchange of the host. Each request is a `GET`, to
-/// which the client adds no credentials.
+/// Reads pods through the HTTP exchange of the host. Each read is a `GET`, and the only
+/// other request is a `POST` of a subscription or of a delivery to an inbox. The client
+/// adds no credentials.
 #[derive(Clone, Debug)]
 pub struct Client<E> {
     exchange: E,

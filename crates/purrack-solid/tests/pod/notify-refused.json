@@ -7,6 +7,18 @@
     {
       "request": {
         "method": "GET",
+        "target": "https://pod.test/cat/broken",
+        "headers": [["accept", "*/*"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Link", "<sd; rel=\"describedby\""]],
+        "body": "broken"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
         "target": "https://pod.test/cat/plain",
         "headers": [["accept", "*/*"]]
       },

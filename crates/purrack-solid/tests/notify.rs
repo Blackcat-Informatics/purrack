@@ -66,13 +66,42 @@ fn a_description_gives_the_service_that_creates_the_channel_and_the_channel_is_r
 }
 
 #[test]
-fn a_description_of_another_media_type_and_a_refused_subscription_are_typed_errors() {
+fn a_storage_description_is_read_beside_a_describedby_target_of_another_context() {
+    // One target is named by both links and read once. The ordinary description is passed
+    // over, and the storage's description gives its own service.
+    with(include_str!("pod/notify-discovery.json"), |client| {
+        let descriptions = client
+            .notification_descriptions("https://pod.test/cat/")
+            .expect("the descriptions");
+        let services: Vec<_> = descriptions
+            .iter()
+            .flat_map(|description| description.services.iter())
+            .map(|service| service.id.as_str())
+            .collect();
+        assert_eq!(
+            services,
+            [
+                "https://pod.test/subscribe/socket",
+                "https://pod.test/subscribe/hook"
+            ]
+        );
+    });
+}
+
+#[test]
+fn a_target_that_is_no_notification_description_is_passed_over_and_a_malformed_link_is_an_error() {
     with(include_str!("pod/notify-refused.json"), |client| {
-        // A description is read only as JSON-LD.
-        let error = client
+        // Turtle is not a notification description read as JSON-LD, so it is passed over.
+        let passed_over = client
             .notification_descriptions("https://pod.test/cat/plain")
-            .expect_err("a description that is not JSON-LD");
-        assert!(matches!(error, ReadError::NotJsonLd { .. }));
+            .expect("a resource whose only target is no description");
+        assert_eq!(passed_over, []);
+
+        // A malformed line of `Link`, with no target named, is not an absence of descriptions.
+        let malformed = client
+            .notification_descriptions("https://pod.test/cat/broken")
+            .expect_err("a malformed Link line");
+        assert!(matches!(malformed, ReadError::LinkField { .. }));
 
         // A refusal keeps the code that the service gave, in its status error.
         let refusal = client

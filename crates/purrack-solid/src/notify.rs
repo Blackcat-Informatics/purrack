@@ -20,41 +20,62 @@ impl<E: HttpExchange> Client<E> {
     /// links and the link to its storage's description. Each is read as JSON-LD, and gives the
     /// subscription services and the channels that it describes.
     ///
-    /// The result is empty if the resource names no description.
+    /// `describedby` is the general link to a resource's description, so a target that is not
+    /// a notification description is passed over: one that is not `application/ld+json`, or
+    /// one that does not use the notifications context. A target that is one and does not
+    /// parse is an error. The result is empty if no target is a notification description.
     ///
     /// # Errors
-    /// Any [`ReadError`] of getting the resource or a description, including
-    /// [`ReadError::NotJsonLd`] for a description of another media type, and
-    /// [`ReadError::Notification`] for one that does not parse.
+    /// [`ReadError::LinkField`] if a line of `Link` is malformed and no target is named, any
+    /// [`ReadError`] of getting a target, including [`ReadError::Status`] for a target that
+    /// answers with a failure, and [`ReadError::Notification`] for a notification description
+    /// that does not parse.
     pub fn notification_descriptions(&self, url: &str) -> Result<Vec<Description>, ReadError> {
         let resource = self.get(url)?;
         let mut targets = resource.related("describedby")?;
         targets.extend(resource.related(STORAGE_DESCRIPTION)?);
         targets.sort();
         targets.dedup();
-        targets
-            .iter()
-            .map(|target| self.description(target))
-            .collect()
+        if let (true, Some(error)) = (targets.is_empty(), resource.link_faults().first()) {
+            return Err(ReadError::LinkField {
+                url: resource.url().to_owned(),
+                error: *error,
+            });
+        }
+        let mut found = Vec::new();
+        for target in &targets {
+            if let Some(description) = self.description(target)? {
+                found.push(description);
+            }
+        }
+        Ok(found)
     }
 
-    fn description(&self, target: &str) -> Result<Description, ReadError> {
+    /// Read one target, or `None` if it is not a notification description.
+    fn description(&self, target: &str) -> Result<Option<Description>, ReadError> {
         let response = success(self.exchange_with(
             HttpMethod::Get,
             &http_url(target)?,
             &[("accept", JSON_LD)],
             &[],
         )?)?;
+        if !is_json_ld(&response) {
+            return Ok(None);
+        }
         let text = json_ld_text(&response)?;
-        read_description(text).map_err(|error| notification(&response, error))
+        match read_description(text) {
+            Ok(description) => Ok(Some(description)),
+            Err(DecodeError::UnknownContext) => Ok(None),
+            Err(error) => Err(notification(&response, error)),
+        }
     }
 
     /// Ask a subscription service for a channel to the topics of `request`. The request is
     /// sent as a POST of `application/ld+json`, and the channel is read from the response.
     ///
-    /// A refusal is a [`ReadError::Status`] whose code is the status that the service gives:
-    /// 415 for a request whose media type it does not read, and 422 for a body or a channel
-    /// type that it does not offer.
+    /// A refusal is a [`ReadError::Status`] whose code is the status that the service gives,
+    /// such as 415 for a request whose media type it does not read, or 422 for a body or a
+    /// channel type that it does not offer.
     ///
     /// # Errors
     /// [`ReadError::Notification`] if the request has no topic or the response does not read
@@ -101,13 +122,17 @@ impl<E: HttpExchange> Client<E> {
     }
 }
 
-/// The body of a response as text, if its media type is `application/ld+json`.
-fn json_ld_text(response: &Resource) -> Result<&str, ReadError> {
-    let essence = response
+/// Whether the media type of a response is `application/ld+json`, whatever its parameters.
+fn is_json_ld(response: &Resource) -> bool {
+    response
         .media_type()
         .and_then(|media| media.split(';').next())
-        .map(str::trim);
-    if !essence.is_some_and(|essence| essence.eq_ignore_ascii_case(JSON_LD)) {
+        .is_some_and(|essence| essence.trim().eq_ignore_ascii_case(JSON_LD))
+}
+
+/// The body of a response as text, if its media type is `application/ld+json`.
+fn json_ld_text(response: &Resource) -> Result<&str, ReadError> {
+    if !is_json_ld(response) {
         return Err(ReadError::NotJsonLd {
             url: response.url().to_owned(),
             media_type: response.media_type().map(str::to_owned),
