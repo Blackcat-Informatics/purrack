@@ -67,10 +67,10 @@ impl<E: HttpExchange> Client<E> {
         let text = json_ld_text(&response)?;
         match read_description(text) {
             Ok(description) => Ok(vec![description]),
-            // A document that names a context of this crate does not load is another document,
-            // and is passed over. One without a context is read as RDF, and each fault is reported.
+            // A document that names a remote context is another document and is passed over.
+            // A document with an inline context or none is read as RDF, and each fault is reported.
             Err(DecodeError::UnknownContext) => {
-                if names_a_context(text) {
+                if names_a_remote_context(text) {
                     return Ok(Vec::new());
                 }
                 let dataset = response.dataset()?;
@@ -369,10 +369,21 @@ impl<'a> Node<'a> {
     }
 }
 
-/// Whether the document has a member `@context`. The text has been read as JSON already.
-fn names_a_context(text: &str) -> bool {
-    purrdf_lex::json::read(text)
-        .ok()
-        .and_then(|document| document.get("@context").cloned())
-        .is_some_and(|context| !matches!(context, purrdf_lex::json::Value::Null))
+/// Whether a node of the document, or one of the items of a root array, names a remote context:
+/// a string, or an array that holds one. An inline context object needs no loading, so it does
+/// not count. The text has been read as JSON already.
+fn names_a_remote_context(text: &str) -> bool {
+    use purrdf_lex::json::Value;
+    let Ok(document) = purrdf_lex::json::read(text) else {
+        return false;
+    };
+    let nodes: Vec<&Value> = match &document {
+        Value::Array(items) => items.iter().collect(),
+        other => vec![other],
+    };
+    nodes.into_iter().any(|node| match node.get("@context") {
+        Some(Value::String(_)) => true,
+        Some(Value::Array(items)) => items.iter().any(|item| matches!(item, Value::String(_))),
+        _ => false,
+    })
 }

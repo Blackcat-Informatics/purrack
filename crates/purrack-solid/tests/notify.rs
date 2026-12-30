@@ -253,6 +253,11 @@ fn a_description_with_a_fault_is_refused_and_one_in_another_context_is_passed_ov
         // A document with a context that this crate does not load is passed over, even when
         // its text names the notifications namespace.
         assert_eq!(read("p_schemaclaim").expect("passed over"), []);
+        // An inline context needs no loading, so the description is read, not passed over.
+        let inline = read("p_inline").expect("the inline description");
+        assert_eq!(inline[0].services[0].channel_type, "WebSocketChannel2023");
+        // A root array whose item names a remote context is passed over, not an error.
+        assert_eq!(read("p_rootarray").expect("passed over"), []);
         // Turtle is not JSON-LD, so the media type passes it over before any reader.
         assert_eq!(read("p_plain").expect("passed over"), []);
     });

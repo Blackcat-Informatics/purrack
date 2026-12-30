@@ -487,6 +487,94 @@
         ],
         "body": "[{\"@id\": \"https://pod.test/d\", \"http://www.w3.org/ns/solid/notifications#channel\": [{\"@id\": \"https://pod.test/channels/3\", \"http://www.w3.org/ns/solid/notifications#topic\": [{\"@id\": \"https://pod.test/open\"}], \"http://www.w3.org/ns/solid/notifications#channelType\": [{\"@value\": \"WebSocketChannel2023\"}]}]}]"
       }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_inline",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<p_inline.meta>; rel=\"describedby\""
+          ]
+        ],
+        "body": "inline"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_inline.meta",
+        "headers": [
+          [
+            "accept",
+            "application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/ld+json"
+          ]
+        ],
+        "body": "{\"@context\": {\"notify\": \"http://www.w3.org/ns/solid/notifications#\"}, \"@id\": \"https://pod.test/d\", \"notify:subscription\": {\"@id\": \"https://pod.test/subscribe/socket\", \"notify:channelType\": {\"@id\": \"notify:WebSocketChannel2023\"}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_rootarray",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<p_rootarray.meta>; rel=\"describedby\""
+          ]
+        ],
+        "body": "rootarray"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/p_rootarray.meta",
+        "headers": [
+          [
+            "accept",
+            "application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/ld+json"
+          ]
+        ],
+        "body": "[{\"@context\": \"https://schema.org/\", \"@id\": \"https://pod.test/p_rootarray\", \"name\": \"note\", \"citation\": \"http://www.w3.org/ns/solid/notifications#subscription\"}]"
+      }
     }
   ]
 }
