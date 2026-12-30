@@ -34,7 +34,7 @@ assert_eq!(tag.to_string(), r#""v1""#);
 | Field lines | A function reads one line. A malformed line is refused whole, with the place of the fault. The other lines are not affected. A host that joins the lines with commas, as `fetch` does, loses that separation |
 | Text | The host decodes the bytes of a value as UTF-8, or maps each byte to one character. Both give the same structure. An entity tag goes back in the encoding in which it came |
 | Work | The work grows with the length of the value, almost in proportion. The host bounds that length |
-| `Link` | RFC 8288. A target stays as it was written. A link without a relation is left out. A link with an anchor can speak for another resource, so `Link::relates` does not count it |
+| `Link` | RFC 8288. A target stays as it was written. A link without a relation is left out. A link with an anchor can speak for another resource, so `Link::relates` does not count it. `Link::has_relation` does, for a caller that compares the anchor itself |
 | `WWW-Authenticate` | RFC 9110. A line can hold several challenges. A challenge that repeats a parameter is refused |
 | `ETag` | RFC 9110, with the strong and the weak comparison |
 | `Allow` | RFC 9110. The case of a method matters |

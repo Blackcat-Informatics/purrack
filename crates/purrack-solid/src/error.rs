@@ -8,9 +8,10 @@ use purrdf_iri::IriError;
 use purrdf_rdf::RdfDiagnostic;
 use purrdf_sparql_eval::HttpFailure;
 
+use crate::client::without_password;
 use crate::resource::Resource;
 
-/// Why a pod could not be read.
+/// Why a pod could not be read. A URL in an error has `***` in place of a password.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ReadError {
@@ -92,9 +93,12 @@ impl fmt::Display for ReadError {
                 write!(f, "the host gave no status and header fields for <{url}>")
             }
             Self::Status(response) => {
-                write!(f, "<{}> answered {}", response.url(), response.status())?;
+                let url = without_password(response.url());
+                write!(f, "<{url}> answered {}", response.status())?;
                 match response.header("location") {
-                    Some(location) => write!(f, " with the location {location:?}"),
+                    Some(location) => {
+                        write!(f, " with the location {:?}", without_password(location))
+                    }
                     None => Ok(()),
                 }
             }

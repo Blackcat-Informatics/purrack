@@ -57,6 +57,13 @@ fn the_walk_up_passes_a_refusal_and_finds_the_storage() {
     with(include_str!("pod/walk.json"), |client| {
         let storage = client.storage_of(&at("notes/a?v=1#part"));
         assert_eq!(storage.expect("an answer").as_deref(), Some(POD));
+        // An anchor can name the resource that answers, in any spelling. A fragment
+        // names another.
+        let storage = client.storage_of("https://g.test/x");
+        assert_eq!(
+            storage.expect("an answer").as_deref(),
+            Some("https://g.test/")
+        );
     });
 }
 
@@ -79,10 +86,31 @@ fn a_webid_in_another_spelling_finds_its_subject() {
 #[test]
 fn userinfo_keeps_its_case_in_the_request() {
     with(include_str!("pod/userinfo.json"), |client| {
+        assert!(client.get("https://User:PassWord@P.test/y").is_err());
         let resource = client
             .get("https://User:PassWord@P.test/x")
             .expect("a resource");
         assert_eq!(resource.url(), "https://User:PassWord@p.test/x");
+    });
+}
+
+#[test]
+fn an_error_shows_no_password_header_value_or_body() {
+    with(include_str!("pod/userinfo.json"), |client| {
+        client
+            .get("https://User:PassWord@p.test/x")
+            .expect("a resource");
+        for url in [
+            "https://User:PassWord@p.test/y",
+            "ftp://User:PassWord@p.test/y",
+        ] {
+            let error = client.get(url).expect_err("a refusal");
+            let text = format!("{error} {error:?}");
+            assert!(text.contains("User:***@p.test/y"), "{text}");
+            for private in ["PassWord", "cookie-value", "body-text"] {
+                assert!(!text.contains(private), "{text}");
+            }
+        }
     });
 }
 

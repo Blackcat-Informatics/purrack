@@ -23,7 +23,8 @@ The crate sends nothing. A caller passes each request to its exchange.
 - `patch_request` builds an N3 Patch request whose `Content-Type` is chosen from the
   server's `Accept-Patch` field. `choose_graph_format` chooses Turtle or JSON-LD from the
   `Accept-Put` or `Accept-Post` field, where the most specific media range decides. A `q=0`
-  parameter refuses a format in every field.
+  parameter refuses a format in every field, and a field that is not a list of media ranges
+  accepts no format.
 - `Outcome` names the status codes 409, 412 and 422 and the success codes.
 
 The `Content-Type` follows the Solid content rule: a request carries it whenever the caller

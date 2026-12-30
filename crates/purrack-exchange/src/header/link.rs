@@ -48,12 +48,20 @@ impl Link {
     /// another resource, so this is false for it, whatever the anchor is.
     #[must_use]
     pub fn relates(&self, rel: &str) -> bool {
-        self.anchor().is_none()
-            && self.parameter("rel").is_some_and(|names| {
-                names
-                    .split_ascii_whitespace()
-                    .any(|name| name.eq_ignore_ascii_case(rel))
-            })
+        self.anchor().is_none() && self.has_relation(rel)
+    }
+
+    /// Whether this link has the relation `rel`, whatever resource it starts from.
+    ///
+    /// Relations are compared without case. A caller that knows the URL of the
+    /// response compares [`anchor`](Self::anchor) with it.
+    #[must_use]
+    pub fn has_relation(&self, rel: &str) -> bool {
+        self.parameter("rel").is_some_and(|names| {
+            names
+                .split_ascii_whitespace()
+                .any(|name| name.eq_ignore_ascii_case(rel))
+        })
     }
 }
 

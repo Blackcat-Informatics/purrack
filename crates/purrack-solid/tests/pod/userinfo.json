@@ -20,6 +20,28 @@
         "headers": [],
         "body": ""
       }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://User:PassWord@p.test/y",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 403,
+        "headers": [
+          [
+            "Set-Cookie",
+            "id=cookie-value"
+          ]
+        ],
+        "body": "body-text"
+      }
     }
   ]
 }

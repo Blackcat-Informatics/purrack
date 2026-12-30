@@ -109,7 +109,7 @@ impl<E: HttpExchange> Client<E> {
                 .link_faults()
                 .first()
                 .map(|error| ReadError::LinkField {
-                    url: resource.url().to_owned(),
+                    url: without_password(resource.url()),
                     error: *error,
                 });
             if let Some(error) = success(resource).err().or(link_fault) {
@@ -120,7 +120,7 @@ impl<E: HttpExchange> Client<E> {
             };
             if requests == MAX_WALK_REQUESTS {
                 return Err(ReadError::WalkLimit {
-                    url: start,
+                    url: without_password(&start),
                     limit: MAX_WALK_REQUESTS,
                 });
             }
@@ -139,7 +139,9 @@ impl<E: HttpExchange> Client<E> {
         let resource = self.get_rdf(url)?;
         let url = without_query(resource.iri());
         if !url.ends_with('/') {
-            return Err(ReadError::NotContainer { url });
+            return Err(ReadError::NotContainer {
+                url: without_password(&url),
+            });
         }
         Ok(Container::read(&*resource.dataset()?, resource.url()))
     }
@@ -171,10 +173,10 @@ impl<E: HttpExchange> Client<E> {
                 Ok(Resource::new(answered, response))
             }
             Ok(_) => Err(ReadError::NoResponse {
-                url: target.to_owned(),
+                url: without_password(target),
             }),
             Err(failure) => Err(ReadError::Exchange {
-                url: target.to_owned(),
+                url: without_password(target),
                 failure,
             }),
         }
@@ -190,7 +192,7 @@ fn success(resource: Resource) -> Result<Resource, ReadError> {
 
 fn http_url(url: &str) -> Result<Iri, ReadError> {
     let not_http = || ReadError::Url {
-        url: url.to_owned(),
+        url: without_password(url),
     };
     let text = canonical(url).ok_or_else(not_http)?;
     // The canonical text is built from a parsed URL, so the parser refuses it
@@ -252,6 +254,19 @@ fn remove_dot_segments(path: &str) -> String {
         }
     }
     format!("/{}", kept.join("/"))
+}
+
+/// The URL for an error text: the password of its userinfo is replaced by `***`. The text
+/// can be one that is no valid URL.
+pub(crate) fn without_password(url: &str) -> String {
+    let hidden = url.split_once("//").and_then(|(scheme, rest)| {
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (authority, path) = rest.split_at(end);
+        let (userinfo, host) = authority.rsplit_once('@')?;
+        let (user, _) = userinfo.split_once(':')?;
+        Some(format!("{scheme}//{user}:***@{host}{path}"))
+    });
+    hidden.unwrap_or_else(|| url.to_owned())
 }
 
 fn without_fragment(url: &Iri) -> &str {

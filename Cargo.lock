@@ -99,6 +99,7 @@ dependencies = [
 name = "purrack-write"
 version = "0.1.0"
 dependencies = [
+ "purrack-exchange",
  "purrdf-core",
 ]
 
