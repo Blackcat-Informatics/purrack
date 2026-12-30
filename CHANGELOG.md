@@ -18,8 +18,9 @@
   `Accept-Post` and `Accept-Put`.
 - Add `purrack-notify`: the descriptions, subscriptions, channels and messages of
   the Solid Notifications Protocol. It opens no connection.
-- Add `purrack-oidc`: DPoP proofs with `ES256`, signed by a key that the caller
-  holds, and the claim checks of a Solid-OIDC ID token. It opens no connection.
+- Add `purrack-oidc`: the steps of a Solid-OIDC login, for a person and for an
+  agent, DPoP proofs with `ES256`, signed by a key that the caller holds, and the
+  claim checks of an ID token. It opens no connection.
 - Add `purrack-acl`: Solid access control documents in WAC and ACP, the search
   for the document that controls a resource, and the local evaluation of both.
 - Add `purrack-write`: the conditional requests that create, replace, patch and

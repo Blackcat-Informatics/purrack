@@ -38,7 +38,7 @@ states what the work aims for.
 | [`purrack-solid`](crates/purrack-solid/README.md) | A Solid client that reads pods: profiles, storages, containers, type indexes, access control and notification descriptions, and sends subscriptions and inbox deliveries |
 | [`purrack-testkit`](crates/purrack-testkit/README.md) | Test support: an HTTP exchange that answers from a file |
 | [`purrack-notify`](crates/purrack-notify/README.md) | Solid Notifications descriptions, subscription requests, channels and messages |
-| [`purrack-oidc`](crates/purrack-oidc/README.md) | Solid-OIDC: DPoP proofs signed by a key that the caller holds, and the checks of an ID token |
+| [`purrack-oidc`](crates/purrack-oidc/README.md) | The steps of a Solid-OIDC login, DPoP proofs signed by a key that the caller holds, and the checks of an ID token |
 | [`purrack-acl`](crates/purrack-acl/README.md) | Solid access control documents, WAC and ACP, read, written and evaluated locally |
 | [`purrack-write`](crates/purrack-write/README.md) | The requests that write to a Solid pod, N3 Patch documents and the checks made before a request is sent |
 

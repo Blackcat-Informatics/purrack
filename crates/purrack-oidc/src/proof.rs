@@ -87,12 +87,7 @@ pub fn proof(
     if target.method.is_empty() || !target.method.bytes().all(is_token) {
         return Err(invalid("method"));
     }
-    let visible = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic());
-    let has_host = ["https://", "http://"]
-        .iter()
-        .filter_map(|scheme| target.url.strip_prefix(scheme))
-        .any(|rest| !rest.is_empty() && !rest.starts_with(['/', '?', '#']));
-    if !has_host || !visible(target.url) {
+    if !is_http_url(target.url) {
         return Err(invalid("URL"));
     }
     if !target.access_token.is_none_or(visible) {
@@ -136,4 +131,16 @@ pub fn proof(
 const fn is_token(byte: u8) -> bool {
     byte.is_ascii_alphanumeric()
         || matches!(byte, b'!' | b'#'..=b'\'' | b'*' | b'+' | b'-' | b'.' | b'^'..=b'`' | b'|' | b'~')
+}
+
+fn visible(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+/// Whether `url` is an absolute URL of HTTP or HTTPS that names a host.
+pub(crate) fn is_http_url(url: &str) -> bool {
+    let mut rests = ["https://", "http://"]
+        .iter()
+        .filter_map(|scheme| url.strip_prefix(scheme));
+    visible(url) && rests.any(|rest| !rest.is_empty() && !rest.starts_with(['/', '?', '#']))
 }
