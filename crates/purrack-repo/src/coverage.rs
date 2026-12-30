@@ -66,9 +66,9 @@ impl Repository {
     /// the same decisions holds exactly the records whose outcome is [`Outcome::Projected`]
     /// or [`Outcome::Stale`]. Its audience must also refuse the records of the collections
     /// that `collections` does not name, because the projection does not refuse them itself.
-    /// A record that the snapshot holds and `expected` does not name is [`Outcome::Projected`],
-    /// so a caller with an incomplete copy finds the gap by comparing its copy with the
-    /// outcomes, and not from this one. The signature of the commit is not checked: call
+    /// A record of the dataset that `expected` does not name is [`Outcome::Projected`], not a
+    /// separate outcome. A caller finds the records missing from its copy by comparing the
+    /// projected paths with `expected`. The signature of the commit is not checked: call
     /// [`Commit::verify`](crate::Commit::verify) first.
     ///
     /// # Errors
