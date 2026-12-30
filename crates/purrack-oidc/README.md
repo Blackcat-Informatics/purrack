@@ -31,11 +31,12 @@ opens no connection and holds no key. The caller sends each request.
 | Tokens | Only a token of the type `DPoP` is accepted. A provider that needs its nonce gives [`FlowError::NonceNeeded`], and the caller sends the request once more |
 | Algorithm | `ES256` alone. Some Solid servers offer other algorithms for a token and refuse them for a resource |
 | Signature | The crate contains no signing code. A [`ProofKey`] signs |
-| URL | A proof names the URL as the caller wrote it, without query and fragment. Servers compare it as text, so it must be the URL that is sent |
+| URL | A proof names the URL as the caller wrote it, without query and fragment. Servers compare it as text, so it must be the URL that is sent. One with userinfo or without a path gives no proof |
 | Repetition | The same clock, random bytes and target give the same proof if the key signs by RFC 6979 |
 | Access token | A request with an access token carries its hash. The token itself is not in the proof |
 | ID token | Only a token directly from the token endpoint over TLS may be read, since its signature is not checked. [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation) permits this |
-| Claims | `iss`, `azp`, `nonce` and the key in `cnf` must be the expected ones. `aud` must be an array with `solid` and the client. `webid`, `iat` and `exp` must be present, and `exp` must lie ahead. No tolerance is added to the time |
+| Claims | `iss`, `azp`, `nonce` and the key in `cnf` must be the expected ones. `aud` must be an array with `solid`, the client and nothing else. `webid` must be a URL of HTTP. `iat` and `exp` must be present, and `exp` must lie ahead. No tolerance is added to the time |
+| Community Solid Server | Version 7 gives an ID token that breaks two rules of Solid-OIDC, section 8.1: `aud` is the client alone, and `cnf` is absent. The caller accepts that form with [`TokenRules::CommunityServer`]. The other checks stay |
 | Errors | No error and no `Debug` text repeats a token, a secret, a code or a nonce. A refusal keeps the error code of the provider |
 
 Not in this crate: the profile that lists an issuer, the transport of the requests and the

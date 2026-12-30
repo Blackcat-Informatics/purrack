@@ -14,4 +14,4 @@ pub use flow::{Application, FlowError, Grant, Login, TokenRequest, Tokens};
 pub use key::{ProofKey, PublicKey, SignError};
 pub use proof::{ProofError, Target, proof};
 pub use provider::{Provider, ProviderError};
-pub use token::{Expected, IdToken, TokenError, UnconfirmedToken, read_id_token};
+pub use token::{Expected, IdToken, TokenError, TokenRules, UnconfirmedToken, read_id_token};

@@ -10,7 +10,8 @@
   that a resource's `acl` link names, and the walk to the WAC document that
   controls a resource, and the notification descriptions of a resource; it sends
   subscriptions to notification services and deliveries to an inbox, through the
-  HTTP exchange of the host.
+  HTTP exchange of the host. It logs in with Solid-OIDC, and a session
+  authenticates its requests to the origins that the caller names.
 - Add `purrack-testkit`: an implementation of PurRDF's HTTP exchange that answers
   from a file and reports each request that the file lacks.
 - Add `purrack-exchange`: the clock and entropy interfaces of a host, and the

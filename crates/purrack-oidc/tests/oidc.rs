@@ -7,8 +7,8 @@ use std::cell::Cell;
 
 use purrack_exchange::{Clock, Entropy, Unavailable, UnixTime};
 use purrack_oidc::{
-    Expected, IdToken, ProofError, ProofKey, PublicKey, SignError, Target, TokenError, proof,
-    read_id_token,
+    Expected, IdToken, ProofError, ProofKey, PublicKey, SignError, Target, TokenError, TokenRules,
+    proof, read_id_token,
 };
 use thin_rust_base64::{Whitespace, decode_to_slice, encode_to_slice, encoded_len};
 
@@ -134,6 +134,13 @@ fn the_proofs_of_rfc_9449_are_made_byte_for_byte() {
     let made = proof(&Recorded(RESOURCE_REQUEST), &host, target);
     assert_eq!(made.as_deref(), Ok(RESOURCE_REQUEST));
 
+    let target = Target {
+        url: "https://resource.example.org/protectedresource#top",
+        ..target
+    };
+    let made = proof(&Recorded(RESOURCE_REQUEST), &host, target);
+    assert_eq!(made.as_deref(), Ok(RESOURCE_REQUEST));
+
     assert_eq!(encode(&public_key().thumbprint()), THUMBPRINT);
 }
 
@@ -156,55 +163,61 @@ fn a_server_nonce_joins_the_claims() {
 fn a_target_that_cannot_be_sent_gives_no_proof_and_draws_nothing() {
     let host = Host::new(7, "-BwC3ESc6acc2lTc");
     let secret = Some("secret token\r\n");
+    let target = TOKEN_TARGET;
+    let url = |url| ("URL", Target { url, ..target });
+    let token = |access_token| {
+        (
+            "access token",
+            Target {
+                access_token,
+                ..target
+            },
+        )
+    };
+    let nonce = |nonce| ("nonce", Target { nonce, ..target });
     let targets = [
         (
             "method",
             Target {
                 method: "GET /",
-                ..TOKEN_TARGET
+                ..target
             },
         ),
         (
-            "URL",
+            "method",
             Target {
-                url: "/token",
-                ..TOKEN_TARGET
+                method: "",
+                ..target
             },
         ),
-        (
-            "URL",
-            Target {
-                url: "https:///token",
-                ..TOKEN_TARGET
-            },
-        ),
-        (
-            "URL",
-            Target {
-                url: "https://a.test/a b",
-                ..TOKEN_TARGET
-            },
-        ),
-        (
-            "access token",
-            Target {
-                access_token: secret,
-                ..TOKEN_TARGET
-            },
-        ),
-        (
-            "nonce",
-            Target {
-                nonce: Some(""),
-                ..TOKEN_TARGET
-            },
-        ),
+        url("/token"),
+        url("https:///token"),
+        url("https://:443/token"),
+        url("https://a.test/a b"),
+        // A proof is not secret, so a password in it would be told.
+        url("https://user:pw@a.test/x"),
+        // The request for a bare origin has the path `/`, and servers compare it.
+        url("https://a.test"),
+        url("https://a.test?x=1"),
+        token(secret),
+        token(Some("")),
+        nonce(Some("")),
+        nonce(Some("a\nb")),
+        nonce(Some("a\"b")),
     ];
     for (part, target) in targets {
         let made = proof(&Zeros, &host, target);
         assert_eq!(made, Err(ProofError::Target { part }), "{target:?}");
     }
     assert_eq!(host.drawn.get(), 0);
+    let shown = format!(
+        "{:?}",
+        Target {
+            url: "https://a.test/?key=secret",
+            ..target
+        }
+    );
+    assert!(!shown.contains("secret"));
 }
 
 #[test]
@@ -229,8 +242,9 @@ fn token(header: &str, claims: &str) -> String {
     format!("{}.{}.{}", part(header), part(claims), part("signature"))
 }
 
-fn read_at(text: &str, seconds: u64) -> Result<IdToken, TokenError> {
+fn read_by(rules: TokenRules, text: &str, seconds: u64) -> Result<IdToken, TokenError> {
     let expected = Expected {
+        rules,
         issuer: ISSUER,
         client_id: CLIENT,
         key: &public_key(),
@@ -240,6 +254,41 @@ fn read_at(text: &str, seconds: u64) -> Result<IdToken, TokenError> {
     let token = read_id_token(text, &expected)?;
     assert_eq!(token.webid(), "https://pod.test/card#me");
     token.confirm(&["https://other.test/".to_owned(), ISSUER.to_owned()])
+}
+
+fn read_at(text: &str, seconds: u64) -> Result<IdToken, TokenError> {
+    read_by(TokenRules::SolidOidc, text, seconds)
+}
+
+#[test]
+fn the_rules_of_the_community_server_accept_its_token_and_keep_the_other_checks() {
+    let read = |claims: &str| {
+        let text = token(r#"{"alg":"ES256"}"#, claims);
+        read_by(TokenRules::CommunityServer, &text, 1999)
+    };
+    // `aud` and `cnf` of version 7 of that server.
+    let cnf = r#","cnf":{"jkt":"0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I"}"#;
+    let list = r#"["https://app.test/id","solid"]"#;
+    let short = CLAIMS
+        .replace(cnf, "")
+        .replace(list, r#""https://app.test/id""#);
+    assert!(!short.contains("cnf") && !short.contains("solid"));
+    assert!(read(&short).is_ok());
+    assert!(read(CLAIMS).is_ok());
+    let strict = token(r#"{"alg":"ES256"}"#, &short);
+    assert_eq!(
+        read_at(&strict, 1999),
+        Err(TokenError::Claim { name: "aud" })
+    );
+
+    let mismatch = |name| Err(TokenError::Mismatch { name });
+    let other = short.replace(
+        r#""aud":"https://app.test/id""#,
+        r#""aud":"https://b.test/""#,
+    );
+    assert_eq!(read(&other), mismatch("aud"));
+    assert_eq!(read(&CLAIMS.replace("0ZcO", "1ZcO")), mismatch("jkt"));
+    assert_eq!(read(&short.replace("n1", "n2")), mismatch("nonce"));
 }
 
 #[test]
@@ -277,6 +326,20 @@ fn a_token_is_accepted_and_each_neighbor_with_one_fault_is_refused() {
         (r#""webid""#, r#""web""#, claim("webid")),
         ("2000", r#""2000""#, claim("exp")),
         (r#""iat":1000,"#, "", claim("iat")),
+        (
+            r#""solid"]"#,
+            r#""solid","https://evil.test"]"#,
+            mismatch("aud"),
+        ),
+        (r#""solid"]"#, r#""solid",5]"#, claim("aud")),
+        (r#""azp":"https://app.test/id","#, "", claim("azp")),
+        (r#""cnf""#, r#""x""#, claim("cnf")),
+        (r#"{"jkt":"#, r#"{"jkt":"a","jkt":"#, claim("cnf")),
+        (
+            "https://pod.test/card#me",
+            "file:///etc/passwd",
+            claim("webid"),
+        ),
         // Readers differ on which of two repeated claims counts.
         (
             r#""sub":"cat""#,
@@ -292,6 +355,7 @@ fn a_token_is_accepted_and_each_neighbor_with_one_fault_is_refused() {
 
     let unsigned = [
         token(r#"{"alg":"None"}"#, CLAIMS),
+        token(r#"{"alg":"none"}"#, CLAIMS),
         token("{}", CLAIMS),
         valid.rsplit_once('.').expect("a signature").0.to_owned() + ".",
         format!("{valid}="),
@@ -306,6 +370,7 @@ fn a_token_is_accepted_and_each_neighbor_with_one_fault_is_refused() {
 #[test]
 fn a_token_whose_issuer_the_profile_does_not_list_is_refused() {
     let expected = Expected {
+        rules: TokenRules::SolidOidc,
         issuer: ISSUER,
         client_id: CLIENT,
         key: &public_key(),

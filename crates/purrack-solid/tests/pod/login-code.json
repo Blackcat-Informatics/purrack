@@ -1,0 +1,239 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/card",
+        "headers": [
+          [
+            "accept",
+            "text/turtle, application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle"
+          ]
+        ],
+        "body": "<#me> <http://www.w3.org/ns/solid/terms#oidcIssuer> <https://login.test/> .\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://login.test/.well-known/openid-configuration",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"issuer\":\"https://login.test/\",\"authorization_endpoint\":\"https://login.test/auth\",\"token_endpoint\":\"https://login.test/token\",\"scopes_supported\":[\"openid\",\"webid\"],\"grant_types_supported\":[\"authorization_code\",\"client_credentials\"],\"dpop_signing_alg_values_supported\":[\"ES256\"],\"authorization_response_iss_parameter_supported\":true}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "https://login.test/token",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "content-type",
+            "application/x-www-form-urlencoded"
+          ],
+          [
+            "dpop",
+            "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6Imw4dEZyaHgtMzR0VjNoUklDUkRZOXpDa0RscEJoRjQyVVFVZldWQVdCRnMiLCJ5IjoiOVZFNGpmX09rX282NHpiVFRsY3VOSmFqSG10NnY5VERWclUwQ2R2R1JEQSIsImNydiI6IlAtMjU2In19.eyJqdGkiOiJCQVFFQkFRRUJBUUVCQVFFIiwiaHRtIjoiUE9TVCIsImh0dSI6Imh0dHBzOi8vbG9naW4udGVzdC90b2tlbiIsImlhdCI6MTUwMH0.uY_uB-FT9-xWI5igMeOEqmaf_ScUUi3ru7udNue-ruxDZw1Iczo_XQl99Tqwq3p6Gpq-Esz688rvxHTj1xwz1A"
+          ]
+        ],
+        "body": "grant_type=authorization_code&code=c1&redirect_uri=https%3A%2F%2Fapp.test%2Fback&code_verifier=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&client_id=https%3A%2F%2Fapp.test%2Fid"
+      },
+      "response": {
+        "status": 400,
+        "headers": [
+          [
+            "DPoP-Nonce",
+            "n1"
+          ]
+        ],
+        "body": "{\"error\":\"use_dpop_nonce\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "https://login.test/token",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "content-type",
+            "application/x-www-form-urlencoded"
+          ],
+          [
+            "dpop",
+            "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6Imw4dEZyaHgtMzR0VjNoUklDUkRZOXpDa0RscEJoRjQyVVFVZldWQVdCRnMiLCJ5IjoiOVZFNGpmX09rX282NHpiVFRsY3VOSmFqSG10NnY5VERWclUwQ2R2R1JEQSIsImNydiI6IlAtMjU2In19.eyJqdGkiOiJCUVVGQlFVRkJRVUZCUVVGIiwiaHRtIjoiUE9TVCIsImh0dSI6Imh0dHBzOi8vbG9naW4udGVzdC90b2tlbiIsImlhdCI6MTUwMCwibm9uY2UiOiJuMSJ9.XzWDf292IIyZ7i1dlTg58JNx1JOZ1xUokeDCHEHovuHLBFR4EWEQEjGxrqKLt4Qsspwh5YA-su6vG9Cg9Uk1Dg"
+          ]
+        ],
+        "body": "grant_type=authorization_code&code=c1&redirect_uri=https%3A%2F%2Fapp.test%2Fback&code_verifier=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&client_id=https%3A%2F%2Fapp.test%2Fid"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body": "{\"access_token\":\"a1\",\"token_type\":\"DPoP\",\"expires_in\":300,\"id_token\":\"eyJhbGciOiJFUzI1NiJ9.eyJ3ZWJpZCI6Imh0dHBzOi8vcG9kLnRlc3QvY2FyZCNtZSIsImlzcyI6Imh0dHBzOi8vbG9naW4udGVzdC8iLCJzdWIiOiJjYXQiLCJhdWQiOlsiaHR0cHM6Ly9hcHAudGVzdC9pZCIsInNvbGlkIl0sImF6cCI6Imh0dHBzOi8vYXBwLnRlc3QvaWQiLCJpYXQiOjE1MDAsImV4cCI6MjAwMCwibm9uY2UiOiJBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNIiwiY25mIjp7ImprdCI6IjBaY09DT1JaTll5LURXcHFxMzBqWnlKR0hUTjBkMkhnbEJWM3VpZ3VBNEkifX0.c2lnbmF0dXJl\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/card",
+        "headers": [
+          [
+            "accept",
+            "text/turtle, application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle"
+          ]
+        ],
+        "body": "<#me> <http://www.w3.org/ns/solid/terms#oidcIssuer> <https://login.test/> .\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/private/note?v=1",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ],
+          [
+            "authorization",
+            "DPoP a1"
+          ],
+          [
+            "dpop",
+            "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6Imw4dEZyaHgtMzR0VjNoUklDUkRZOXpDa0RscEJoRjQyVVFVZldWQVdCRnMiLCJ5IjoiOVZFNGpmX09rX282NHpiVFRsY3VOSmFqSG10NnY5VERWclUwQ2R2R1JEQSIsImNydiI6IlAtMjU2In19.eyJqdGkiOiJCZ1lHQmdZR0JnWUdCZ1lHIiwiaHRtIjoiR0VUIiwiaHR1IjoiaHR0cHM6Ly9wb2QudGVzdC9wcml2YXRlL25vdGUiLCJpYXQiOjE1MDAsImF0aCI6IjlWX3hiMmIwTTJBbWE1WGJiNF9zQWRkZ01RVkRCcTVLU3pnRm1QYlAwUlEifQ.-6-BwqwPmuQpklvzzxy0eXXYcy7oQ5RpSXA-d1qBVtBenLsnjs4tYAsJudwE6k60utoghpaumiPT_e8Z979JpA"
+          ]
+        ]
+      },
+      "response": {
+        "status": 401,
+        "headers": [
+          [
+            "WWW-Authenticate",
+            "DPoP error=\"use_dpop_nonce\", algs=\"ES256\""
+          ],
+          [
+            "DPoP-Nonce",
+            "p1"
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/private/note?v=1",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ],
+          [
+            "authorization",
+            "DPoP a1"
+          ],
+          [
+            "dpop",
+            "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6Imw4dEZyaHgtMzR0VjNoUklDUkRZOXpDa0RscEJoRjQyVVFVZldWQVdCRnMiLCJ5IjoiOVZFNGpmX09rX282NHpiVFRsY3VOSmFqSG10NnY5VERWclUwQ2R2R1JEQSIsImNydiI6IlAtMjU2In19.eyJqdGkiOiJCd2NIQndjSEJ3Y0hCd2NIIiwiaHRtIjoiR0VUIiwiaHR1IjoiaHR0cHM6Ly9wb2QudGVzdC9wcml2YXRlL25vdGUiLCJpYXQiOjE1MDAsImF0aCI6IjlWX3hiMmIwTTJBbWE1WGJiNF9zQWRkZ01RVkRCcTVLU3pnRm1QYlAwUlEiLCJub25jZSI6InAxIn0.9SFaxeZ_2tTWdjkD5Qja_Lk2SCoD2nX2Ory193jDkhtFxgrkzxPTG3p7EI4R9pmlr66tLgsqVDB9vMQNt4hmVA"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/plain"
+          ],
+          [
+            "DPoP-Nonce",
+            "p2"
+          ]
+        ],
+        "body": "private"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/private/note",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ],
+          [
+            "authorization",
+            "DPoP a1"
+          ],
+          [
+            "dpop",
+            "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6Imw4dEZyaHgtMzR0VjNoUklDUkRZOXpDa0RscEJoRjQyVVFVZldWQVdCRnMiLCJ5IjoiOVZFNGpmX09rX282NHpiVFRsY3VOSmFqSG10NnY5VERWclUwQ2R2R1JEQSIsImNydiI6IlAtMjU2In19.eyJqdGkiOiJDQWdJQ0FnSUNBZ0lDQWdJIiwiaHRtIjoiR0VUIiwiaHR1IjoiaHR0cHM6Ly9wb2QudGVzdC9wcml2YXRlL25vdGUiLCJpYXQiOjE1MDAsImF0aCI6IjlWX3hiMmIwTTJBbWE1WGJiNF9zQWRkZ01RVkRCcTVLU3pnRm1QYlAwUlEiLCJub25jZSI6InAyIn0.ookKCAsco-MzsQGOBdKwfCdLbScUNip7wSL7eopVOGzeIxQ78-oX89LB-00Vx9HME3WQpbYaNXdDpM1Ra_0kAw"
+          ]
+        ]
+      },
+      "response": {
+        "status": 403,
+        "headers": []
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://other.test/",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body": "other"
+      }
+    }
+  ]
+}

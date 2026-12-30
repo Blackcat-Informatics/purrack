@@ -90,11 +90,13 @@ dependencies = [
  "purrack-acl",
  "purrack-exchange",
  "purrack-notify",
+ "purrack-oidc",
  "purrack-testkit",
  "purrdf-iri",
  "purrdf-rdf",
  "purrdf-sparql-eval",
  "purrdf-xsd",
+ "thin-rust-sha2",
 ]
 
 [[package]]

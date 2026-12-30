@@ -35,8 +35,8 @@ fn is_turtle(media_type: &str) -> bool {
 pub const MAX_WALK_REQUESTS: usize = 32;
 
 /// Reads pods through the HTTP exchange of the host. Each read is a `GET`, and the only
-/// other request is a `POST` of a subscription or of a delivery to an inbox. The client
-/// adds no credentials.
+/// other request is a `POST` of a subscription, of a delivery to an inbox or for a token.
+/// The client adds no credentials. Over a [`Session`](crate::Session), its requests have them.
 #[derive(Clone, Debug)]
 pub struct Client<E> {
     exchange: E,

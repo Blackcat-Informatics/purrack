@@ -1,0 +1,85 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://login.test/.well-known/openid-configuration",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"issuer\":\"https://login.test/\",\"authorization_endpoint\":\"https://login.test/auth\",\"token_endpoint\":\"https://login.test/token\",\"scopes_supported\":[\"openid\",\"webid\"],\"grant_types_supported\":[\"authorization_code\",\"client_credentials\"],\"dpop_signing_alg_values_supported\":[\"ES256\"],\"authorization_response_iss_parameter_supported\":true}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "https://login.test/token",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "content-type",
+            "application/x-www-form-urlencoded"
+          ],
+          [
+            "dpop",
+            "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6Imw4dEZyaHgtMzR0VjNoUklDUkRZOXpDa0RscEJoRjQyVVFVZldWQVdCRnMiLCJ5IjoiOVZFNGpmX09rX282NHpiVFRsY3VOSmFqSG10NnY5VERWclUwQ2R2R1JEQSIsImNydiI6IlAtMjU2In19.eyJqdGkiOiJBUUVCQVFFQkFRRUJBUUVCIiwiaHRtIjoiUE9TVCIsImh0dSI6Imh0dHBzOi8vbG9naW4udGVzdC90b2tlbiIsImlhdCI6MTUwMH0.AmAn4nhLDlEg_89NUbBN61sXk7lVczjq8KLluz2MlR1YP921SoibNkKdSU0MLR9CzoN0Yljr9xiu72IHELEIrA"
+          ],
+          [
+            "authorization",
+            "Basic YWdlbnQ6czE="
+          ]
+        ],
+        "body": "grant_type=client_credentials&scope=webid"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body": "{\"access_token\":\"a2\",\"token_type\":\"DPoP\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/private/note",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ],
+          [
+            "authorization",
+            "DPoP a2"
+          ],
+          [
+            "dpop",
+            "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6Imw4dEZyaHgtMzR0VjNoUklDUkRZOXpDa0RscEJoRjQyVVFVZldWQVdCRnMiLCJ5IjoiOVZFNGpmX09rX282NHpiVFRsY3VOSmFqSG10NnY5VERWclUwQ2R2R1JEQSIsImNydiI6IlAtMjU2In19.eyJqdGkiOiJBZ0lDQWdJQ0FnSUNBZ0lDIiwiaHRtIjoiR0VUIiwiaHR1IjoiaHR0cHM6Ly9wb2QudGVzdC9wcml2YXRlL25vdGUiLCJpYXQiOjE1MDAsImF0aCI6IkxEcENTZGR3Y0FXR1NkdllJdHl2ZVZkWWI4NUNqUHNzcUl1VWRCN2Fpd2MifQ.ffz0Iedfe9oJmD7BDIxwDf6U-wlY31wzoJzMisL3PDiiFSsJbhQiMRUmQxPWiv4vF-j2edkxf9MGQF2wmNOgGQ"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body": "private"
+      }
+    }
+  ]
+}

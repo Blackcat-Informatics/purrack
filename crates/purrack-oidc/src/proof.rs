@@ -16,7 +16,8 @@ pub struct Target<'a> {
     /// The method, in the case in which it is sent.
     pub method: &'a str,
     /// The URL, in the exact spelling in which it is sent, since servers compare
-    /// it as text. The proof leaves out its query and fragment.
+    /// it as text. The proof leaves out its query and fragment. It needs a path, so
+    /// the root is `https://pod.test/`, and it can have no userinfo.
     pub url: &'a str,
     /// The access token that the request presents. A token request has none.
     pub access_token: Option<&'a str>,
@@ -87,13 +88,15 @@ pub fn proof(
     if target.method.is_empty() || !target.method.bytes().all(is_token) {
         return Err(invalid("method"));
     }
-    if !is_http_url(target.url) {
+    if !is_http_url(target.url) || !has_path(target.url) {
         return Err(invalid("URL"));
     }
     if !target.access_token.is_none_or(visible) {
         return Err(invalid("access token"));
     }
-    if !target.nonce.is_none_or(visible) {
+    // RFC 9449, section 8.1, leaves out the quotation mark and the backslash.
+    let is_nonce = |nonce: &str| visible(nonce) && !nonce.contains(['"', '\\']);
+    if !target.nonce.is_none_or(is_nonce) {
         return Err(invalid("nonce"));
     }
 
@@ -137,10 +140,24 @@ fn visible(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
-/// Whether `url` is an absolute URL of HTTP or HTTPS that names a host.
+/// Whether `url` is an absolute URL of HTTP or HTTPS that names a host and has no
+/// userinfo, which RFC 9110 forbids in a request.
 pub(crate) fn is_http_url(url: &str) -> bool {
-    let mut rests = ["https://", "http://"]
-        .iter()
-        .filter_map(|scheme| url.strip_prefix(scheme));
-    visible(url) && rests.any(|rest| !rest.is_empty() && !rest.starts_with(['/', '?', '#']))
+    visible(url)
+        && after_scheme(url).is_some_and(|rest| {
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            !authority.is_empty() && !authority.starts_with(':') && !authority.contains('@')
+        })
+}
+
+/// Whether `url` has the path that a request sends, which starts with a slash.
+fn has_path(url: &str) -> bool {
+    after_scheme(url)
+        .and_then(|rest| rest.find(['/', '?', '#']).and_then(|at| rest.get(at..)))
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn after_scheme(url: &str) -> Option<&str> {
+    url.strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
 }

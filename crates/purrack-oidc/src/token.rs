@@ -8,10 +8,26 @@ use purrdf_lex::json::{self, Value};
 
 use crate::base64url;
 use crate::key::PublicKey;
+use crate::proof::is_http_url;
+
+/// Which form of ID token a provider gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenRules {
+    /// The form of Solid-OIDC, section 8.1: `aud` is an array with `solid` and the
+    /// client, and `cnf` names the key.
+    SolidOidc,
+    /// The form of the Community Solid Server, version 7. Its ID token names the
+    /// client alone in `aud`, as a text, and has no `cnf`. It puts `solid` and the
+    /// key into the access token, which the server of a resource checks. The form of
+    /// the specification is accepted too, and a `cnf` that is there must match.
+    CommunityServer,
+}
 
 /// What the client knows before it reads a token.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Expected<'a> {
+    /// The form of token that the provider gives.
+    pub rules: TokenRules,
     /// The issuer whose token endpoint gave the token, in its exact spelling.
     pub issuer: &'a str,
     /// The identifier of this client.
@@ -22,6 +38,17 @@ pub struct Expected<'a> {
     pub nonce: Option<&'a str>,
     /// The time now.
     pub now: UnixTime,
+}
+
+/// Shows no nonce, since it is a secret of the login.
+impl fmt::Debug for Expected<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Expected")
+            .field("rules", &self.rules)
+            .field("issuer", &self.issuer)
+            .field("client_id", &self.client_id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// An ID token whose issuer the profile of its WebID has not confirmed yet.
@@ -121,7 +148,7 @@ impl fmt::Display for TokenError {
 impl core::error::Error for TokenError {}
 
 /// Read an ID token that came directly from the token endpoint of its issuer over
-/// TLS, and check its claims by Solid-OIDC, section 8.1.
+/// TLS, and check its claims by the rules in `expected`.
 ///
 /// **The signature is not checked.** [Section 3.1.3.7 of the core
 /// specification](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation) permits
@@ -147,31 +174,59 @@ pub fn read_id_token(text: &str, expected: &Expected<'_>) -> Result<UnconfirmedT
     let issuer = string(&claims, "iss")?;
     same("iss", issuer, expected.issuer)?;
     same("azp", string(&claims, "azp")?, expected.client_id)?;
-    let audience = claims.get("aud").and_then(Value::as_array);
-    let audience = audience.ok_or(TokenError::Claim { name: "aud" })?;
-    let names = |name: &str| audience.iter().any(|value| value.as_str() == Some(name));
-    if !names("solid") || !names(expected.client_id) {
-        return Err(TokenError::Mismatch { name: "aud" });
-    }
+    check_audience(claims.get("aud"), expected)?;
     if let Some(nonce) = expected.nonce {
         same("nonce", string(&claims, "nonce")?, nonce)?;
     }
-    let confirmation = claims.get("cnf").filter(|value| is_plain_object(value));
-    let confirmation = confirmation.ok_or(TokenError::Claim { name: "cnf" })?;
-    let bound = base64url::decode(string(confirmation, "jkt")?);
-    if bound.as_deref() != Some(&expected.key.thumbprint()[..]) {
-        return Err(TokenError::Mismatch { name: "jkt" });
+    if claims.get("cnf").is_some() || expected.rules == TokenRules::SolidOidc {
+        let confirmation = claims.get("cnf").filter(|value| is_plain_object(value));
+        let confirmation = confirmation.ok_or(TokenError::Claim { name: "cnf" })?;
+        let bound = base64url::decode(string(confirmation, "jkt")?);
+        if bound.as_deref() != Some(&expected.key.thumbprint()[..]) {
+            return Err(TokenError::Mismatch { name: "jkt" });
+        }
     }
     seconds(&claims, "iat")?;
     let expires = seconds(&claims, "exp")?;
     if expected.now.seconds() >= expires {
         return Err(TokenError::Expired);
     }
+    // The caller gets the document of the WebID, so it must be one of the web.
+    let webid = string(&claims, "webid")?;
+    if !is_http_url(webid) {
+        return Err(TokenError::Claim { name: "webid" });
+    }
     Ok(UnconfirmedToken(IdToken {
-        webid: string(&claims, "webid")?.to_owned(),
+        webid: webid.to_owned(),
         issuer: issuer.to_owned(),
         expires,
     }))
+}
+
+/// The audience is this client and, by the specification, `solid`. A token with any
+/// other audience is refused, as the core specification requires in section 3.1.3.7.
+fn check_audience(audience: Option<&Value>, expected: &Expected<'_>) -> Result<(), TokenError> {
+    let mismatch = TokenError::Mismatch { name: "aud" };
+    let invalid = TokenError::Claim { name: "aud" };
+    let audience = audience.ok_or(invalid)?;
+    if expected.rules == TokenRules::CommunityServer
+        && let Some(audience) = audience.as_str()
+    {
+        return same("aud", audience, expected.client_id);
+    }
+    let (mut client, mut solid) = (false, false);
+    for value in audience.as_array().ok_or(invalid)? {
+        match value.as_str().ok_or(invalid)? {
+            name if name == expected.client_id => client = true,
+            "solid" => solid = true,
+            _ => return Err(mismatch),
+        }
+    }
+    if client && solid {
+        Ok(())
+    } else {
+        Err(mismatch)
+    }
 }
 
 /// Read one part of a token, which is an object.
