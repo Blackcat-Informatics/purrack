@@ -119,7 +119,9 @@ pub struct WriteRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RequestError {
-    /// The media type is not a `type/subtype` pair. Every write carries one.
+    /// The media type is not a `type/subtype` pair. A request with a body states the
+    /// media type of that body, even if the body has zero bytes. A request without a
+    /// body states none.
     MediaType {
         /// The value as given.
         value: String,
