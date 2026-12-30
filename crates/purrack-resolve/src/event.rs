@@ -19,8 +19,8 @@ pub enum EventOutcome {
     /// The account has the status that its host states.
     Status,
     /// The document was read again, and this is the state of the handle that it claims. After
-    /// an error the account is stale, and no host may write for it until
-    /// [`Resolver::refresh`] succeeds.
+    /// an error the account is stale, and also if the clock went back. No host may then write
+    /// for it until [`Resolver::refresh`] takes a document.
     Identity(Result<Confirmation, ResolveError>),
 }
 

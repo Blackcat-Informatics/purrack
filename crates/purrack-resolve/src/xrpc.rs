@@ -5,7 +5,7 @@
 
 use core::fmt;
 
-use purrack_atproto::{AtIdentifier, Did, Handle, Object as Fields};
+use purrack_atproto::{AtIdentifier, Data, Did, Handle, Object as Fields};
 use purrack_exchange::TxtLookup;
 use purrack_identity::{
     Answer, Draft, DraftError, Endpoint, History, KemKey, Method, RotationKey, SecretKey,
@@ -66,7 +66,7 @@ impl core::error::Error for XrpcError {}
 impl From<ResolveError> for XrpcError {
     fn from(error: ResolveError) -> Self {
         match error {
-            ResolveError::Method(_) => Self::invalid("this server does not resolve such a DID"),
+            ResolveError::Method(_) => Self::invalid("the method does not serve such a DID"),
             ResolveError::NotFound => Self::of(400, "DidNotFound", "there is no such DID"),
             ResolveError::Gone => Self::of(400, "DidDeactivated", "the DID ended"),
             _ => Self::upstream("the server of the DID gave no valid answer"),
@@ -88,7 +88,7 @@ impl From<PublishError> for XrpcError {
 impl From<DraftError> for XrpcError {
     fn from(error: DraftError) -> Self {
         match error {
-            DraftError::Sign(_) => Self::of(500, "InternalServerError", "the server cannot sign"),
+            DraftError::Sign(_) => CANNOT_SIGN,
             _ => Self::invalid("the values give no valid operation"),
         }
     }
@@ -141,11 +141,28 @@ impl LocalAccount {
         )
     }
 
+    /// Sign with the rotation key of this server, and with no other key of the host.
+    fn sign(&self, draft: &Draft, key: &impl SecretKey) -> Result<Fields, XrpcError> {
+        if key.public_key() != self.rotation_key.0 {
+            return Err(CANNOT_SIGN);
+        }
+        Ok(draft.sign_with(key)?)
+    }
+
     /// Refuse a state in which this server could no longer serve the account.
     fn check(&self, next: &History) -> Result<(), XrpcError> {
-        let state = next
-            .current()
-            .and_then(|operation| operation.state.as_ref());
+        let operation = next.current();
+        let state = operation.and_then(|operation| operation.state.as_ref());
+        // As it was sent: an unusable key is not the same as none.
+        let kem =
+            operation.and_then(
+                |operation| match operation.signed.get("verificationMethods") {
+                    Some(Data::Object(methods)) => methods.get("atproto_kem"),
+                    _ => None,
+                },
+            );
+        let own_kem = self.kem_key.as_ref();
+        let own_kem = own_kem.map(|key| Data::String(key.public_key().to_did_key()));
         let state = state.ok_or(XrpcError::invalid("the operation ends the DID"))?;
         let identity = &state.identity;
         for (holds, message) in [
@@ -162,7 +179,7 @@ impl LocalAccount {
                 "the operation names another signing key",
             ),
             (
-                identity.kem_key() == self.kem_key.as_ref(),
+                kem == own_kem.as_ref(),
                 "the operation names another key for Spaces",
             ),
             (
@@ -198,7 +215,8 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
     ///
     /// # Errors
     /// [`XrpcError`], with the name `DidNotFound` or `DidDeactivated` if the server of the
-    /// DID says so.
+    /// DID says so with the status 404 or 410. The PLC directory answers 404 also for a DID
+    /// that ended.
     pub fn resolve_did(&self, did: &str) -> Result<Value, XrpcError> {
         let did = Did::new(did).map_err(|_error| XrpcError::invalid("this is no DID"))?;
         let (_, document) = self.document(&did)?;
@@ -258,7 +276,7 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
         let history = self.history(&account.did, verify)?;
         let mut draft = draft(&history)?;
         draft.replace(input)?;
-        let operation = draft.sign_with(key)?;
+        let operation = account.sign(&draft, key)?;
         let text = operation.to_json();
         self.append(history, operation, now, verify)?;
         let operation = json::read(&text);
@@ -319,7 +337,7 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
         let history = self.history(&account.did, verify)?;
         let mut draft = draft(&history)?;
         draft.set_handle(&handle);
-        let next = self.append(history, draft.sign_with(key)?, now, verify)?;
+        let next = self.append(history, account.sign(&draft, key)?, now, verify)?;
         let renamed = LocalAccount {
             handle,
             ..account.clone()
@@ -346,6 +364,7 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
     }
 }
 
+const CANNOT_SIGN: XrpcError = XrpcError::of(500, "InternalServerError", "the server cannot sign");
 const INVALID_HANDLE: XrpcError = XrpcError::invalid("this is no handle");
 const NO_HANDLE: XrpcError =
     XrpcError::of(400, "HandleNotFound", "the handle names no one account");

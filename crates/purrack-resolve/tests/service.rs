@@ -150,7 +150,7 @@ fn log(history: &History) -> String {
 
 /// The directory takes the last operation of `next`, if `replaced` is still in force.
 fn post(next: &History, replaced: Option<&Cid>, answer: &str) -> String {
-    let matched = replaced.map_or_else(String::new, |cid| format!(r#",["if-match","{cid}"]"#));
+    let matched = replaced.map_or_else(String::new, |cid| format!(r#",["if-match","\"{cid}\""]"#));
     let body = next
         .operations()
         .last()
@@ -233,6 +233,7 @@ fn the_directory_takes_an_operation_only_in_place_of_the_one_it_follows() {
     for answer in [
         r#""response":{"status":502}"#,
         r#""response":{"status":302}"#,
+        r#""response":{"status":200,"finalUrl":"https://elsewhere.test/"}"#,
         r#""transport":"refused""#,
     ] {
         let unknown = publish(answer);
@@ -287,7 +288,13 @@ fn an_account_takes_a_handle_that_names_it() {
             &ROTATION,
             "UpstreamFailure",
         ),
-        (vec![named, log(&history)], &commits, "InternalServerError"),
+        (
+            vec![named.clone(), log(&history)],
+            &commits,
+            "InternalServerError",
+        ),
+        // The key of the owner could sign it, but it is not the key of this server.
+        (vec![named, log(&history)], &RECOVERY, "InternalServerError"),
     ] {
         let refused = update(&exchanges, key).expect_err("a refusal");
         assert_eq!(refused.name, error);
@@ -321,7 +328,12 @@ fn an_operation_that_takes_the_account_away_is_signed_and_not_submitted() {
     let replaced = history.operations()[0].cid;
     let sent = post(&same, Some(&replaced), TAKEN);
     assert_eq!(submit(&same, &[log(&history), sent]), Ok(same));
-    let changes: [&dyn Fn(&mut Draft); 5] = [
+    // It is no P-256 key, so nobody can use it for Spaces.
+    let unusable = fields(&format!(
+        r#"{{"verificationMethods":{{"atproto":"did:key:{SERVER}","atproto_kem":"did:key:{SERVER}"}}}}"#
+    ));
+    let changes: [&dyn Fn(&mut Draft); 6] = [
+        &|draft| draft.replace(&unusable).expect("a change"),
         &|draft| draft.set_host(&endpoint("https://there.test")),
         &|draft| draft.set_handle(&handle("other.test")),
         &|draft| draft.set_signing_key(&SigningKey(public(OWNER))),

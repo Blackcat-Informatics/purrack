@@ -124,16 +124,23 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
         let replaced = before
             .iter()
             .rfind(|earlier| earlier.undone_by.is_none() || earlier.undone_by == index)
-            .map(|earlier| earlier.cid.to_string());
+            // An entity tag stands in quotes, and the directory compares them too.
+            .map(|earlier| format!("\"{}\"", earlier.cid));
         let mut headers = vec![("content-type", "application/json")];
-        if let Some(cid) = &replaced {
-            headers.push(("if-match", cid));
+        if let Some(tag) = &replaced {
+            headers.push(("if-match", tag));
         }
         let url = Method::Plc.document_url(next.did(), &self.directory);
         let body = operation.signed.to_json();
         let sent = self.send(HttpMethod::Post, &url, &headers, body.as_bytes());
         let unknown = |error| Err(PublishError::Unknown(error));
         match sent {
+            // Another address answered, so nobody knows what the directory got.
+            Ok(HttpOutcome::Response(response))
+                if response.final_url.as_ref().is_some_and(|last| *last != url) =>
+            {
+                unknown(ResolveError::Redirected)
+            }
             Ok(HttpOutcome::Response(response)) => match response.status.code() {
                 200..=299 => Ok(()),
                 status @ 400..=499 => Err(PublishError::Refused(status)),
@@ -233,13 +240,22 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
     ///
     /// If the server says that the DID has no document, that [refutes](Account::refute) the
     /// last one, also if the clock went back, and no host may write for the account. After
-    /// any other error the last document holds until its age ends the right to write.
+    /// any other error the last document holds until its age ends the right to write. A
+    /// document that is not taken because the clock went back also refutes the last one, if
+    /// the two differ.
     ///
     /// # Errors
     /// The [`ResolveError`] of [`identity`](Self::identity).
     pub fn refresh(&self, account: &mut Account, started: i64) -> Result<bool, ResolveError> {
         match self.identity(account.identity().did()) {
-            Ok(identity) => Ok(account.refresh(identity, started)),
+            Ok(identity) => {
+                let same = identity == *account.identity();
+                let taken = account.refresh(identity, started);
+                if !taken && !same {
+                    account.refute(started);
+                }
+                Ok(taken)
+            }
             Err(error) => {
                 if error.is_absence() {
                     account.refute(started);

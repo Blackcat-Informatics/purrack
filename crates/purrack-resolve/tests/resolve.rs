@@ -352,6 +352,14 @@ fn a_stale_host_loses_the_right_to_write_and_an_outage_takes_nothing() {
             assert_eq!(write(&account), Ok(()));
         });
     }
+    // A document that differs counts then too, and an equal one changes nothing.
+    for (text, write) in [(&new, Err(WriteRefusal::Stale)), (&old, Ok(()))] {
+        with(NO_DNS, &[status(DOG_URL, 200, text)], |resolver| {
+            let mut account = account.clone();
+            assert_eq!(resolver.refresh(&mut account, -50), Ok(false));
+            assert_eq!(account.check_writer(&host, &key, 10, 1000), write);
+        });
+    }
     let (outage, write) = after(down(DOG_URL));
     assert!(
         matches!(outage, Err(ResolveError::Exchange(_))),
