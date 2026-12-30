@@ -1,0 +1,96 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/open",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<open.meta>; rel=\"describedby\""
+          ]
+        ],
+        "body": "open"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/open.meta",
+        "headers": [
+          [
+            "accept",
+            "application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/ld+json"
+          ]
+        ],
+        "body": "[{\"@id\": \"https://pod.test/open\", \"http://www.w3.org/ns/solid/notifications#channel\": [{\"@id\": \"https://pod.test/channels/1\"}]}, {\"@id\": \"https://pod.test/channels/1\", \"@type\": [\"http://www.w3.org/ns/solid/notifications#WebSocketChannel2023\"], \"http://www.w3.org/ns/solid/notifications#topic\": [{\"@id\": \"https://pod.test/open\"}], \"http://www.w3.org/ns/solid/notifications#receiveFrom\": [{\"@id\": \"wss://pod.test/1\"}], \"http://www.w3.org/ns/solid/notifications#rate\": [{\"@value\": \"PT1M\", \"@type\": \"http://www.w3.org/2001/XMLSchema#duration\"}]}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/untyped",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<untyped.meta>; rel=\"describedby\""
+          ]
+        ],
+        "body": "untyped"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/untyped.meta",
+        "headers": [
+          [
+            "accept",
+            "application/ld+json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/ld+json"
+          ]
+        ],
+        "body": "[{\"@id\": \"https://pod.test/untyped\", \"http://www.w3.org/ns/solid/notifications#subscription\": [{\"@id\": \"https://pod.test/subscribe\"}]}]"
+      }
+    }
+  ]
+}

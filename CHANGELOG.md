@@ -18,7 +18,9 @@
   header fields `Link`, `WWW-Authenticate`, `ETag`, `Allow`, `Accept-Patch`,
   `Accept-Post` and `Accept-Put`.
 - Add `purrack-notify`: the descriptions, subscriptions, channels and messages of
-  the Solid Notifications Protocol. It opens no connection.
+  the Solid Notifications Protocol, in the forms of the protocol and of Community
+  Solid Server 7.3.1, and the events of a WebSocket channel over a connection of
+  the host. It opens no connection.
 - Add `purrack-oidc`: the steps of a Solid-OIDC login, for a person and for an
   agent, the Client ID Document of an application, DPoP proofs with `ES256`,
   signed by a key that the caller holds, and the claim checks of an ID token. It

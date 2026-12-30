@@ -5,9 +5,11 @@
 //! inbox. The protocol reads each document as [`purrack_notify`] does.
 
 use purrack_notify::{
-    Channel, DecodeError, Description, JSON_LD, SubscriptionRequest, read_description,
-    read_subscription_response,
+    Channel, DecodeError, Description, Features, JSON_LD, NAMESPACE, Service, SubscriptionRequest,
+    read_description, read_subscription_response, short_name,
 };
+use purrdf_iri::vocab::rdf;
+use purrdf_rdf::{RdfDataset, TermRef};
 use purrdf_sparql_eval::{HttpExchange, HttpMethod};
 
 use crate::client::{Client, http_url, success};
@@ -18,18 +20,20 @@ use crate::vocab::STORAGE_DESCRIPTION;
 impl<E: HttpExchange> Client<E> {
     /// Read the notification descriptions that a resource names, through its `describedby`
     /// links and the link to its storage's description. Each is read as JSON-LD, and gives the
-    /// subscription services and the channels that it describes.
+    /// subscription services and the channels that it describes. A description in another
+    /// JSON-LD form than that of the protocol, such as the expanded form that Community Solid
+    /// Server gives, is read as RDF.
     ///
     /// `describedby` is the general link to a resource's description, so a target that is not
     /// a notification description is passed over: one that is not `application/ld+json`, or
-    /// one that does not use the notifications context. A target that is one and does not
-    /// parse is an error. The result is empty if no target is a notification description.
+    /// one with a `@context` that the client does not load. A target that is a notification
+    /// description and does not parse is an error. The result is empty if no target is one.
     ///
     /// # Errors
     /// [`ReadError::LinkField`] if a line of `Link` is malformed and no description is found, any
     /// [`ReadError`] of getting a target, including [`ReadError::Status`] for a target that
     /// answers with a failure, and [`ReadError::Notification`] for a notification description
-    /// that does not parse.
+    /// that does not parse, and [`ReadError::Document`] for an expanded one whose RDF does not parse.
     pub fn notification_descriptions(&self, url: &str) -> Result<Vec<Description>, ReadError> {
         let resource = self.get(url)?;
         let mut targets = resource.related("describedby")?;
@@ -38,9 +42,7 @@ impl<E: HttpExchange> Client<E> {
         targets.dedup();
         let mut found = Vec::new();
         for target in &targets {
-            if let Some(description) = self.description(target)? {
-                found.push(description);
-            }
+            found.extend(self.descriptions_in(target)?);
         }
         if let (true, Some(error)) = (found.is_empty(), resource.link_faults().first()) {
             return Err(ReadError::LinkField {
@@ -51,8 +53,8 @@ impl<E: HttpExchange> Client<E> {
         Ok(found)
     }
 
-    /// Read one target, or `None` if it is not a notification description.
-    fn description(&self, target: &str) -> Result<Option<Description>, ReadError> {
+    /// Read one target, which gives nothing if it is not a notification description.
+    fn descriptions_in(&self, target: &str) -> Result<Vec<Description>, ReadError> {
         let response = success(self.exchange_with(
             HttpMethod::Get,
             &http_url(target)?,
@@ -60,12 +62,20 @@ impl<E: HttpExchange> Client<E> {
             &[],
         )?)?;
         if !is_json_ld(&response) {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         let text = json_ld_text(&response)?;
         match read_description(text) {
-            Ok(description) => Ok(Some(description)),
-            Err(DecodeError::UnknownContext) => Ok(None),
+            Ok(description) => Ok(vec![description]),
+            // A document that names a remote context is another document and is passed over.
+            // A document with an inline context or none is read as RDF, and each fault is reported.
+            Err(DecodeError::UnknownContext) => {
+                if names_a_remote_context(text) {
+                    return Ok(Vec::new());
+                }
+                let dataset = response.dataset()?;
+                descriptions(&dataset).map_err(|error| notification(&response, error))
+            }
             Err(error) => Err(notification(&response, error)),
         }
     }
@@ -154,4 +164,226 @@ fn notification(response: &Resource, error: DecodeError) -> ReadError {
         url: response.url().to_owned(),
         error: Box::new(error),
     }
+}
+
+/// The terms whose values are IRIs in the context of the protocol. A blank node or a literal
+/// in their place is refused.
+const IRI_TERMS: [&str; 8] = [
+    "subscription",
+    "channel",
+    "channelType",
+    "feature",
+    "topic",
+    "receiveFrom",
+    "sendTo",
+    "sender",
+];
+
+/// The terms whose values are literals. A blank node in their place is refused.
+const LITERAL_TERMS: [&str; 5] = ["startAt", "endAt", "state", "rate", "accept"];
+
+/// Read the notification descriptions in the default graph of `dataset`: each subject with a
+/// `notify:subscription` or a `notify:channel`. A blank node in their place has no identifier.
+fn descriptions(dataset: &RdfDataset) -> Result<Vec<Description>, DecodeError> {
+    let mut subjects: Vec<&str> = Vec::new();
+    for quad in dataset.quad_refs().filter(|quad| quad.g.is_none()) {
+        let TermRef::Iri(predicate) = quad.p else {
+            continue;
+        };
+        if !matches!(notify_term(predicate), Some("subscription" | "channel")) {
+            continue;
+        }
+        match quad.s {
+            TermRef::Iri(subject) if !subjects.contains(&subject) => subjects.push(subject),
+            TermRef::Iri(_) => {}
+            _ => return Err(DecodeError::Missing { field: "id" }),
+        }
+    }
+    subjects.sort_unstable();
+    let description = |subject: &str| {
+        let node = Node { dataset, subject };
+        node.check_objects("subscription", true, |p| {
+            notify_term(p) == Some("subscription")
+        })?;
+        node.check_objects("channel", true, |p| notify_term(p) == Some("channel"))?;
+        Ok(Description {
+            id: subject.to_owned(),
+            services: node.each("subscription", |service| {
+                service.check_terms()?;
+                Ok(Service {
+                    id: service.subject.to_owned(),
+                    channel_type: short_name(service.iri("channelType")?).to_owned(),
+                    features: service.names("feature"),
+                })
+            })?,
+            channels: node.each("channel", |channel| {
+                channel.check_terms()?;
+                Ok(Channel {
+                    id: channel.subject.to_owned(),
+                    channel_type: channel.channel_type()?,
+                    topics: channel.at_least_one("topic")?,
+                    receive_from: channel.optional("receiveFrom")?,
+                    send_to: channel.optional("sendTo")?,
+                    sender: channel.optional("sender")?,
+                    features: Features {
+                        start_at: channel.optional("startAt")?,
+                        end_at: channel.optional("endAt")?,
+                        state: channel.optional("state")?,
+                        rate: channel.optional("rate")?,
+                        accept: channel.optional("accept")?,
+                    },
+                })
+            })?,
+        })
+    };
+    subjects.into_iter().map(description).collect()
+}
+
+/// The name of a term in the notifications namespace.
+fn notify_term(iri: &str) -> Option<&str> {
+    iri.strip_prefix(NAMESPACE)
+}
+
+/// A subject of the default graph, and its values for the terms of the protocol.
+#[derive(Clone, Copy)]
+struct Node<'a> {
+    dataset: &'a RdfDataset,
+    subject: &'a str,
+}
+
+impl<'a> Node<'a> {
+    /// Refuse a value of a predicate that is not what the protocol allows in its place. A blank
+    /// node in a service or channel place has no identifier. A literal is refused where an IRI
+    /// is required, and a blank node anywhere else.
+    fn check_objects(
+        self,
+        field: &'static str,
+        iri_only: bool,
+        matches: impl Fn(&str) -> bool,
+    ) -> Result<(), DecodeError> {
+        let quads = self.dataset.quad_refs().filter(|quad| quad.g.is_none());
+        for quad in quads {
+            let (TermRef::Iri(subject), TermRef::Iri(predicate)) = (quad.s, quad.p) else {
+                continue;
+            };
+            if subject != self.subject || !matches(predicate) {
+                continue;
+            }
+            match quad.o {
+                TermRef::Iri(_) => {}
+                TermRef::Blank { .. } if matches!(field, "subscription" | "channel") => {
+                    return Err(DecodeError::Missing { field: "id" });
+                }
+                TermRef::Blank { .. } => return Err(DecodeError::NotText { field }),
+                _ if iri_only => return Err(DecodeError::NotText { field }),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Check every term of the protocol that this node has.
+    fn check_terms(self) -> Result<(), DecodeError> {
+        for term in IRI_TERMS {
+            self.check_objects(term, true, |p| notify_term(p) == Some(term))?;
+        }
+        for term in LITERAL_TERMS {
+            self.check_objects(term, false, |p| notify_term(p) == Some(term))?;
+        }
+        self.check_objects("type", true, |p| p == rdf::TYPE)
+    }
+
+    /// The IRIs and the texts of literals that a predicate gives, in a fixed order.
+    fn objects(self, matches: impl Fn(&str) -> bool) -> Vec<&'a str> {
+        let quads = self.dataset.quad_refs().filter(|quad| quad.g.is_none());
+        let mut found: Vec<_> = quads
+            .filter_map(|quad| match (quad.s, quad.p, quad.o) {
+                (
+                    TermRef::Iri(subject),
+                    TermRef::Iri(predicate),
+                    TermRef::Iri(value) | TermRef::Literal { lexical: value, .. },
+                ) if subject == self.subject && matches(predicate) => Some(value),
+                _ => None,
+            })
+            .collect();
+        found.sort_unstable();
+        found
+    }
+
+    fn values(self, term: &str) -> Vec<&'a str> {
+        self.objects(|predicate| notify_term(predicate) == Some(term))
+    }
+
+    fn each<T>(
+        self,
+        term: &str,
+        read: impl Fn(Self) -> Result<T, DecodeError>,
+    ) -> Result<Vec<T>, DecodeError> {
+        let nodes = self.values(term).into_iter();
+        nodes
+            .map(|subject| read(Self { subject, ..self }))
+            .collect()
+    }
+
+    fn names(self, term: &str) -> Vec<String> {
+        let values = self.values(term).into_iter();
+        values.map(|name| short_name(name).to_owned()).collect()
+    }
+
+    fn at_least_one(self, field: &'static str) -> Result<Vec<String>, DecodeError> {
+        let found = self.values(field);
+        if found.is_empty() {
+            return Err(DecodeError::Missing { field });
+        }
+        Ok(found.into_iter().map(str::to_owned).collect())
+    }
+
+    fn optional(self, field: &'static str) -> Result<Option<String>, DecodeError> {
+        match self.values(field)[..] {
+            [] => Ok(None),
+            [value] => Ok(Some(value.to_owned())),
+            _ => Err(DecodeError::NotText { field }),
+        }
+    }
+
+    /// The one IRI that `term` gives. None or several are refused.
+    fn iri(self, term: &'static str) -> Result<&'a str, DecodeError> {
+        match self.values(term)[..] {
+            [value] => Ok(value),
+            [] => Err(DecodeError::Missing { field: term }),
+            _ => Err(DecodeError::NotText { field: term }),
+        }
+    }
+
+    /// The one type of a channel. Types outside the namespace of the protocol do not count,
+    /// unless no other is there.
+    fn channel_type(self) -> Result<String, DecodeError> {
+        let field = "type";
+        let types = self.objects(|predicate| predicate == rdf::TYPE);
+        let known: Vec<_> = types.iter().filter_map(|name| notify_term(name)).collect();
+        match (&known[..], &types[..]) {
+            ([one], _) | ([], [one]) => Ok((*one).to_owned()),
+            ([], []) => Err(DecodeError::Missing { field }),
+            _ => Err(DecodeError::NotText { field }),
+        }
+    }
+}
+
+/// Whether a node of the document, or one of the items of a root array, names a remote context:
+/// a string, or an array that holds one. An inline context object needs no loading, so it does
+/// not count. The text has been read as JSON already.
+fn names_a_remote_context(text: &str) -> bool {
+    use purrdf_lex::json::Value;
+    let Ok(document) = purrdf_lex::json::read(text) else {
+        return false;
+    };
+    let nodes: Vec<&Value> = match &document {
+        Value::Array(items) => items.iter().collect(),
+        other => vec![other],
+    };
+    nodes.into_iter().any(|node| match node.get("@context") {
+        Some(Value::String(_)) => true,
+        Some(Value::Array(items)) => items.iter().any(|item| matches!(item, Value::String(_))),
+        _ => false,
+    })
 }

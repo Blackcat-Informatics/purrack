@@ -1,0 +1,168 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "messages": ["{\"@context\":[\"https://www.w3.org/ns/activitystreams\",\"https://www.w3.org/ns/solid/notification/v1\"],\"id\":\"urn:1798636619643:https://pod.test/notes/a\",\"type\":\"Update\",\"object\":\"https://pod.test/notes/a\",\"state\":\"\\\"1798636619632-text/plain\\\"\",\"published\":\"2026-12-30T13:16:59.643Z\"}", "{\"@context\":[\"https://www.w3.org/ns/activitystreams\",\"https://www.w3.org/ns/solid/notification/v1\"],\"id\":\"urn:1798636620453:https://pod.test/notes/a\",\"type\":\"Delete\",\"object\":\"https://pod.test/notes/a\",\"published\":\"2026-12-30T13:17:00.453Z\"}"],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/notes/a",
+        "headers": [
+          ["accept", "*/*"]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          ["Vary", "Accept,Authorization,Origin"],
+          ["X-Powered-By", "Community Solid Server"],
+          ["Accept-Ranges", "bytes"],
+          ["Access-Control-Allow-Origin", "*"],
+          ["Access-Control-Allow-Credentials", "true"],
+          ["Access-Control-Expose-Headers", "Accept-Patch,Accept-Post,Accept-Put,Allow,Content-Range,ETag,Last-Modified,Link,Location,Updates-Via,WAC-Allow,Www-Authenticate"],
+          ["WAC-Allow", "user=\"append control read write\",public=\"append control read write\""],
+          ["Allow", "OPTIONS, HEAD, GET, PATCH, PUT, DELETE"],
+          ["Accept-Patch", "text/n3, application/sparql-update"],
+          ["Accept-Put", "*/*"],
+          ["Content-Type", "text/plain"],
+          ["Link", "<http://www.w3.org/ns/ldp#Resource>; rel=\"type\""],
+          ["Link", "<https://pod.test/notes/a.meta>; rel=\"describedby\""],
+          ["Link", "<https://pod.test/.notifications/StreamingHTTPChannel2023/https%3A%2F%2Fpod.test%2Fnotes%2Fa>; rel=\"http://www.w3.org/ns/solid/terms#updatesViaStreamingHttp2023\""],
+          ["Link", "<https://pod.test/notes/a.acl>; rel=\"acl\""],
+          ["Link", "<https://pod.test/.well-known/solid>; rel=\"http://www.w3.org/ns/solid/terms#storageDescription\""],
+          ["Last-Modified", "Wed, 30 Dec 2026 13:16:58 GMT"],
+          ["ETag", "\"1798636618607-text/plain\""],
+          ["Content-Length", "3"],
+          ["Date", "Wed, 30 Dec 2026 13:16:58 GMT"],
+          ["Connection", "keep-alive"],
+          ["Keep-Alive", "timeout=65"]
+        ],
+        "body": "one"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/.well-known/solid",
+        "headers": [
+          ["accept", "application/ld+json"]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          ["Vary", "Accept,Authorization,Origin"],
+          ["X-Powered-By", "Community Solid Server"],
+          ["Accept-Ranges", "bytes"],
+          ["Access-Control-Allow-Origin", "*"],
+          ["Access-Control-Allow-Credentials", "true"],
+          ["Access-Control-Expose-Headers", "Accept-Patch,Accept-Post,Accept-Put,Allow,Content-Range,ETag,Last-Modified,Link,Location,Updates-Via,WAC-Allow,Www-Authenticate"],
+          ["Content-Type", "application/ld+json"],
+          ["Link", "<https://pod.test/.notifications/StreamingHTTPChannel2023/b0>; rel=\"http://www.w3.org/ns/solid/terms#updatesViaStreamingHttp2023\""],
+          ["Date", "Wed, 30 Dec 2026 13:16:58 GMT"],
+          ["Connection", "keep-alive"],
+          ["Keep-Alive", "timeout=65"],
+          ["Transfer-Encoding", "chunked"]
+        ],
+        "body": "[\n  {\n    \"@id\": \"https://pod.test/\",\n    \"@type\": [\n      \"http://www.w3.org/ns/pim/space#Storage\"\n    ],\n    \"http://www.w3.org/ns/solid/notifications#subscription\": [\n      {\n        \"@id\": \"https://pod.test/.notifications/WebSocketChannel2023/\"\n      }\n      ,\n      {\n        \"@id\": \"https://pod.test/.notifications/WebhookChannel2023/\"\n      }\n    ]\n  },\n  {\n    \"@id\": \"https://pod.test/.notifications/WebSocketChannel2023/\",\n    \"http://www.w3.org/ns/solid/notifications#channelType\": [\n      {\n        \"@id\": \"http://www.w3.org/ns/solid/notifications#WebSocketChannel2023\"\n      }\n    ],\n    \"http://www.w3.org/ns/solid/notifications#feature\": [\n      {\n        \"@id\": \"http://www.w3.org/ns/solid/notifications#accept\"\n      }\n      ,\n      {\n        \"@id\": \"http://www.w3.org/ns/solid/notifications#endAt\"\n      }\n      ,\n      {\n        \"@id\": \"http://www.w3.org/ns/solid/notifications#rate\"\n      }\n      ,\n      {\n        \"@id\": \"http://www.w3.org/ns/solid/notifications#startAt\"\n      }\n      ,\n      {\n        \"@id\": \"http://www.w3.org/ns/solid/notifications#state\"\n      }\n    ]\n  },\n  {\n    \"@id\": \"https://pod.test/.notifications/WebhookChannel2023/\",\n    \"http://www.w3.org/ns/solid/notifications#channelType\": [\n      {\n        \"@id\": \"http://www.w3.org/ns/solid/notifications#WebhookChannel2023\"\n      }\n    ],\n    \"http://www.w3.org/ns/solid/notifications#feature\": [\n      {\n        \"@id\": \"http://www.w3.org/ns/solid/notifications#accept\"\n      }\n      ,\n      {\n        \"@id\": \"http://www.w3.org/ns/solid/notifications#endAt\"\n      }\n      ,\n      {\n        \"@id\": \"http://www.w3.org/ns/solid/notifications#rate\"\n      }\n      ,\n      {\n        \"@id\": \"http://www.w3.org/ns/solid/notifications#startAt\"\n      }\n      ,\n      {\n        \"@id\": \"http://www.w3.org/ns/solid/notifications#state\"\n      }\n    ]\n  }\n]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/notes/a.meta",
+        "headers": [
+          ["accept", "application/ld+json"]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          ["Vary", "Accept,Authorization,Origin"],
+          ["X-Powered-By", "Community Solid Server"],
+          ["Accept-Ranges", "bytes"],
+          ["Access-Control-Allow-Origin", "*"],
+          ["Access-Control-Allow-Credentials", "true"],
+          ["Access-Control-Expose-Headers", "Accept-Patch,Accept-Post,Accept-Put,Allow,Content-Range,ETag,Last-Modified,Link,Location,Updates-Via,WAC-Allow,Www-Authenticate"],
+          ["WAC-Allow", "user=\"append control read write\",public=\"append control read write\""],
+          ["Allow", "OPTIONS, HEAD, GET, PATCH"],
+          ["Accept-Patch", "text/n3, application/sparql-update"],
+          ["Content-Type", "application/ld+json"],
+          ["Link", "<http://www.w3.org/ns/ldp#Resource>; rel=\"type\""],
+          ["Link", "<urn:npm:solid:community-server:meta:DescriptionResource>; rel=\"type\""],
+          ["Link", "<https://pod.test/.notifications/StreamingHTTPChannel2023/https%3A%2F%2Fpod.test%2Fnotes%2Fa.meta>; rel=\"http://www.w3.org/ns/solid/terms#updatesViaStreamingHttp2023\""],
+          ["Link", "<https://pod.test/.well-known/solid>; rel=\"http://www.w3.org/ns/solid/terms#storageDescription\""],
+          ["Last-Modified", "Wed, 30 Dec 2026 13:16:58 GMT"],
+          ["ETag", "\"1798636618607-application/ld+json\""],
+          ["Date", "Wed, 30 Dec 2026 13:16:58 GMT"],
+          ["Connection", "keep-alive"],
+          ["Keep-Alive", "timeout=65"],
+          ["Transfer-Encoding", "chunked"]
+        ],
+        "body": "[\n  {\n    \"@id\": \"https://pod.test/notes/a\",\n    \"http://www.w3.org/ns/ma-ont#format\": [\n      {\n        \"@value\": \"text/plain\"\n      }\n    ],\n    \"@type\": [\n      \"http://www.w3.org/ns/ldp#Resource\"\n    ],\n    \"http://purl.org/dc/terms/modified\": [\n      {\n        \"@value\": \"2026-12-30T13:16:58.607Z\",\n        \"@type\": \"http://www.w3.org/2001/XMLSchema#dateTime\"\n      }\n    ],\n    \"http://www.w3.org/ns/posix/stat#size\": [\n      {\n        \"@value\": \"3\"\n      }\n    ]\n  }\n]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "https://pod.test/.notifications/WebSocketChannel2023/",
+        "headers": [
+          ["accept", "application/ld+json"],
+          ["content-type", "application/ld+json"]
+        ],
+        "body": "{\"@context\":[\"https://www.w3.org/ns/solid/notifications-context/v1\"],\"type\":\"WebSocketChannel2023\",\"topic\":[\"https://pod.test/notes/a\"]}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          ["Vary", "Accept,Authorization,Origin"],
+          ["X-Powered-By", "Community Solid Server"],
+          ["Accept-Ranges", "bytes"],
+          ["Access-Control-Allow-Origin", "*"],
+          ["Access-Control-Allow-Credentials", "true"],
+          ["Access-Control-Expose-Headers", "Accept-Patch,Accept-Post,Accept-Put,Allow,Content-Range,ETag,Last-Modified,Link,Location,Updates-Via,WAC-Allow,Www-Authenticate"],
+          ["Content-Type", "application/ld+json"],
+          ["Link", "<https://pod.test/.notifications/StreamingHTTPChannel2023/b0>; rel=\"http://www.w3.org/ns/solid/terms#updatesViaStreamingHttp2023\""],
+          ["Date", "Wed, 30 Dec 2026 13:16:58 GMT"],
+          ["Connection", "keep-alive"],
+          ["Keep-Alive", "timeout=65"],
+          ["Transfer-Encoding", "chunked"]
+        ],
+        "body": "{\"@context\":[\"https://www.w3.org/ns/solid/notification/v1\"],\"id\":\"https://pod.test/.notifications/WebSocketChannel2023/9fc5c631-97d8-4461-af50-c86ea647c4df\",\"type\":\"http://www.w3.org/ns/solid/notifications#WebSocketChannel2023\",\"topic\":\"https://pod.test/notes/a\",\"receiveFrom\":\"wss://pod.test/.notifications/WebSocketChannel2023/9fc5c631-97d8-4461-af50-c86ea647c4df\",\"endAt\":\"2027-01-13T13:16:59.010Z\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "https://pod.test/.notifications/WebSocketChannel2023/",
+        "headers": [
+          ["accept", "application/ld+json"],
+          ["content-type", "application/ld+json"]
+        ],
+        "body": "{\"@context\":[\"https://www.w3.org/ns/solid/notifications-context/v1\"],\"type\":\"WebhookChannel2023\",\"topic\":[\"https://pod.test/notes/a\"]}"
+      },
+      "response": {
+        "status": 422,
+        "headers": [
+          ["Vary", "Accept,Authorization,Origin"],
+          ["X-Powered-By", "Community Solid Server"],
+          ["Accept-Ranges", "bytes"],
+          ["Access-Control-Allow-Origin", "*"],
+          ["Access-Control-Allow-Credentials", "true"],
+          ["Access-Control-Expose-Headers", "Accept-Patch,Accept-Post,Accept-Put,Allow,Content-Range,ETag,Last-Modified,Link,Location,Updates-Via,WAC-Allow,Www-Authenticate"],
+          ["Content-Type", "application/ld+json"],
+          ["Link", "<https://pod.test/.notifications/WebSocketChannel2023/.meta>; rel=\"describedby\""],
+          ["Link", "<https://pod.test/.notifications/StreamingHTTPChannel2023/b0>; rel=\"http://www.w3.org/ns/solid/terms#updatesViaStreamingHttp2023\""],
+          ["Link", "<https://pod.test/.notifications/WebSocketChannel2023/.acl>; rel=\"acl\""],
+          ["Date", "Wed, 30 Dec 2026 13:16:59 GMT"],
+          ["Connection", "keep-alive"],
+          ["Keep-Alive", "timeout=65"],
+          ["Transfer-Encoding", "chunked"]
+        ],
+        "body": "[\n  {\n    \"@id\": \"b0\",\n    \"http://purl.org/dc/terms/title\": [\n      {\n        \"@value\": \"UnprocessableEntityHttpError\"\n      }\n    ],\n    \"http://purl.org/dc/terms/description\": [\n      {\n        \"@value\": \"Unable to process notification channel: Missing expected value <http://www.w3.org/ns/solid/notifications#WebSocketChannel2023> - http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"\n      }\n    ]\n  }\n]\n"
+      }
+    }
+  ]
+}

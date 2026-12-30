@@ -8,17 +8,41 @@ use core::fmt;
 use purrdf_lex::json::{self, Value};
 
 mod channel;
+mod receive;
 
 pub use channel::{
     Channel, Description, Features, Service, SubscriptionRequest, read_channel, read_description,
     read_subscription_response,
 };
 
+pub use receive::{ConnectError, Connection, Connector, Messages, ReceiveError, Unconnected};
+
 /// The media type of a subscription request and of a notification message.
 pub const JSON_LD: &str = "application/ld+json";
 
 /// The JSON-LD context of the protocol, and the value of its `profile` parameter.
 pub const CONTEXT: &str = "https://www.w3.org/ns/solid/notifications-context/v1";
+
+/// The context that Community Solid Server 7.3.1 writes in place of [`CONTEXT`]. The members
+/// that this crate reads mean the same in both.
+pub const COMMUNITY_SERVER_CONTEXT: &str = "https://www.w3.org/ns/solid/notification/v1";
+
+/// The namespace of the protocol's terms.
+pub const NAMESPACE: &str = "http://www.w3.org/ns/solid/notifications#";
+
+/// The short form of a name in [`NAMESPACE`], such as a channel type or a feature. A document
+/// can write one name as `WebSocketChannel2023`, with the prefix `notify:` or as the full IRI.
+/// A name outside the namespace is returned as it is.
+#[must_use]
+pub fn short_name(name: &str) -> &str {
+    name.strip_prefix(NAMESPACE)
+        .or_else(|| name.strip_prefix("notify:"))
+        .unwrap_or(name)
+}
+
+fn is_known_context(context: &Value) -> bool {
+    *context == CONTEXT || *context == COMMUNITY_SERVER_CONTEXT
+}
 
 /// The kind of a notification message, as its `type` member names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,7 +107,7 @@ pub enum DecodeError {
         /// The values as given, separated by commas.
         kind: String,
     },
-    /// The document does not use [`CONTEXT`], so its member names have no known meaning.
+    /// The document uses neither [`CONTEXT`] nor [`COMMUNITY_SERVER_CONTEXT`], so its member names have no known meaning.
     UnknownContext,
     /// A subscription response describes another channel type or omits a topic.
     NotRequested {
@@ -246,7 +270,7 @@ pub enum Refusal {
     },
     /// 422: the channel type is not one the server offers.
     UnsupportedChannel {
-        /// The channel type as given.
+        /// The channel type, in its short form if it is in [`NAMESPACE`].
         channel: String,
     },
 }
@@ -265,7 +289,7 @@ impl Refusal {
 /// Read a subscription request as a server does: its media type first, then its `profile`,
 /// then its body, then its channel type against the types the server offers.
 ///
-/// Every `@context` of the body must be [`CONTEXT`]. The crate cannot tell what another
+/// Every `@context` of the body must be [`CONTEXT`] or [`COMMUNITY_SERVER_CONTEXT`]. The crate cannot tell what another
 /// context does to the member names, and the protocol requires a refusal for one that the
 /// server does not recognize.
 ///
@@ -306,7 +330,10 @@ pub fn check_subscription(
     }
     let request =
         channel::read_request(body).map_err(|cause| Refusal::UnprocessableBody { cause })?;
-    if !offered.contains(&request.channel_type.as_str()) {
+    if !offered
+        .iter()
+        .any(|offer| short_name(offer) == request.channel_type)
+    {
         return Err(Refusal::UnsupportedChannel {
             channel: request.channel_type,
         });

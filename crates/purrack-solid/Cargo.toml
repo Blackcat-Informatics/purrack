@@ -18,6 +18,7 @@ purrack-exchange = { path = "../purrack-exchange" }
 purrack-notify = { path = "../purrack-notify" }
 purrack-oidc = { path = "../purrack-oidc" }
 purrdf-iri.workspace = true
+purrdf-lex.workspace = true
 purrdf-rdf.workspace = true
 purrdf-sparql-eval.workspace = true
 purrdf-xsd.workspace = true

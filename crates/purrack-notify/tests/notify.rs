@@ -4,8 +4,8 @@
 //! Notification messages and subscription refusals, from synthetic JSON-LD.
 
 use purrack_notify::{
-    CONTEXT, DecodeError, Features, Kind, Refusal, SubscriptionRequest, check_subscription, decode,
-    read_description, read_subscription_response,
+    COMMUNITY_SERVER_CONTEXT, CONTEXT, DecodeError, Features, Kind, Refusal, SubscriptionRequest,
+    check_subscription, decode, read_description, read_subscription_response,
 };
 
 const UPDATE: &str = r#"{
@@ -458,4 +458,24 @@ fn a_subscription_response_in_another_context_is_refused() {
         read_subscription_response(&foreign, &request),
         Err(DecodeError::UnknownContext)
     );
+}
+
+#[test]
+fn a_request_in_the_context_and_with_the_full_names_of_community_server_is_accepted() {
+    let full = "http://www.w3.org/ns/solid/notifications#WebSocketChannel2023";
+    let theirs = body(full).replace(CONTEXT, COMMUNITY_SERVER_CONTEXT);
+    for offer in [CHANNEL, full] {
+        let request = check_subscription("application/ld+json", &theirs, &[offer]);
+        assert_eq!(request.expect("a request").channel_type, CHANNEL);
+    }
+    let near = theirs.replace(
+        COMMUNITY_SERVER_CONTEXT,
+        "https://www.w3.org/ns/solid/notification/v2",
+    );
+    assert!(matches!(
+        check_subscription("application/ld+json", &near, &[CHANNEL]),
+        Err(Refusal::UnprocessableBody {
+            cause: DecodeError::UnknownContext
+        })
+    ));
 }
