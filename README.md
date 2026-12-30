@@ -35,7 +35,7 @@ states what the work aims for.
 | [`purrack-exchange`](crates/purrack-exchange/README.md) | The clock and the random source that a host supplies, and typed HTTP header fields |
 | [`purrack-identity`](crates/purrack-identity/README.md) | AT Protocol accounts: DID documents, public keys, handles, the host that may write and `did:plc` operation logs |
 | [`purrack-repo`](crates/purrack-repo/README.md) | AT Protocol repositories: the tree of records, signed commits, CAR files, slices, proofs and storage in GTS |
-| [`purrack-solid`](crates/purrack-solid/README.md) | A Solid client that reads pods: profiles, storages, containers and type indexes |
+| [`purrack-solid`](crates/purrack-solid/README.md) | A Solid client that reads pods: profiles, storages, containers, type indexes, access control and notification descriptions, and sends subscriptions and inbox deliveries |
 | [`purrack-testkit`](crates/purrack-testkit/README.md) | Test support: an HTTP exchange that answers from a file |
 | [`purrack-notify`](crates/purrack-notify/README.md) | Solid Notifications descriptions, subscription requests, channels and messages |
 | [`purrack-acl`](crates/purrack-acl/README.md) | Solid access control documents, WAC and ACP, read, written and evaluated locally |

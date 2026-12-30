@@ -8,6 +8,7 @@ mod acl;
 mod client;
 mod container;
 mod error;
+mod notify;
 mod profile;
 mod resource;
 mod type_index;

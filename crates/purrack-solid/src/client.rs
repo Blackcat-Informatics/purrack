@@ -34,8 +34,9 @@ fn is_turtle(media_type: &str) -> bool {
 /// needs more ends in [`ReadError::WalkLimit`].
 pub const MAX_WALK_REQUESTS: usize = 32;
 
-/// Reads pods through the HTTP exchange of the host. Each request is a `GET`, to
-/// which the client adds no credentials.
+/// Reads pods through the HTTP exchange of the host. Each read is a `GET`, and the only
+/// other request is a `POST` of a subscription or of a delivery to an inbox. The client
+/// adds no credentials.
 #[derive(Clone, Debug)]
 pub struct Client<E> {
     exchange: E,
@@ -288,13 +289,25 @@ impl<E: HttpExchange> Client<E> {
 
     /// Get the response for `url`, whatever its status is.
     fn send(&self, url: &Iri, accept: &str) -> Result<Resource, ReadError> {
+        self.exchange_with(HttpMethod::Get, url, &[("accept", accept)], &[])
+    }
+
+    /// Send a request with its method, its header fields and its body, and get the response,
+    /// whatever its status is.
+    pub(crate) fn exchange_with(
+        &self,
+        method: HttpMethod,
+        url: &Iri,
+        headers: &[(&'static str, &str)],
+        body: &[u8],
+    ) -> Result<Resource, ReadError> {
         let target = without_fragment(url);
         let request = HttpExchangeRequest {
-            method: HttpMethod::Get,
+            method,
             target,
-            fixed_headers: &[("accept", accept)],
+            fixed_headers: headers,
             profile_headers: &[],
-            body: &[],
+            body,
             timeout: self.timeout,
             stop: None,
         };
@@ -315,14 +328,14 @@ impl<E: HttpExchange> Client<E> {
     }
 }
 
-fn success(resource: Resource) -> Result<Resource, ReadError> {
+pub(crate) fn success(resource: Resource) -> Result<Resource, ReadError> {
     if resource.status().is_success() {
         return Ok(resource);
     }
     Err(ReadError::Status(Box::new(resource)))
 }
 
-fn http_url(url: &str) -> Result<Iri, ReadError> {
+pub(crate) fn http_url(url: &str) -> Result<Iri, ReadError> {
     let not_http = || ReadError::Url {
         url: without_userinfo(url),
     };

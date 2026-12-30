@@ -1,0 +1,58 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/",
+        "headers": [["accept", "*/*"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          ["Link", "<.notify>; rel=\"describedby\", <ordinary.meta>; rel=\"describedby\", <.notify>; rel=\"http://www.w3.org/ns/solid/terms#storageDescription\", <storage.notify>; rel=\"http://www.w3.org/ns/solid/terms#storageDescription\""]
+        ],
+        "body": "cat"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/.notify",
+        "headers": [["accept", "application/ld+json"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Content-Type", "application/ld+json"]],
+        "body": "{\"@context\": \"https://www.w3.org/ns/solid/notifications-context/v1\", \"id\": \"https://pod.test/cat/.notify\", \"subscription\": [{\"id\": \"https://pod.test/subscribe/socket\", \"channelType\": \"WebSocketChannel2023\"}], \"channel\": []}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/ordinary.meta",
+        "headers": [["accept", "application/ld+json"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Content-Type", "application/ld+json"]],
+        "body": "{\"@context\": \"https://schema.org/\", \"id\": \"https://pod.test/cat/ordinary.meta\", \"name\": \"an ordinary description\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/storage.notify",
+        "headers": [["accept", "application/ld+json"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Content-Type", "application/ld+json; charset=utf-8"]],
+        "body": "{\"@context\": \"https://www.w3.org/ns/solid/notifications-context/v1\", \"id\": \"https://pod.test/cat/storage.notify\", \"subscription\": [{\"id\": \"https://pod.test/subscribe/hook\", \"channelType\": \"WebhookChannel2023\"}], \"channel\": []}"
+      }
+    }
+  ]
+}

@@ -15,6 +15,7 @@ readme = "README.md"
 [dependencies]
 purrack-acl = { path = "../purrack-acl" }
 purrack-exchange = { path = "../purrack-exchange" }
+purrack-notify = { path = "../purrack-notify" }
 purrdf-iri.workspace = true
 purrdf-rdf.workspace = true
 purrdf-sparql-eval.workspace = true

@@ -1,0 +1,60 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/",
+        "headers": [["accept", "*/*"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Link", "<.notify>; rel=\"describedby\""]],
+        "body": "cat"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/cat/.notify",
+        "headers": [["accept", "application/ld+json"]]
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Content-Type", "application/ld+json"]],
+        "body": "{\"@context\": \"https://www.w3.org/ns/solid/notifications-context/v1\", \"id\": \"https://pod.test/cat/.notify\", \"subscription\": [{\"id\": \"https://pod.test/subscribe/socket\", \"channelType\": \"WebSocketChannel2023\"}], \"channel\": []}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "https://pod.test/subscribe/socket",
+        "headers": [
+          ["accept", "application/ld+json"],
+          ["content-type", "application/ld+json"]
+        ],
+        "body": "{\"@context\":[\"https://www.w3.org/ns/solid/notifications-context/v1\"],\"type\":\"WebSocketChannel2023\",\"topic\":[\"https://pod.test/cat/notes/a\"]}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [["Content-Type", "application/ld+json"]],
+        "body": "{\"@context\": [\"https://www.w3.org/ns/solid/notifications-context/v1\"], \"id\": \"https://pod.test/channels/7\", \"type\": \"WebSocketChannel2023\", \"topic\": \"https://pod.test/cat/notes/a\", \"receiveFrom\": \"wss://pod.test/channels/7\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "target": "https://pod.test/cat/inbox/",
+        "headers": [["content-type", "text/turtle"]],
+        "body": "<> <https://pod.test/p> <https://pod.test/o> .\n"
+      },
+      "response": {
+        "status": 201,
+        "headers": []
+      }
+    }
+  ]
+}
