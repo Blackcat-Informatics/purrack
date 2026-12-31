@@ -458,7 +458,7 @@ version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "303783aebc7c2378fc90d0ba303c5f8ff6d257fa280f969498f84d4e598fecbc"
 dependencies = [
- "thin-rust-error 0.1.4 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thin-rust-error",
 ]
 
 [[package]]
@@ -480,7 +480,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f230fabecfebafc4c91b535be22d2e5b33d4da1ec9a16a005df5043e08de30ad"
 dependencies = [
  "thin-rust-crc32",
- "thin-rust-error 0.1.4 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thin-rust-error",
 ]
 
 [[package]]
@@ -489,7 +489,7 @@ version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32536493397eef402ad2afa94ffbf2cfeb56efb1a8bc7bb5c072e1bd5f0f1b4a"
 dependencies = [
- "thin-rust-error 0.1.4 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thin-rust-error",
  "thin-rust-hmac",
  "thin-rust-sha2",
  "thin-rust-stack",
@@ -502,7 +502,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da437808b3d16768957580bde4119ef3dac30e0dfe001ef50761ac4bb0279aad"
 dependencies = [
  "thin-rust-block",
- "thin-rust-error 0.1.4 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thin-rust-error",
  "thin-rust-hex",
  "thin-rust-sha2",
 ]
@@ -514,17 +514,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd97d1ff455e7ece24d7b35a5c06cc5d9fe73b94af5b353c2321eed0790b5e6b"
 
 [[package]]
-name = "thin-rust-error"
-version = "0.1.4"
-source = "git+https://github.com/Blackcat-Informatics/thin-rust?rev=51cdf73#51cdf73e1183cbd8cf6b4ea069706ea8133d8dac"
-
-[[package]]
 name = "thin-rust-hex"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c0095a2767cc2026406879d0b88a9a2e97bde6f1956491c0abaa99b8f30af755"
 dependencies = [
- "thin-rust-error 0.1.4 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thin-rust-error",
 ]
 
 [[package]]
@@ -533,7 +528,7 @@ version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6c2f202d72ef238c57f6662a7d65d9781cb4ef8481ab805ffa77bdb41b2b669"
 dependencies = [
- "thin-rust-error 0.1.4 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thin-rust-error",
  "thin-rust-sha2",
  "thin-rust-stack",
 ]
@@ -556,9 +551,10 @@ checksum = "2ff032a477acec3f86ecea2c640f2c634b021e710380592d8ee168039cfcf3be"
 [[package]]
 name = "thin-rust-x509"
 version = "0.1.0"
-source = "git+https://github.com/Blackcat-Informatics/thin-rust?rev=51cdf73#51cdf73e1183cbd8cf6b4ea069706ea8133d8dac"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3dd416d1dcb1f8b0a980e0f44ee043a1478a83fc1749a34ba04c469275b1628b"
 dependencies = [
- "thin-rust-error 0.1.4 (git+https://github.com/Blackcat-Informatics/thin-rust?rev=51cdf73)",
+ "thin-rust-error",
 ]
 
 [[package]]
