@@ -82,6 +82,7 @@ dependencies = [
  "purrack-exchange",
  "purrdf-lex",
  "thin-rust-base64",
+ "thin-rust-ecdsa",
  "thin-rust-sha2",
 ]
 
@@ -478,6 +479,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "thin-rust-ecdsa"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32536493397eef402ad2afa94ffbf2cfeb56efb1a8bc7bb5c072e1bd5f0f1b4a"
+dependencies = [
+ "thin-rust-error",
+ "thin-rust-hmac",
+ "thin-rust-sha2",
+ "thin-rust-stack",
+]
+
+[[package]]
 name = "thin-rust-ed25519"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -505,6 +518,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "thin-rust-hmac"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6c2f202d72ef238c57f6662a7d65d9781cb4ef8481ab805ffa77bdb41b2b669"
+dependencies = [
+ "thin-rust-error",
+ "thin-rust-sha2",
+ "thin-rust-stack",
+]
+
+[[package]]
 name = "thin-rust-sha2"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -512,6 +536,12 @@ checksum = "312613e6ffd95904b883ccfeeeb8378a5c6a0a07602c8b0bf289a9a467c44390"
 dependencies = [
  "thin-rust-block",
 ]
+
+[[package]]
+name = "thin-rust-stack"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ff032a477acec3f86ecea2c640f2c634b021e710380592d8ee168039cfcf3be"
 
 [[package]]
 name = "windows-link"

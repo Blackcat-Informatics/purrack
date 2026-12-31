@@ -52,5 +52,6 @@ assert_eq!(names, ["https://pod.test/cat/notes/", "https://pod.test/cat/photo"])
 | Type indexes | A registration has the type `solid:TypeRegistration` and gives resources or containers for its classes, by [Type Indexes](https://solid.github.io/type-indexes/) 1.0.0 |
 | URLs | A URL is absolute, with the scheme `http` or `https`. The client sends a request in one spelling: lower-case scheme and host, no default port, dot segments removed, a root path for an origin, and no fragment. It compares a WebID and the URLs of a listing in the same spelling, with their fragments kept. Only ASCII characters are accepted |
 
-The caller holds the key and shows the login page in a browser. The repository has no
-implementation of the signature `ES256`, so a caller supplies one.
+The caller shows the login page in a browser. A proof is signed with `ES256` by a
+[`ProofKey`](purrack_oidc::ProofKey): `purrack-oidc` gives [`P256ProofKey`](purrack_oidc::P256ProofKey)
+for a key that the host holds in memory, and a caller with its key elsewhere implements the trait.

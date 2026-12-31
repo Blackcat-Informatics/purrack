@@ -5,7 +5,8 @@
 
 The steps of a [Solid-OIDC](https://solidproject.org/TR/2022/oidc-20220328) login, the
 `DPoP` proofs of its requests and the checks of the ID token that it gives. The crate
-opens no connection and holds no key. The caller sends each request.
+opens no connection. The caller sends each request. The private key is the caller's: it
+implements [`ProofKey`], or passes a [`P256ProofKey`] that keeps the scalar it was given.
 
 - [`client_id_document`] writes the Client ID Document of Solid-OIDC, section 5.1, from the
   [`ClientIdentity`] that the host supplies. The host serves it at its client identifier.
@@ -35,7 +36,7 @@ opens no connection and holds no key. The caller sends each request.
 | Agents | The grant `client_credentials` works only with a provider that lists it. Solid-OIDC does not define it |
 | Tokens | Only a token of the type `DPoP` is accepted. A provider that needs its nonce gives [`FlowError::NonceNeeded`], and the caller sends the request once more |
 | Algorithm | `ES256` alone. Some Solid servers offer other algorithms for a token and refuse them for a resource |
-| Signature | The crate contains no signing code. A [`ProofKey`] signs |
+| Signature | [`P256ProofKey`] signs with ES256 in memory, by RFC 6979. A host with its key elsewhere implements [`ProofKey`] |
 | URL | A proof names the URL as the caller wrote it, without query and fragment. Servers compare it as text, so it must be the URL that is sent. One with userinfo or without a path gives no proof |
 | Repetition | The same clock, random bytes and target give the same proof if the key signs by RFC 6979 |
 | Access token | A request with an access token carries its hash. The token itself is not in the proof |
@@ -46,5 +47,5 @@ opens no connection and holds no key. The caller sends each request.
 | Transport | [`is_https_url`] is the one rule for a request that carries a secret, a code or a token. The crate and `purrack-solid` call it for the issuer, the endpoints, the redirect URL, the client identifier, the token request and each origin of a session. Reads of resources are not under it |
 | Errors | No error and no `Debug` text repeats a token, a secret, a code or a nonce. A refusal keeps the error code of the provider |
 
-Not in this crate: the profile that lists an issuer, the transport of the requests and the
-signing of a proof.
+Not in this crate: the profile that lists an issuer and the transport of the requests. The
+signature of a proof is made by the caller's [`ProofKey`], or by [`P256ProofKey`] for a key in memory.
