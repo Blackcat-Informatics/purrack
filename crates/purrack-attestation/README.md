@@ -175,6 +175,9 @@ nothing.
   months, so fetch the list more often. Read the newer list with the sequence number that was
   accepted before, so that an older one is not accepted again.
 
+Neither a CRL nor OCSP is checked, for the certificate that signs the list or for a listed one,
+because `thin-rust-x509` 0.1.0 does not decode distribution points.
+
 ## Limits
 
 The crate reads one trusted list, that of the providers of PID. It reads no list of the providers
