@@ -54,7 +54,7 @@ the hexadecimal digits `bodyHex`, and is empty without them.
 | Order | Each exchange answers once. Equal requests get their answers in the order of the file |
 | A request that is not recorded | It fails, and `Replay::finish` reports it even if the caller hid the failure |
 | A recorded request that never came | `Replay::finish` reports it |
-| Methods | Through `Fetch`, each method of `Verb`. PurRDF's exchange has `GET` and `POST` |
+| Methods | Through `Fetch`, each method of `Verb`. The HTTP exchange of `purrdf-sparql-eval` has `GET` and `POST` |
 | Body limit | Through `Fetch`, a recorded body over the limit of the request is refused as too large |
 | Stop signal | A signal that has fired ends a request before it is matched, and `Replay::finish` does not report that request |
 | Messages | They name the part that differs and show no header value or body. They show the whole target, so record no real credential in it |
