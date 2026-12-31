@@ -132,6 +132,7 @@ pub fn restore<'a, F: Fetch, C: Clock>(
         })?,
         existing,
         created: BTreeMap::new(),
+        already: BTreeMap::new(),
     };
     let mut live: Vec<_> = archive.observations().filter(|o| o.is_live()).collect();
     let members = members(archive);
@@ -169,9 +170,13 @@ pub fn restore<'a, F: Fetch, C: Clock>(
         let needed = needed(observation, &governed);
         let done = one(client, places, observation, auxiliary(observation), needed);
         let (Ok((target, outcome)) | Err((target, outcome))) = done;
-        if let (Some(target), RestoreOutcome::Written) = (&target, &outcome) {
-            let created = (observation.resource.as_str(), target.clone());
-            places.created.extend([created]);
+        let found = match &outcome {
+            RestoreOutcome::Written => Some(&mut places.created),
+            RestoreOutcome::Exists => Some(&mut places.already),
+            _ => None,
+        };
+        if let (Some(found), Some(target)) = (found, &target) {
+            found.insert(&observation.resource, target.clone());
         }
         restored.push(Restored {
             resource: observation.resource.clone(),
@@ -289,14 +294,13 @@ fn one<F: Fetch, C: Clock>(
         return Ok(send(client, target, request));
     };
     let below = places.below(&auxiliary.subject);
-    let below = below.ok_or((None, RestoreOutcome::Outside))?;
-    let subject = match places.created.get(auxiliary.subject.as_str()) {
-        Some(created) => created.clone(),
-        None if places.existing == Existing::Leave => {
-            return Err((None, RestoreOutcome::NotCreated));
-        }
-        None => below,
-    };
+    below.ok_or((None, RestoreOutcome::Outside))?;
+    let is_created = places.created.contains_key(auxiliary.subject.as_str());
+    if places.existing == Existing::Leave && !is_created {
+        return Err((None, RestoreOutcome::NotCreated));
+    }
+    let subject = places.of(&auxiliary.subject);
+    let subject = subject.ok_or((None, RestoreOutcome::Outside))?;
     let unknown = |error| (None, RestoreOutcome::Unknown(Box::new(error)));
     if auxiliary.relation != ACL {
         if auxiliary.relation != DESCRIPTION {
@@ -419,6 +423,8 @@ struct Places<'a> {
     existing: Existing,
     /// The URLs that this restore created, by the URL in the archive.
     created: BTreeMap<&'a str, String>,
+    /// The URLs at which the server had a resource already, by the URL in the archive.
+    already: BTreeMap<&'a str, String>,
 }
 
 impl Places<'_> {
@@ -433,13 +439,20 @@ impl Places<'_> {
         (is_same && !has_dots && !target.contains('?')).then_some(target)
     }
 
+    /// The URL that the resource `url` of the archive has on the server. The server can have put a
+    /// description at a place of its own, also in an earlier restore.
+    fn of(&self, url: &str) -> Option<String> {
+        let known = self.created.get(url);
+        let known = known.or_else(|| self.already.get(url));
+        known.cloned().or_else(|| self.below(url))
+    }
+
     /// When an access control document is written, by the place of the resource that it governs: the
     /// deepest first, and a container after its members.
     fn turn(&self, document: &Observation) -> (Reverse<usize>, bool) {
         let subject = document.auxiliary.as_ref().map(|place| &*place.subject);
         let subject = subject.unwrap_or_default();
-        let created = self.created.get(subject).cloned();
-        let place = created.or_else(|| self.below(subject)).unwrap_or_default();
+        let place = self.of(subject).unwrap_or_default();
         (Reverse(place.matches('/').count()), place.ends_with('/'))
     }
 
@@ -489,19 +502,25 @@ mod tests {
     const OLD: &str = "https://old.test/pod/";
     const NEW: &str = "https://new.test/a/";
 
-    /// A server that creates whatever it is asked to, and keeps the URLs of the writes.
+    /// A server that creates whatever it does not have, and keeps the URLs of the writes.
     #[derive(Default)]
     struct Willing(RefCell<Vec<String>>);
 
     impl Fetch for Willing {
         fn fetch(&self, request: Fetching<'_>) -> Result<Fetched, FetchError> {
-            if request.verb == Verb::Put {
-                self.0.borrow_mut().push(request.url.to_owned());
-            }
+            let is_there = self.0.borrow().iter().any(|url| url == request.url);
+            let status = match request.verb {
+                Verb::Put if is_there => 412,
+                Verb::Put => {
+                    self.0.borrow_mut().push(request.url.to_owned());
+                    201
+                }
+                _ => 200,
+            };
             let url = request.url;
             let places = format!("<{url}.acl>; rel=\"acl\", <{url}.meta>; rel=\"describedby\"");
             Ok(Fetched {
-                status: if request.verb == Verb::Put { 201 } else { 200 },
+                status,
                 headers: vec![("link".to_owned(), places)],
                 final_url: None,
                 body: Vec::new(),
@@ -704,6 +723,14 @@ mod tests {
         assert_eq!(*server.0.borrow(), names);
         let order = restored.iter().skip(names.len()).map(|one| &one.resource);
         assert!(order.eq(&documents));
+
+        // A second run finds the description at that place, and looks for its document there.
+        let restored = restore(&client, &archive, NEW, Existing::Complete).expect("a restore");
+        let find = |url: &str| restored.iter().find(|one| one.resource == url);
+        let found = find(&about).expect("the description");
+        assert!(matches!(found.outcome, RestoreOutcome::Exists), "{found:?}");
+        let asked = format!("{:?}", find(&documents[0]).expect("its document").outcome);
+        assert!(asked.contains("https://new.test/a/d/.meta.acl"), "{asked}");
     }
 
     #[test]

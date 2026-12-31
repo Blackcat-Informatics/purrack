@@ -42,9 +42,9 @@ it is kept as it was. Two things can name a resource:
 A resource is kept if one of the two may still name it:
 
 - The container or the subject could not be read, or is itself kept.
-- The listing of the container can leave something out. The server gives it in pages, it names a
-  member that does not lie in its container, it speaks of a container that is not this one, or the
-  archive cannot hold its graph.
+- The listing of the container can leave something out. The server gives it in pages, a
+  malformed field `Link` can hide that it does, it names a member that does not lie in its
+  container, it speaks of a container that is not this one, or the archive cannot hold its graph.
 - The links of the subject can leave something out. Its field `Link` is malformed or names a target
   outside the root, the export does not read the links of that resource, or it does not read the
   relation that the archive states.
@@ -53,8 +53,11 @@ In each other case the resource is gone. It is also gone if a link names it and 
 404. Resources that name each other, with nothing else that may name them, are gone together.
 
 A resource that is kept gets a new observation if its place changed. The new one states the subject
-unless the subject is gone, so an access control document stays one. It states the container if the container may still
-hold the resource and an earlier observation had it as a member, or if nothing else leads to it.
+unless the subject is gone, so an access control document stays one. A resource has one access
+control document. If it was read and names another one below the root, the old one is no longer its
+document, and the new observation of the old one states no subject. An observation states the
+container if the container may still hold the resource and an earlier observation had it as a
+member, or if nothing else leads to it.
 A resource that was read by one of the two names keeps the other one while that may still name it.
 
 The archive holds one subject for each resource. If several named it, and the one in the archive no
@@ -122,7 +125,9 @@ Each write needs what comes before it:
    written while another resource waits. They go by the place that the server gave to what they
    govern. The deepest go first, and the one of a container after
    those of its members, since a container can give its rules to all below it. The document of the
-   root is the last write.
+   root is the last write. If an archive states several documents for one resource, the first by its
+   URL is written, and the others are reported as `Exists`, or as `Unknown` if the first one takes
+   the access away.
 
 Descriptions that describe each other have no first one. With `Existing::Leave` they are reported
 as not created, and with `Existing::Complete` those that a container has as members are written.

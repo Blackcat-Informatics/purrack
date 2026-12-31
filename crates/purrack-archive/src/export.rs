@@ -16,7 +16,8 @@ use crate::observation::{Auxiliary, Content, Kind, Observation};
 use crate::read::Archive;
 
 /// The link relations whose targets belong to the resource that names them.
-const AUXILIARY: [&str; 2] = ["acl", "describedby"];
+const AUXILIARY: [&str; 2] = [ACL, "describedby"];
+const ACL: &str = "acl";
 /// The link relations of a listing that a server gives in pages.
 const PAGES: [&str; 2] = ["next", "prev"];
 const CONTAINS: &str = "http://www.w3.org/ns/ldp#contains";
@@ -435,6 +436,19 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
         )
     }
 
+    /// Whether `observation` is of an access control document, and the resource that it governed
+    /// was read and names another one. A resource has one such document. A name that this export
+    /// did not ask for can be another spelling of the same one, and says nothing.
+    fn is_replaced(&self, observation: &Observation) -> bool {
+        let auxiliary = observation.auxiliary.as_ref();
+        let auxiliary = auxiliary.filter(|by| by.relation.eq_ignore_ascii_case(ACL));
+        let named = auxiliary.and_then(|by| self.named.get(&by.subject));
+        let documents = named.into_iter().flatten().filter(|(by, _)| *by == ACL);
+        let documents: Vec<&String> = documents.map(|(_, url)| url).collect();
+        let is_asked = |url: &&String| self.found.contains_key(*url) || self.missing.contains(*url);
+        documents.iter().any(is_asked) && !documents.contains(&&observation.resource)
+    }
+
     /// Whether the resource that `observation` belongs to may still name it.
     fn may_link(&self, observation: &Observation, kept: &BTreeMap<&str, bool>) -> bool {
         let Some(auxiliary) = &observation.auxiliary else {
@@ -443,6 +457,7 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
         let subject = auxiliary.subject.as_str();
         let is_read = |relation: &str| relation.eq_ignore_ascii_case(&auxiliary.relation);
         subject != observation.resource
+            && !self.is_replaced(observation)
             && self.found.get(subject).map_or_else(
                 || kept.contains_key(subject),
                 |found| {
@@ -479,8 +494,11 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
             } else if let Some(states_container) = kept.get(resource) {
                 let is_stated = *states_container || members.contains(resource);
                 // The role stays while the subject is there: an access control document must not
-                // become an ordinary member.
-                let is_there = |by: &str| self.found.contains_key(by) || kept.contains_key(by);
+                // become an ordinary member. One that another replaced governs nothing.
+                let is_replaced = self.is_replaced(before);
+                let is_there = |by: &str| {
+                    !is_replaced && (self.found.contains_key(by) || kept.contains_key(by))
+                };
                 let now = Observation {
                     parent: container.filter(|_| is_stated),
                     auxiliary: auxiliary.filter(|auxiliary| is_there(&auxiliary.subject)),
@@ -519,7 +537,8 @@ fn is_whole(resource: &Resource, url: &str) -> bool {
 }
 
 /// Whether a listing states all that the container holds. It does not if the server gives it in
-/// pages, or if it says what a container of a name holds that the client does not know.
+/// pages, if a malformed field `Link` can hide that, or if it says what a container of a name holds
+/// that the client does not know.
 fn is_whole_listing(resource: &Resource, members: &[Member], quads: &[RdfQuad]) -> bool {
     let has_pages = PAGES.iter().any(|relation| {
         let pages = resource.related(relation);
@@ -534,6 +553,7 @@ fn is_whole_listing(resource: &Resource, members: &[Member], quads: &[RdfQuad]) 
     };
     let mut contains = quads.iter().filter(|quad| quad.predicate == CONTAINS);
     !has_pages
+        && resource.link_faults().is_empty()
         && resource.status() != PARTIAL_CONTENT
         && contains.all(|quad| is_known(&quad.subject) && matches!(quad.object, RdfTerm::Iri(_)))
 }

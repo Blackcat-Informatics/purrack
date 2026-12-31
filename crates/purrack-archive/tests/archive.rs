@@ -699,6 +699,50 @@ fn a_resource_that_one_name_still_leads_to_keeps_the_other_while_it_may_hold() {
 }
 
 #[test]
+fn a_document_that_another_one_replaced_governs_nothing() {
+    let filled = |access| {
+        let pod = Pod::empty(OLD, access, ".meta");
+        pod.put(OLD, "", Vec::new());
+        pod.put(&format!("{OLD}note"), "text/plain", b"text".to_vec());
+        let rule = format!(
+            "@prefix acl: <http://www.w3.org/ns/auth/acl#> . <#o> a acl:Authorization ;
+                acl:agent <https://{}.test/> ; acl:accessTo <{OLD}note> ;
+                acl:mode acl:Read, acl:Control .",
+            access.trim_start_matches('.')
+        );
+        pod.put(&format!("{OLD}note{access}"), TURTLE, rule.into_bytes());
+        pod
+    };
+    let mut bytes = Vec::new();
+    let _ = filled(".acl")
+        .export(&mut bytes, "urn:x:first")
+        .expect("an export");
+    // The server names another document now, and its listing can still hold the old one. The field
+    // `Link` can name more than it says.
+    for link in [
+        "<?page=2>; rel=\"next\"",
+        "<?page=2>; rel=\"next\", <broken",
+    ] {
+        let mut bytes = bytes.clone();
+        let pod = filled(".acr");
+        pod.link.set(Some(link));
+        let _ = pod.export(&mut bytes, "urn:x:second").expect("an export");
+        let archive = Archive::read(&bytes).expect("an archive");
+        let old = archive.observation(&format!("{OLD}note.acl"));
+        let old = old.expect("the old document");
+        assert!(old.is_live() && old.auxiliary.is_none(), "{link}: {old:?}");
+
+        let target = Pod::empty(NEW, ".acl", ".meta");
+        let client = target.client();
+        let restored = restore(&client, &archive, NEW, Existing::Leave).expect("a restore");
+        let new = outcome(&restored, &format!("{OLD}note.acr"));
+        assert!(matches!(new, RestoreOutcome::Written), "{link}: {new:?}");
+        let old = outcome(&restored, &old.resource);
+        assert!(matches!(old, RestoreOutcome::AccessName), "{link}: {old:?}");
+    }
+}
+
+#[test]
 fn links_that_an_export_does_not_read_prove_nothing() {
     let pod = Pod::empty(OLD, ".acl", ".meta");
     pod.put(OLD, "", Vec::new());
@@ -893,6 +937,14 @@ fn no_spelling_of_a_url_and_no_partial_listing_makes_a_resource_count_as_gone() 
         let found = pod.export(&mut bytes, "urn:x:second").expect("an export");
         assert_eq!(found.complete, complete, "{spelling}");
         assert!(gone(&bytes).is_empty(), "{spelling}");
+        // The document is the same one in another spelling, and stays the one of its container.
+        let archive = Archive::read(&bytes).expect("an archive");
+        let document = archive.observation("https://old.test/pod/.acl");
+        let place = document.and_then(|found| found.auxiliary.as_ref());
+        assert!(
+            place.is_some_and(|place| place.relation == "acl"),
+            "{spelling}"
+        );
     }
     pod.spelling.set(OLD);
     for ending in ["?page=1", "#this"] {
