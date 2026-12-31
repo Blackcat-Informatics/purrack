@@ -5,6 +5,10 @@
 
 ## Unreleased
 
+- Add `purrack-atoauth`: the pure checks of the AT Protocol OAuth profile. It
+  builds the metadata documents of the resource and authorization servers, checks
+  the issuer of an account, PKCE with `S256`, client metadata and redirect URIs.
+  It opens no socket and keeps no state.
 - Add `purrack-sdjwt`: SD-JWT credentials by RFC 9901 in the compact form. An
   issuer hides claims at any depth, a holder presents the ones it chooses with a
   proof of its key, and a verifier checks both. It signs and checks with ES256.

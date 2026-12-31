@@ -31,6 +31,7 @@ states what the work aims for.
 
 | Crate | Content |
 | --- | --- |
+| [`purrack-atoauth`](crates/purrack-atoauth/README.md) | The pure checks of the AT Protocol OAuth profile: metadata documents, issuer binding, PKCE, client metadata and redirect URIs |
 | [`purrack-atproto`](crates/purrack-atproto/README.md) | The AT Protocol data model, its identifiers and Lexicon validation |
 | [`purrack-exchange`](crates/purrack-exchange/README.md) | The clock, the random source, the TXT lookup and the bounded HTTP request that a host supplies, and typed HTTP header fields |
 | [`purrack-identity`](crates/purrack-identity/README.md) | AT Protocol accounts: DID documents, public keys, handles, the host that may write and `did:plc` operation logs |
