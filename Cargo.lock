@@ -66,6 +66,7 @@ dependencies = [
  "purrack-atproto",
  "purrdf-lex",
  "purrdf-xsd",
+ "thin-rust-ecdsa",
 ]
 
 [[package]]

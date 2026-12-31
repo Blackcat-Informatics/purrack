@@ -7,25 +7,24 @@
 that maps paths to records, the signed commit on top of it, and the
 [CAR files](https://ipld.io/specs/transport/car/carv1/) that carry both between
 servers. The module `store` keeps the blocks in a GTS file. The caller publishes the
-file, signs, and checks signatures.
+file, and supplies the key and the check of a signature.
 
 ```rust
 use purrack_atproto::{Codec, Did, Limits, Object};
-use purrack_identity::{Identity, Network, PublicKey};
+use purrack_identity::{Curve, Identity, MemoryKey, Network, Purpose, SecretKey, verify_signature};
 use purrack_repo::{BlockMap, Draft, Proof, Tree, car, write_proof};
 
 let did = Did::new("did:web:cat.test")?;
+// A host draws these 32 bytes at random.
+let key = MemoryKey::from_scalar(Curve::P256, &[1; 32], &[Purpose::Commit])?;
 let account = Identity::from_document(
     &did,
-    r##"{"id": "did:web:cat.test",
+    &r##"{"id": "did:web:cat.test",
         "verificationMethod": [{"id": "did:web:cat.test#atproto", "type": "Multikey",
             "controller": "did:web:cat.test",
-            "publicKeyMultibase": "zDnaembgSGUhZULN2Caob4HLJPaxBh92N7rtH21TErzqf8HQo"}]}"##,
+            "publicKeyMultibase": "KEY"}]}"##.replace("KEY", &key.public_key().to_string()),
     Network::Development,
 )?;
-// These stand in for the key store of a host and its check of a signature.
-let sign = |_: &[u8]| [1; 64];
-let verify = |_: &PublicKey, message: &[u8], signature: &[u8; 64]| sign(message) == *signature;
 
 let mut blocks = BlockMap::default();
 let mut tree = Tree::default();
@@ -34,14 +33,13 @@ let record = blocks.insert(Codec::Drisl, record.to_drisl());
 tree.insert(b"test.cat.note/1", record, &blocks)?;
 let data = tree.save(&mut blocks)?;
 let draft = Draft { did, data, rev: "3mbd6ifbt2222".parse()?, prev: None };
-let signature = sign(&draft.message()?);
-let commit = draft.sign(signature)?;
+let commit = draft.sign_with(&key)?;
 
 // Another server learns that the account has no second note.
 let file = write_proof(&commit, b"test.cat.note/2", &blocks, Vec::new())?;
 let limits = car::Limits { max_block_bytes: 1 << 20, max_bytes: 1 << 24 };
 let proof = Proof::read(file.as_slice(), limits, b"test.cat.note/2")?;
-proof.commit.verify(&account, &verify)?;
+proof.commit.verify(&account, &verify_signature)?;
 assert_eq!(proof.record, None);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
@@ -54,7 +52,7 @@ assert_eq!(proof.record, None);
 | Limits of a tree | A node has at most 256 entries, and a key has at most 1024 bytes |
 | Missing blocks | A question that needs an absent block fails, and never reads as an absent key |
 | Commits | Version 3, where the field `prev` must be there and can be null. The revision, the top of the tree and the identifier of the commit are separate values |
-| Signatures | `Draft::sign_with` asks a key that the host holds for commits. `Commit::verify` binds the commit to the DID of the account and its present signing key. The caller passes the ECDSA check, and `purrack-identity` refuses the upper of the two values of `s` |
+| Signatures | `Draft::sign_with` asks a key that the host holds for commits. `Commit::verify` binds the commit to the DID of the account and its present signing key. The caller passes the ECDSA check, for which `purrack_identity::verify_signature` serves. The upper of the two values of `s` is refused in any case |
 | CAR files | Version 1 with limits for a block and for the file. Each block is checked against its identifier. Blocks come in any order and can repeat |
 | Whole repositories | `Repository::read` needs every node and record, and leaves out each block that the commit does not reach. `write_repository` puts each parent before its parts |
 | Slices | `write_slice` holds the new blocks of a commit and what the check of its changes needs. `Slice::read` undoes the stated changes, at most one for each key, and compares the result with the tree before. The slice of a commit without changes can lack the top node |

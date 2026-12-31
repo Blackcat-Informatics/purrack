@@ -6,6 +6,7 @@
 mod account;
 mod base58;
 mod document;
+mod ecdsa;
 mod handle;
 mod key;
 mod network;
@@ -15,6 +16,7 @@ mod secret;
 
 pub use account::{Account, AccountStatus, Reason, WriteRefusal};
 pub use document::{DocumentError, Identity, MAX_DOCUMENT_BYTES};
+pub use ecdsa::{InvalidScalar, MemoryKey, verify_signature};
 pub use handle::{Answer, Confirmation, Discovery, INVALID_HANDLE, Lookup};
 pub use key::{Curve, KemKey, KeyError, PublicKey, SigningKey, VerifySignature};
 pub use network::{Endpoint, EndpointError, Method, MethodError, Network};

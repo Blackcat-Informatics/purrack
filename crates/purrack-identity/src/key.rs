@@ -6,6 +6,7 @@
 use core::fmt;
 
 use crate::base58;
+use crate::ecdsa;
 
 /// An elliptic curve of the protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,9 +52,9 @@ impl Curve {
 
 /// A public key: a curve and a point in compressed form.
 ///
-/// The form of the point is checked. Whether the point is on the curve is not,
-/// so a signature check must refuse one that is not. Of an uncompressed point,
-/// only the x coordinate and the parity of y are kept.
+/// The form of a compressed point is checked. Whether the point is on the curve is
+/// not, so a signature check must refuse one that is not. An uncompressed point must
+/// be on the curve, since the compressed form does not hold all of it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PublicKey {
     curve: Curve,
@@ -76,7 +77,7 @@ impl core::error::Error for KeyError {}
 /// and `s`.
 ///
 /// It hashes the message with SHA-256 and refuses a point that is not on the
-/// curve of the key.
+/// curve of the key. [`verify_signature`](crate::verify_signature) is one.
 pub type VerifySignature<'a> = &'a dyn Fn(&PublicKey, &[u8], &[u8; 64]) -> bool;
 
 impl PublicKey {
@@ -122,7 +123,8 @@ impl PublicKey {
     /// The point may be compressed or not.
     ///
     /// # Errors
-    /// [`KeyError`] for another encoding or length.
+    /// [`KeyError`] for another encoding or length, or an uncompressed point that is
+    /// not on the curve.
     pub fn from_legacy(curve: Curve, text: &str) -> Result<Self, KeyError> {
         let read = || {
             let digits = text.strip_prefix('z')?;
@@ -137,9 +139,15 @@ impl PublicKey {
             // The compressed form holds x, and whether y is odd.
             let mut point = [2 | (bytes[64] & 1); 33];
             point[1..].copy_from_slice(&coordinates[..32]);
-            Some(Self { curve, point })
+            let (x, y) = ecdsa::coordinates(curve, &point)?;
+            ([x, y].as_flattened() == coordinates).then_some(Self { curve, point })
         };
         read().ok_or(KeyError)
+    }
+
+    /// The key with a point that a private key gave.
+    pub(crate) const fn of_point(curve: Curve, point: [u8; 33]) -> Self {
+        Self { curve, point }
     }
 
     fn compressed(curve: Curve, point: [u8; 33]) -> Option<Self> {

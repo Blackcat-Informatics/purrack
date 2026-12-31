@@ -4,17 +4,14 @@
 //! The life of one synthetic account, from recorded responses.
 //!
 //! `tools/identity_fixture.py` writes the record with an encoder and ECDSA of
-//! its own. This crate has no ECDSA, so the record also names the key, the
-//! message and the signature that belong together.
+//! its own.
 
 #![expect(clippy::expect_used, reason = "a failed step fails its test")]
 
-use std::fmt::Write as _;
-
-use purrack_atproto::{Cid, Codec, Did, Handle};
+use purrack_atproto::{Did, Handle};
 use purrack_identity::{
     Account, AccountStatus, Answer, Confirmation, Discovery, Endpoint, History, Identity, Network,
-    PublicKey, WriteRefusal,
+    WriteRefusal, verify_signature,
 };
 use purrdf_lex::json::{self, Object, Value};
 
@@ -47,29 +44,14 @@ fn did(record: &Object) -> Did {
     Did::new(text(record, "did")).expect("a DID")
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut out, byte| {
-        write!(out, "{byte:02x}").expect("a digit");
-        out
-    })
-}
-
 fn history(record: &Object) -> History {
     let entries = items(record, "entries");
-    let verify = |key: &PublicKey, message: &[u8], signature: &[u8; 64]| {
-        let digest = hex(Cid::of(Codec::Raw, message).digest());
-        entries.iter().map(object).any(|entry| {
-            text(entry, "signer") == key.to_did_key()
-                && text(entry, "messageSha256") == digest
-                && text(entry, "signature") == hex(signature)
-        })
-    };
     let log = entries.iter().map(|entry| {
         let entry = object(entry).get("log").expect("a log entry");
         json::write_compact(entry)
     });
     let log = format!("[{}]", log.collect::<Vec<_>>().join(","));
-    History::replay(&did(record), &log, NETWORK, &verify).expect("a log")
+    History::replay(&did(record), &log, NETWORK, &verify_signature).expect("a log")
 }
 
 /// The identity in the DID document that followed entry `index`.

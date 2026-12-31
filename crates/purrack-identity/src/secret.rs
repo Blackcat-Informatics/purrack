@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
-//! Private keys that stay with the host.
+//! Private keys and what they may sign.
 
 use core::fmt;
 
@@ -17,7 +17,9 @@ pub enum Purpose {
     PlcOperation,
 }
 
-/// A private key that the host holds for some purposes. This crate never sees the key.
+/// A private key that the host holds for some purposes. A host whose key is in a secure device
+/// implements this trait, so the crate never sees the key. [`MemoryKey`](crate::MemoryKey)
+/// implements it for a key in memory.
 pub trait SecretKey {
     /// The public key that belongs to it.
     fn public_key(&self) -> PublicKey;
