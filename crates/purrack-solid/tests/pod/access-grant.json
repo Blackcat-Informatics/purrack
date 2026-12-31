@@ -1,0 +1,278 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/work/2026/note",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<note.acl>; rel=\"acl\""
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/work/2026/note.acl",
+        "headers": [
+          [
+            "accept",
+            "text/turtle"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": []
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/work/2026/",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<.acl>; rel=\"acl\""
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/work/2026/.acl",
+        "headers": [
+          [
+            "accept",
+            "text/turtle"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": []
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/work/",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<.acl>; rel=\"acl\""
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/work/.acl",
+        "headers": [
+          [
+            "accept",
+            "text/turtle"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle"
+          ]
+        ],
+        "body": "@prefix acl: <http://www.w3.org/ns/auth/acl#> .\n<#team> a acl:Authorization ; acl:agentGroup </groups#team> ; acl:default <./> ; acl:mode acl:Read .\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/groups",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle"
+          ]
+        ],
+        "body": "@prefix vcard: <http://www.w3.org/2006/vcard/ns#> .\n<#team> a vcard:Group ; vcard:hasMember <https://ana.test/card#me> .\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/work/2026/note",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<note.acl>; rel=\"acl\""
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/work/2026/note.acl",
+        "headers": [
+          [
+            "accept",
+            "text/turtle"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": []
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "target": "https://pod.test/work/2026/note.acl",
+        "headers": [
+          [
+            "content-type",
+            "text/turtle"
+          ],
+          [
+            "if-none-match",
+            "*"
+          ]
+        ],
+        "body": "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\n<https://pod.test/work/2026/note.acl#bo> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/ns/auth/acl#Authorization> .\n<https://pod.test/work/2026/note.acl#bo> <http://www.w3.org/ns/auth/acl#accessTo> <https://pod.test/work/2026/note> .\n<https://pod.test/work/2026/note.acl#bo> <http://www.w3.org/ns/auth/acl#agent> <https://bo.test/card#me> .\n<https://pod.test/work/2026/note.acl#bo> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/ns/auth/acl#Authorization> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/ns/auth/acl#accessTo> <https://pod.test/work/2026/note> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/ns/auth/acl#agent> <https://ana.test/card#me> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Control> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read> .\n"
+      },
+      "response": {
+        "status": 201,
+        "headers": [
+          [
+            "ETag",
+            "\"v1\""
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "target": "https://pod.test/work/2026/note.acl",
+        "headers": [
+          [
+            "content-type",
+            "text/turtle"
+          ],
+          [
+            "if-none-match",
+            "*"
+          ]
+        ],
+        "body": "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\n<https://pod.test/work/2026/note.acl#bo> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/ns/auth/acl#Authorization> .\n<https://pod.test/work/2026/note.acl#bo> <http://www.w3.org/ns/auth/acl#accessTo> <https://pod.test/work/2026/note> .\n<https://pod.test/work/2026/note.acl#bo> <http://www.w3.org/ns/auth/acl#agent> <https://bo.test/card#me> .\n<https://pod.test/work/2026/note.acl#bo> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/ns/auth/acl#Authorization> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/ns/auth/acl#accessTo> <https://pod.test/work/2026/note> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/ns/auth/acl#agent> <https://ana.test/card#me> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Control> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read> .\n"
+      },
+      "response": {
+        "status": 412,
+        "headers": []
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/work/2026/note",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<note.acl>; rel=\"acl\""
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/work/2026/note.acl",
+        "headers": [
+          [
+            "accept",
+            "text/turtle"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle"
+          ],
+          [
+            "ETag",
+            "\"v1\""
+          ]
+        ],
+        "body": "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\n<https://pod.test/work/2026/note.acl#bo> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/ns/auth/acl#Authorization> .\n<https://pod.test/work/2026/note.acl#bo> <http://www.w3.org/ns/auth/acl#accessTo> <https://pod.test/work/2026/note> .\n<https://pod.test/work/2026/note.acl#bo> <http://www.w3.org/ns/auth/acl#agent> <https://bo.test/card#me> .\n<https://pod.test/work/2026/note.acl#bo> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/ns/auth/acl#Authorization> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/ns/auth/acl#accessTo> <https://pod.test/work/2026/note> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/ns/auth/acl#agent> <https://ana.test/card#me> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Control> .\n<https://pod.test/work/2026/note.acl#owner> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read> .\n"
+      }
+    }
+  ]
+}

@@ -9,7 +9,7 @@ use purrack_acl::wac::{AclDocument, DiscoveryError, Effective};
 use purrack_exchange::{Clock, Fetch, FetchError, Fetching, Verb};
 use purrdf_iri::{Iri, parse_uri};
 
-use crate::acl::{AccessControl, AccessDocument};
+use crate::acl::{AccessControl, AccessDocument, AccessTarget};
 use crate::container::Container;
 use crate::error::ReadError;
 use crate::profile::Profile;
@@ -58,18 +58,19 @@ fn is_turtle(media_type: &str) -> bool {
 pub const MAX_WALK_REQUESTS: usize = 32;
 
 /// Reads and writes pods through the HTTP client of the host. Each read is a `GET`. A write is
-/// a request of [`purrack_write`] that the caller gives to [`Client::write`]. The other requests
-/// are a `POST` of a subscription, of a delivery to an inbox or for a token.
+/// a request of [`purrack_write`] that the caller gives to [`Client::write`], or the `PUT` of
+/// [`Client::write_access`]. The other requests are a `POST` of a subscription, of a delivery to an inbox or for a token.
 ///
 /// Each request has a time limit and a body limit, which the host enforces as [`Fetch`]
 /// states. Where the body is needed, a success over its limit is a [`ReadError::Exchange`]
 /// with [`FetchError::TooLarge`]. Where only the status and the `Link` field are needed, such
 /// a success is taken with its header fields, and its body is not read. That holds for each
 /// request of [`Client::storage_of`], and for the request for the resource itself in
-/// [`Client::access_control`], [`Client::wac_effective`] and
-/// [`Client::notification_descriptions`], and for [`Client::write`]. An answer over the limit that is not a success is
-/// read by its status and header fields, and its body is then empty. A call that can send
-/// several requests also has one deadline for all of them, see [`Client::with_deadline`].
+/// [`Client::access_control`], [`Client::access_target`], [`Client::wac_effective`] and
+/// [`Client::notification_descriptions`], and for [`Client::write`] and
+/// [`Client::write_access`]. An answer over the limit that is not a success is read by its
+/// status and header fields, and its body is then empty. A call that can send several requests
+/// also has one deadline for all of them, see [`Client::with_deadline`].
 ///
 /// The client adds no credentials. Over a [`Session`](crate::Session), its requests have them.
 #[derive(Clone, Debug)]
@@ -117,8 +118,9 @@ impl<F: Fetch, C: Clock> Client<F, C> {
     }
 
     /// Set the time that one call may take in all, if it can send several requests:
-    /// [`Client::storage_of`], [`Client::access_control`], [`Client::wac_effective`],
-    /// [`Client::notification_descriptions`] and [`Client::tokens`].
+    /// [`Client::storage_of`], [`Client::access_control`], [`Client::access_target`],
+    /// [`Client::wac_effective`], [`Client::notification_descriptions`] and
+    /// [`Client::tokens`].
     ///
     /// A request of such a call gets no more time than the call has left, and after the
     /// deadline no request is sent and the call fails with [`FetchError::Timeout`]. An answer
@@ -276,14 +278,34 @@ impl<F: Fetch, C: Clock> Client<F, C> {
     /// if it does not parse in its language.
     pub fn access_control(&self, url: &str) -> Result<Option<AccessControl>, ReadError> {
         let url = http_url(url)?;
-        self.access_control_within(&url, self.budget()?)
+        let target = self.access_target_within(&url, self.budget()?)?;
+        Ok(target.and_then(AccessTarget::into_control))
     }
 
-    fn access_control_within(
+    /// Find the access control document of a resource, to write it with
+    /// [`Client::write_access`]. The requests are those of [`Client::access_control`] for the
+    /// URL without its query, since a server states that a resource is the root of a storage
+    /// only for the URL of the storage itself. The client assumes that the document of a path
+    /// controls every query on it, for which WAC states no rule. If a server gives a query its
+    /// own document, this finds the document of the path. [`AccessTarget::resource`] names the
+    /// resource that a write changes.
+    ///
+    /// The result is `None` if the resource answers 404 or names no document, since no
+    /// document can then be written. If the document that it names answers 404, the result
+    /// gives its URL, and [`AccessTarget::control`] is `None`.
+    ///
+    /// # Errors
+    /// [`ReadError`] as for [`Client::access_control`].
+    pub fn access_target(&self, url: &str) -> Result<Option<AccessTarget>, ReadError> {
+        let url = http_url(&without_query(&http_url(url)?))?;
+        self.access_target_within(&url, self.budget()?)
+    }
+
+    fn access_target_within(
         &self,
         url: &Iri,
         budget: Budget,
-    ) -> Result<Option<AccessControl>, ReadError> {
+    ) -> Result<Option<AccessTarget>, ReadError> {
         let resource = self.head(url, budget)?;
         if resource.status() == NOT_FOUND {
             return Ok(None);
@@ -314,7 +336,7 @@ impl<F: Fetch, C: Clock> Client<F, C> {
         let limits = self.within(budget, &target, MAX_DOCUMENT_BODY)?;
         let response = self.send(&target, TURTLE, limits)?;
         if response.status() == NOT_FOUND {
-            return Ok(None);
+            return Ok(Some(AccessTarget::new(&resource, &response, None)));
         }
         let response = success(response)?;
         if !response.media_type().is_some_and(is_turtle) {
@@ -346,7 +368,8 @@ impl<F: Fetch, C: Clock> Client<F, C> {
             url: base.to_owned(),
             error: Box::new(error),
         })?;
-        Ok(Some(AccessControl::new(base.to_owned(), document)))
+        let control = AccessControl::new(base.to_owned(), document);
+        Ok(Some(AccessTarget::new(&resource, &response, Some(control))))
     }
 
     /// Find the WAC document that controls a resource: its own, or else the nearest one of
@@ -379,7 +402,8 @@ impl<F: Fetch, C: Clock> Client<F, C> {
         let budget = self.budget().map_err(DiscoveryError::Fetch)?;
         Effective::discover(url.as_str(), root.as_str(), |candidate| {
             let candidate = http_url(candidate)?;
-            let Some(control) = self.access_control_within(&candidate, budget)? else {
+            let target = self.access_target_within(&candidate, budget)?;
+            let Some(control) = target.and_then(AccessTarget::into_control) else {
                 return Ok(None);
             };
             match control.document() {
@@ -595,7 +619,7 @@ fn without_fragment(url: &Iri) -> &str {
 }
 
 /// The URL up to the end of its path.
-fn without_query(url: &Iri) -> String {
+pub(crate) fn without_query(url: &Iri) -> String {
     let url = url.as_str();
     url.split(['?', '#']).next().unwrap_or(url).to_owned()
 }

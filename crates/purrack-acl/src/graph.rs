@@ -24,6 +24,8 @@ pub enum Error {
     Parse(Box<RdfDiagnostic>),
     /// The statements do not form a graph that Turtle can write.
     Write(Box<RdfDiagnostic>),
+    /// A statement has a triple term, which the crate does not write.
+    TripleTerm,
     /// The comparison of two graphs was refused. It says nothing about whether
     /// they are equal.
     Comparison(Box<CanonError>),
@@ -45,6 +47,7 @@ impl fmt::Display for Error {
         match self {
             Self::Parse(cause) => write!(f, "the document is not Turtle: {cause}"),
             Self::Write(cause) => write!(f, "the graph cannot be written: {cause}"),
+            Self::TripleTerm => f.write_str("a graph with a triple term is not written"),
             Self::Comparison(cause) => write!(f, "the graphs were not compared: {cause}"),
             Self::Name(name) => write!(f, "{name:?} cannot name a record"),
             Self::NameInUse(name) => write!(f, "the document already describes {name:?}"),
@@ -97,8 +100,14 @@ impl Graph {
     ///
     /// # Errors
     ///
-    /// [`Error::Write`] if a term is not valid in RDF.
+    /// [`Error::TripleTerm`] if a statement has a triple term, and [`Error::Write`] if a term
+    /// is not valid in RDF.
     pub(crate) fn to_turtle(&self) -> Result<Vec<u8>, Error> {
+        let is_triple = |term: &RdfTerm| matches!(term, RdfTerm::Triple(_));
+        let mut quads = self.quads.iter();
+        if quads.any(|quad| is_triple(&quad.subject) || is_triple(&quad.object)) {
+            return Err(Error::TripleTerm);
+        }
         flat_dataset_from_quads(&self.quads)
             .and_then(|dataset| serialize_dataset(&*dataset, TURTLE, SerializeGraph::DefaultGraph))
             .map_err(|cause| Error::Write(Box::new(cause)))

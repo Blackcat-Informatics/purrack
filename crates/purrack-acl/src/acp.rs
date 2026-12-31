@@ -120,7 +120,8 @@ impl AcrDocument {
     ///
     /// # Errors
     ///
-    /// [`Error::Write`] if a term is not valid in RDF.
+    /// [`Error::TripleTerm`] if a statement has a triple term, and [`Error::Write`] if a term
+    /// is not valid in RDF.
     pub fn to_turtle(&self) -> Result<Vec<u8>, Error> {
         self.graph.to_turtle()
     }
