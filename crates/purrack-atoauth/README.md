@@ -36,7 +36,7 @@ assert!(document.contains(r#""authorization_servers":["https://pds.cat.test"]"#)
 | Retrieval | The host reads a `ClientId` before it fetches. It refuses private addresses after name resolution, follows no redirect and bounds the answer in size and time |
 | Client metadata | At most 64 KiB, one JSON object with unique names, nested at most 32 deep. No client secret. Its `client_id` is the address that it was fetched from |
 | Client authentication | `none`, or `private_key_jwt` with exactly one of `jwks` and `jwks_uri`. A client that names no method is public. The signing algorithm is optional, and any but `ES256` is refused |
-| Client links | The logo, the terms and the policy are HTTPS. The link to the application has the host of the identifier, over HTTP or HTTPS. Each can have a fragment and any host, so a host that fetches a logo checks its address first |
+| Client links | The logo, the terms and the policy are HTTPS. The link to the application has the host of the identifier, over HTTP or HTTPS. Each can have a fragment. The first three can have any host, so a host that fetches a logo checks its address first |
 | Redirect URIs | HTTPS with a host that the network admits, without a fragment or a written default port. A native client's redirect has the origin of its identifier, or the private-use scheme of its reversed host, such as `com.example.app:/callback` for `app.example.com`. No loopback address is admitted |
 | Redirect match | Byte for byte against the list of the metadata |
 

@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
-//! The one reading of an HTTPS address. The syntax of the URI is that of `purrdf-iri`,
-//! and the rule for the host is that of [`Endpoint`].
+//! The readings of a URL. The syntax is that of `purrdf-iri`. An address that a host
+//! fetches or redirects to follows the host rule of [`Endpoint`], and a link that a person
+//! follows does not.
 
 use purrack_identity::{Endpoint, Network};
 

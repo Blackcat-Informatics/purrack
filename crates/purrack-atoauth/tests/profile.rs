@@ -414,6 +414,7 @@ fn each_member_that_the_profile_needs_is_named_when_it_fails() {
         ("client_uri", r#""ftp://app.test/""#),
         ("client_uri", r#""https://app.test@other.test/""#),
         ("tos_uri", r#""http://app.test/terms""#),
+        ("tos_uri", r#""https://app.test@other.test/""#),
         ("policy_uri", r#""http://app.test/policy""#),
         ("client_secret", r#""s1""#),
         ("client_secret_expires_at", "0"),
