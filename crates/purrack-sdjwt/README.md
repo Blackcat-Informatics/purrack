@@ -25,7 +25,8 @@ under the signature of the issuer.
 
 | Subject | Rule |
 | --- | --- |
-| Signatures | The crate has no signature code. A [`SigningKey`] signs, and the checks in [`Policy`] and [`KeyBinding`] verify. The check of the issuer also decides that the key belongs to that issuer |
+| Signatures | A [`SigningKey`] signs, and the checks in [`Policy`] and [`KeyBinding`] verify. The crate has them for ES256 alone: [`Es256SigningKey`] for a key in memory, [`Es256PublicKey::has_signed`] and [`es256_holder`]. The caller supplies any other algorithm, and the signer of a key in a secure device |
+| The key of the issuer | The check in [`Policy`] also decides that the key belongs to that issuer. The crate finds no key and trusts none |
 | Algorithms and types | [`Policy`] lists what is accepted. The algorithm `none` is always refused |
 | Required claims | [`Policy::required`] lists the claims that decide whether the credential is valid. An issuer can hide such a claim, and a holder can then leave it out, so a verifier must name each one that it needs. That includes `exp`, `nbf` and `aud`: each is checked when it is there. It also includes `status` and `vct#integrity`, which nobody misses when a holder leaves them out |
 | Key binding | The verifier states whether it needs the proof before it sees a presentation |
@@ -77,16 +78,10 @@ show that the issuer may issue it.
 ```rust
 use purrack_exchange::{Entropy, Unavailable, UnixTime};
 use purrack_sdjwt::{
-    Challenge, Issuance, Jws, KeyBinding, Policy, SdJwt, SdJwtError, SignError, SigningKey,
+    Challenge, Es256SigningKey, Issuance, Jws, KeyBinding, Policy, SdJwt, es256_holder,
 };
 use purrdf_lex::json::{Object, Value};
 
-# struct Key(&'static [u8]);
-# // Not a signature: the example shows where a real one goes.
-# impl SigningKey for Key {
-#     fn algorithm(&self) -> &str { "ES256" }
-#     fn sign(&self, _: &[u8]) -> Result<Vec<u8>, SignError> { Ok(self.0.to_vec()) }
-# }
 # struct Host(std::cell::Cell<u8>);
 # impl Entropy for Host {
 #     fn fill(&self, out: &mut [u8]) -> Result<(), Unavailable> {
@@ -95,21 +90,27 @@ use purrdf_lex::json::{Object, Value};
 #         Ok(())
 #     }
 # }
-# let (issuer_key, holder_key, host) = (Key(b"issuer"), Key(b"holder"), Host(0.into()));
+# let host = Host(0.into());
 # let now = UnixTime::from_micros(1_790_000_000_000_000);
+// Each party draws its own 32 bytes at random. These stand in for them.
+let issuer_key = Es256SigningKey::from_scalar(&[1; 32])?;
+let holder_key = Es256SigningKey::from_scalar(&[2; 32])?;
+
 let issued = Issuance {
     kind: "dc+sd-jwt",
     header: Object::new().with("kid", "key-1"),
     claims: Object::new()
         .with("iss", "https://issuer.example")
-        .with("cnf", Object::new().with("kid", "holder-key"))
+        .with("cnf", Object::new().with("jwk", holder_key.public_key().to_jwk()))
         .with("name", "Ada")
         .with("over_18", true),
     hideable: &["/name", "/over_18"],
 }
 .sign(&issuer_key, &host)?;
 
-let issuer = |signed: &Jws<'_>| signed.signature() == b"issuer";
+// The verifier knows this key as the one of the issuer.
+let trusted = issuer_key.public_key();
+let issuer = |signed: &Jws<'_>| trusted.has_signed(signed);
 let policy = Policy {
     algorithms: &["ES256"],
     types: &["dc+sd-jwt"],
@@ -122,10 +123,9 @@ let credential = issued.accept(&policy)?;
 let challenge = Challenge { audience: "https://shop.example", nonce: "n-1", now };
 let sent = credential.present(&["/over_18"])?.bind(&challenge, &holder_key)?;
 
-let holder = |proof: &Jws<'_>, _key: &Value| proof.signature() == b"holder";
-let binding = KeyBinding::Required { nonce: "n-1", max_age: 300, holder: &holder };
+let binding = KeyBinding::Required { nonce: "n-1", max_age: 300, holder: &es256_holder };
 let seen = SdJwt::parse(&sent)?.verify(&policy, "https://shop.example", binding)?;
 assert_eq!(seen.claims().get("over_18"), Some(&Value::Bool(true)));
 assert!(!seen.claims().contains_key("name"));
-# Ok::<(), SdJwtError>(())
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```

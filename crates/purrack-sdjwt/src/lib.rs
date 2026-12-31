@@ -6,6 +6,7 @@
 mod base64url;
 mod disclose;
 mod error;
+mod es256;
 mod holder;
 mod issue;
 mod jws;
@@ -14,6 +15,7 @@ mod parse;
 mod verify;
 
 pub use error::SdJwtError;
+pub use es256::{Es256PublicKey, Es256SigningKey, InvalidKey, es256_holder};
 pub use holder::{Challenge, Credential, Presentation};
 pub use issue::{Issuance, NEVER_HIDEABLE};
 pub use jws::{Jws, SignError, SigningKey};

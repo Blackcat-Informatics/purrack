@@ -96,8 +96,10 @@ impl<'a> Jws<'a> {
     }
 }
 
-/// The key of an issuer or a holder. The caller has it, for example in a secure device, and
-/// this crate never sees its private part.
+/// The key of an issuer or a holder. A caller whose key is in a secure device implements this
+/// trait, so the crate never sees its private part.
+/// [`Es256SigningKey`](crate::Es256SigningKey) implements it for a key that the host holds in
+/// memory.
 pub trait SigningKey {
     /// The algorithm for the header, such as `ES256`.
     fn algorithm(&self) -> &str;

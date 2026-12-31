@@ -42,7 +42,7 @@ states what the work aims for.
 | [`purrack-oidc`](crates/purrack-oidc/README.md) | The steps of a Solid-OIDC login, DPoP proofs signed by a key that the caller holds or a P-256 key in memory, and the checks of an ID token |
 | [`purrack-acl`](crates/purrack-acl/README.md) | Solid access control documents, WAC and ACP, read, written and evaluated locally |
 | [`purrack-write`](crates/purrack-write/README.md) | The requests that write to a Solid pod, N3 Patch documents and the checks made before a request is sent |
-| [`purrack-sdjwt`](crates/purrack-sdjwt/README.md) | SD-JWT credentials with selective disclosure (RFC 9901): issued, held, presented and verified, with signatures from the host, and checked against the metadata of their type |
+| [`purrack-sdjwt`](crates/purrack-sdjwt/README.md) | SD-JWT credentials with selective disclosure (RFC 9901): issued, held, presented and verified, with ES256 or signatures from the host, and checked against the metadata of their type |
 | [`purrack-attestation`](crates/purrack-attestation/README.md) | Attestations and person identification data of the EUDI Wallet, as SD-JWT credentials |
 | [`purrack-status`](crates/purrack-status/README.md) | The status of a credential from a signed Token Status List (RFC 10100): its signature, address, age, order and range |
 
@@ -126,7 +126,7 @@ RDF without disclosing the records behind it.
   state the sources that it covers.
 - One archive has one active writer. A stale copy must not become a second one.
 - The protocol engines build for WebAssembly. The host supplies the network,
-  storage, clock, entropy and signer.
+  storage, clock, entropy and keys.
 
 The GitHub issues of this repository hold the acceptance criteria and the state
 of each item.
