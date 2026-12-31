@@ -279,7 +279,6 @@ fn a_certificate_states_its_issuer_or_the_claims_do() {
     }
 }
 
-/// The types of ETSI EN 319 412-2, table 1, and two certificates of no type.
 /// A certificate with a subject of an organizational unit and a country only has no name for
 /// its issuer, so a qualified or public-sector attestation must state the name in its claims.
 #[test]
@@ -301,6 +300,7 @@ fn an_issuer_with_no_organization_or_common_name_states_its_name() {
     }
 }
 
+/// The types of ETSI EN 319 412-2, table 1, and two certificates of no type.
 #[test]
 fn the_key_usage_decides_which_kinds_a_key_signs() {
     const EVERY: [Kind; 4] = [
