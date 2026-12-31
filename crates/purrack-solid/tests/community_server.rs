@@ -69,8 +69,8 @@ fn writes(fetch: impl Fetch) {
     };
     let read = client.get(NOTE).expect("the note");
     let formats = read.header("accept-patch").expect("patch formats");
-    let sent = send(patch_request(NOTE, read.header("etag"), &patch, formats));
-    assert_eq!(sent, (Outcome::Written, 205));
+    let patched = send(patch_request(NOTE, read.header("etag"), &patch, formats));
+    assert_eq!(patched, (Outcome::Written, 205));
     let read = client.get(NOTE).expect("the note");
     let text = String::from_utf8_lossy(read.body());
     assert!(text.contains("\"done\"") && !text.contains("\"open\""));
@@ -114,12 +114,16 @@ fn access(fetch: impl Fetch, parse: impl Fn(&str) -> AccessDocument) {
     let target = client.access_target(BOX).expect("an answer");
     let target = target.expect("a place");
     let read = target.control().expect("a document").document();
-    let (read, sent) = match (read, &document) {
-        (AccessDocument::Wac(read), AccessDocument::Wac(sent)) => (read.graph(), sent.graph()),
-        (AccessDocument::Acp(read), AccessDocument::Acp(sent)) => (read.graph(), sent.graph()),
-        other => panic!("another language: {other:?}"),
+    let same = match (read, &document) {
+        (AccessDocument::Wac(read), AccessDocument::Wac(sent)) => {
+            read.graph().is_isomorphic(sent.graph(), 1_000).ok()
+        }
+        (AccessDocument::Acp(read), AccessDocument::Acp(sent)) => {
+            read.graph().is_isomorphic(sent.graph(), 1_000).ok()
+        }
+        _ => None,
     };
-    assert_eq!(read.is_isomorphic(sent, 1_000).ok(), Some(true));
+    assert_eq!(same, Some(true), "{read:?}");
     let written = client.write_access(&target, &document).expect("an answer");
     assert_eq!(written.outcome, Outcome::Written);
 }
