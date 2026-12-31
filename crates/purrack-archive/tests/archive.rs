@@ -40,6 +40,10 @@ struct Pod {
     forbidden: RefCell<BTreeSet<String>>,
     /// A line of the field `Link` that each resource gets besides its own.
     link: Cell<Option<&'static str>>,
+    /// One more line of the field `Link` for one resource, by its URL.
+    links: RefCell<BTreeMap<String, String>>,
+    /// What a listing puts after the URL of its container.
+    subject_ending: Cell<&'static str>,
     /// Whether a listing also has the auxiliary resources.
     lists_all: Cell<bool>,
     /// How the server writes the start of its URLs in links and listings.
@@ -57,6 +61,8 @@ impl Pod {
             resources: RefCell::default(),
             forbidden: RefCell::default(),
             link: Cell::new(None),
+            links: RefCell::default(),
+            subject_ending: Cell::new(""),
             lists_all: Cell::new(false),
             spelling: Cell::new(root),
             moved: RefCell::default(),
@@ -143,7 +149,8 @@ impl Pod {
         });
         let line = |member: &String| {
             let (url, member) = (self.spelled(url), self.spelled(member));
-            format!("<{url}> <http://www.w3.org/ns/ldp#contains> <{member}> .\n")
+            let ending = self.subject_ending.get();
+            format!("<{url}{ending}> <http://www.w3.org/ns/ldp#contains> <{member}> .\n")
         };
         members.map(line).collect::<String>().into_bytes()
     }
@@ -161,6 +168,9 @@ impl Pod {
         if url == self.root {
             let class = "http://www.w3.org/ns/pim/space#Storage";
             field("link", format!("<{class}>; rel=\"type\""));
+        }
+        if let Some(link) = self.links.borrow().get(url) {
+            field("link", link.clone());
         }
         if let Some(link) = self.link.get() {
             field("link", link.to_owned());
@@ -421,6 +431,70 @@ fn a_listed_access_control_document_is_restored_as_one() {
 }
 
 #[test]
+fn a_deleted_access_control_document_is_gone_although_another_link_leads_outside() {
+    let pod = Pod::filled(OLD, ".acl", ".meta");
+    let outside = "<https://shapes.test/note>; rel=\"describedby\"";
+    pod.link.set(Some(outside));
+    let mut bytes = Vec::new();
+    let _ = pod.export(&mut bytes, "urn:x:first").expect("an export");
+    pod.remove("files/.acl");
+    let found = pod.export(&mut bytes, "urn:x:second").expect("an export");
+    assert!(found.appended);
+    let archive = Archive::read(&bytes).expect("an archive");
+    let document = archive.observation("https://old.test/pod/files/.acl");
+    assert_eq!(document.map(|o| o.kind), Some(Kind::Absent));
+}
+
+#[test]
+fn a_description_outlives_its_resource_if_its_container_is_not_read_in_full() {
+    let pod = Pod::empty(OLD, ".acl", ".meta");
+    let (photo, about) = (format!("{OLD}photo"), format!("{OLD}about/photo"));
+    for name in ["", "about/"] {
+        pod.put(&format!("{OLD}{name}"), "", Vec::new());
+    }
+    pod.put(&photo, "text/plain", b"photo".to_vec());
+    pod.put(&about, TURTLE, b"<> <urn:x:p> 1 .".to_vec());
+    let link = format!("<{about}>; rel=\"describedby\"");
+    pod.links.borrow_mut().insert(photo.clone(), link);
+    let mut bytes = Vec::new();
+    let _ = pod.export(&mut bytes, "urn:x:first").expect("an export");
+    let subject = |bytes: &[u8]| {
+        let archive = Archive::read(bytes).expect("an archive");
+        let found = archive.observation(&about).expect("the description");
+        assert!(found.is_live() && found.parent.is_some());
+        found.auxiliary.as_ref().map(|a| a.subject.clone())
+    };
+    assert_eq!(subject(&bytes), Some(photo.clone()));
+
+    // The listing can still hold the description, which now belongs to nothing.
+    pod.remove("photo");
+    pod.forbid("about/");
+    let found = pod.export(&mut bytes, "urn:x:second").expect("an export");
+    assert!(found.appended && !found.complete);
+    assert_eq!(subject(&bytes), None);
+    let archive = Archive::read(&bytes).expect("an archive");
+    let gone = archive.observation(&photo).map(|o| o.kind);
+    assert_eq!(gone, Some(Kind::Absent));
+}
+
+#[test]
+fn a_listed_description_of_an_existing_resource_is_written_only_if_it_is_asked_for() {
+    let source = Pod::filled(OLD, ".acl", ".meta");
+    source.lists_all.set(true);
+    let archive = source.archive();
+    let target = Pod::empty(NEW, ".acl", ".meta");
+    target.put("https://new.test/note", TURTLE, Vec::new());
+    let client = target.client();
+    let meta = "https://old.test/pod/note.meta";
+    let restored = restore(&client, &archive, NEW, Existing::Leave).expect("a restore");
+    let kept = outcome(&restored, meta);
+    assert!(matches!(kept, RestoreOutcome::NotCreated), "{kept:?}");
+    let restored = restore(&client, &archive, NEW, Existing::Complete).expect("a restore");
+    let written = outcome(&restored, meta);
+    assert!(matches!(written, RestoreOutcome::Written), "{written:?}");
+}
+
+#[test]
 fn no_spelling_of_a_url_and_no_partial_listing_makes_a_resource_count_as_gone() {
     let pod = Pod::filled(OLD, ".acl", ".meta");
     let mut bytes = Vec::new();
@@ -443,6 +517,14 @@ fn no_spelling_of_a_url_and_no_partial_listing_makes_a_resource_count_as_gone() 
         assert!(gone(&bytes).is_empty(), "{spelling}");
     }
     pod.spelling.set(OLD);
+    for ending in ["?page=1", "#this"] {
+        let mut bytes = bytes.clone();
+        pod.subject_ending.set(ending);
+        let found = pod.export(&mut bytes, "urn:x:second").expect("an export");
+        assert!(!found.complete, "{ending}");
+        assert!(gone(&bytes).is_empty(), "{ending}");
+    }
+    pod.subject_ending.set("");
 
     // The listing is the first of its pages, and the host is led away from the description.
     pod.remove("blank");
@@ -527,7 +609,6 @@ fn a_resource_that_cannot_be_read_is_recorded_and_hides_no_other() {
     pod.forbid("files/");
     pod.forbid("blank");
     pod.remove("note.meta");
-    // A malformed line can hold the link that is missing.
     pod.link.set(Some("<https://old.test/x"));
     pod.put("https://old.test/pod/untyped", "", b"text".to_vec());
     let found = pod.export(&mut bytes, "urn:x:second").expect("an export");
@@ -545,14 +626,8 @@ fn a_resource_that_cannot_be_read_is_recorded_and_hides_no_other() {
     // Nothing says that these are gone, so the archive keeps what it had.
     assert_eq!(kind("files/one"), Some((Kind::NonRdf, None)));
     assert_eq!(kind("files/.acl"), Some((Kind::Rdf, None)));
-    assert_eq!(kind("note.meta"), Some((Kind::Rdf, None)));
-
-    // Once each resource says all that it names, the description is known to be gone.
-    pod.link.set(None);
-    let _ = pod.export(&mut bytes, "urn:x:third").expect("an export");
-    let archive = Archive::read(&bytes).expect("an archive");
-    let meta = archive.observation("https://old.test/pod/note.meta");
-    assert_eq!(meta.map(|o| o.kind), Some(Kind::Absent));
+    // The server names this one still, and says that it has none.
+    assert_eq!(kind("note.meta"), Some((Kind::Absent, None)));
 }
 
 #[test]

@@ -16,7 +16,8 @@ place in the tree. If nothing changed, the archive gets no export.
 
 - A resource whose body is one RDF 1.1 graph is kept as a graph. Any other body is kept as its
   bytes. That includes an RDF body that does not parse or that has a named graph or a triple term.
-  A JSON-LD body that yields no statements is kept as an empty graph, and its text is lost.
+  Of a JSON-LD body, only the statements that it yields are kept. A key that its context does not
+  define is lost.
 - A container is kept with its graph and its members.
 - The targets of the links `acl` and `describedby` are kept if they lie below the root. The result
   names the others in `outside`, and does not follow the links that these resources have. A
@@ -30,7 +31,10 @@ place in the tree. If nothing changed, the archive gets no export.
   lie in its container, it speaks of a container that is not this one, or the archive cannot hold
   its graph. Nothing counts as gone because such a listing does not have it.
 - In the same way, nothing counts as gone because a resource does not link to it, if the field
-  `Link` of that resource is malformed or names a target outside the root.
+  `Link` of that resource is malformed or names a target outside the root. A target that the
+  server answers with 404 is gone in each case.
+- If a resource is kept for one of these reasons, and the resource that it belonged to is gone, the
+  archive says so by a new observation without that place.
 - `complete` is false if a resource could not be read, if a listing can leave something out, or if
   a field `Link` is malformed.
 
@@ -58,15 +62,19 @@ resource. A write creates, with `If-None-Match: *`, so what the server has alrea
   and it keeps them if the document is not written. Restore a private pod below a container whose
   own rules are private.
 - With `Existing::Leave`, a resource gets an access control document or a description only if this
-  restore created that resource. So no rule changes for what the server has already. With
+  restore created that resource. So no access control document that the archive states changes a
+  rule for what the server has already. With
   `Existing::Complete`, each one that the server lacks is written. That is for a container that was
   made for the restore, or to go on after a restore that stopped, and it lets the archive decide
   who may read what is there.
 - An archive is not trusted. Nothing is sent for a resource outside the root of the archive, or for
   one whose URL a server could read as a place outside the new root. A resource whose name ends in
   `.acl` or `.acr` is written only as the access control document that the server names. The
-  crate does not know which other names a server gives these documents.
-- The server says where an access control document or a description stands. If the archive has the
+  crate does not know which other names a server gives these documents, and on such a server an
+  archive can state one as an ordinary resource. Restore an archive from a stranger there only
+  into a container that holds nothing else.
+- The server says where an access control document or a description stands. A description that a
+  container lists keeps its own name instead. If the archive has the
   resource under another name, the names that the document gives by its own URL follow it.
 - At another root, each IRI below the old root is changed to the new one in graphs, and not in
   bytes. The IRIs of datatypes are changed too.

@@ -155,7 +155,7 @@ pub fn restore<F: Fetch, C: Clock>(
 }
 
 /// The place of a resource that the server puts where it wants. A description that a container also
-/// lists is written as a member, since nothing depends on the server knowing it as a description.
+/// lists keeps its own name, since nothing depends on the server knowing it as a description.
 fn placed(observation: &Observation) -> Option<&Auxiliary> {
     let auxiliary = observation.auxiliary.as_ref();
     auxiliary.filter(|auxiliary| auxiliary.relation == ACL || observation.parent.is_none())
@@ -165,6 +165,8 @@ fn placed(observation: &Observation) -> Option<&Auxiliary> {
 fn rank(observation: &Observation) -> (u8, Reverse<usize>, bool) {
     match placed(observation) {
         None if observation.kind == Kind::Container => (0, Reverse(0), false),
+        // A listed description. The resource that it describes comes first.
+        None if observation.auxiliary.is_some() => (2, Reverse(0), false),
         None => (1, Reverse(0), false),
         Some(auxiliary) if auxiliary.relation != ACL => (2, Reverse(0), false),
         // The deepest first, and a container after its members.
@@ -190,6 +192,12 @@ fn one<F: Fetch, C: Clock>(
         let target = target.ok_or((None, RestoreOutcome::Outside))?;
         if is_access_name(&target) {
             return Err((Some(target), RestoreOutcome::AccessName));
+        }
+        let described = observation.auxiliary.as_ref().map(|place| &*place.subject);
+        if places.existing == Existing::Leave
+            && described.is_some_and(|subject| !places.created.contains_key(subject))
+        {
+            return Err((Some(target), RestoreOutcome::NotCreated));
         }
         let request = if observation.kind == Kind::Container {
             create_container(&target).map_err(RestoreOutcome::Request)

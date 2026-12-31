@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use purrack_exchange::{Clock, Fetch, FetchError};
-use purrack_solid::{Client, Container, ReadError, Resource, canonical_url};
+use purrack_solid::{Client, Container, Member, ReadError, Resource, canonical_url};
 use purrdf_iri::parse;
 use purrdf_rdf::{RdfQuad, RdfTerm};
 
@@ -96,6 +96,7 @@ pub fn export<F: Fetch, C: Clock>(
         named: BTreeMap::new(),
         doubtful: BTreeSet::new(),
         partial: BTreeSet::new(),
+        missing: BTreeSet::new(),
         outside: BTreeSet::new(),
         complete: true,
     };
@@ -112,7 +113,11 @@ pub fn export<F: Fetch, C: Clock>(
     walk.auxiliaries()?;
     let exported_at = now(clock)?;
     if let Some(earlier) = &earlier {
-        for resource in walk.gone(earlier) {
+        let gone = walk.gone(earlier);
+        for kept in walk.detached(earlier, &gone) {
+            walk.found.insert(kept.resource.clone(), kept);
+        }
+        for resource in gone {
             let tombstone = Observation::new(resource.clone(), Kind::Absent, exported_at);
             walk.found.insert(resource, tombstone);
         }
@@ -178,6 +183,8 @@ struct Walk<'a, F, C, T> {
     doubtful: BTreeSet<String>,
     /// The containers that can hold more than was read.
     partial: BTreeSet<String>,
+    /// The auxiliary resources that a resource names and that the server does not have.
+    missing: BTreeSet<String>,
     outside: BTreeSet<String>,
     complete: bool,
 }
@@ -286,7 +293,10 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
                     }
                     // A server names the place of a document that nobody wrote yet.
                     Err(ReadError::Status(resource))
-                        if resource.status() == NOT_FOUND && resource.url() == target => {}
+                        if resource.status() == NOT_FOUND && resource.url() == target =>
+                    {
+                        self.missing.insert(target);
+                    }
                     Err(error) => self.unreadable(target, status(&error), None, auxiliary, time),
                 }
             }
@@ -305,7 +315,7 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
         let content = statements(resource).map_or(Content::None, Content::Graph);
         // Statements that the archive cannot hold are left out, and the export says so.
         let is_whole = matches!(&content, Content::Graph(quads)
-            if listing.misplaced.is_empty() && is_whole_listing(resource, quads));
+            if listing.misplaced.is_empty() && is_whole_listing(resource, &listing.members, quads));
         if !is_whole {
             self.complete = false;
             self.partial.insert(resource.url().to_owned());
@@ -376,6 +386,10 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
                 if auxiliary.is_none() && parent.is_none() {
                     return true;
                 }
+                if self.missing.contains(&observation.resource) {
+                    gone.insert(observation.resource.clone());
+                    return false;
+                }
                 // Whatever led to the resource must be known to do so no longer.
                 let is_past = |by: &String, doubtful: &BTreeSet<String>| {
                     let by_now = self.found.get(by);
@@ -395,6 +409,25 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
             }
         }
     }
+
+    /// The resources that are kept, and that belonged to one that is gone or lay in one. The
+    /// archive must not say so any longer, so each gets an observation without that place.
+    fn detached(&self, earlier: &Archive, gone: &BTreeSet<String>) -> Vec<Observation> {
+        let kept = earlier.observations().filter(|observation| {
+            let resource = &observation.resource;
+            observation.is_live() && !self.found.contains_key(resource) && !gone.contains(resource)
+        });
+        let detached = kept.filter_map(|observation| {
+            let auxiliary = observation.auxiliary.clone();
+            let kept = Observation {
+                auxiliary: auxiliary.filter(|auxiliary| !gone.contains(&auxiliary.subject)),
+                parent: observation.parent.clone().filter(|by| !gone.contains(by)),
+                ..observation.clone()
+            };
+            (!kept.says_the_same(observation)).then_some(kept)
+        });
+        detached.collect()
+    }
 }
 
 fn listing(resource: &Resource) -> Result<Container, ReadError> {
@@ -409,15 +442,17 @@ fn is_whole(resource: &Resource, url: &str) -> bool {
 
 /// Whether a listing states all that the container holds. It does not if the server gives it in
 /// pages, or if it says what a container of a name holds that the client does not know.
-fn is_whole_listing(resource: &Resource, quads: &[RdfQuad]) -> bool {
+fn is_whole_listing(resource: &Resource, members: &[Member], quads: &[RdfQuad]) -> bool {
     let has_pages = PAGES.iter().any(|relation| {
         let pages = resource.related(relation);
         pages.map_or(true, |pages| !pages.is_empty())
     });
-    // A server can also state the members of a container in this one.
-    let is_known = |subject: &RdfTerm| {
-        matches!(subject, RdfTerm::Iri(iri)
-            if canonical_url(iri).is_some_and(|iri| iri.starts_with(resource.url())))
+    // A server can also state what a container in this one holds.
+    let is_known = |subject: &RdfTerm| match subject {
+        RdfTerm::Iri(iri) if !iri.contains('#') => canonical_url(iri).is_some_and(|url| {
+            url == resource.url() || members.iter().any(|member| member.url == url)
+        }),
+        _ => false,
     };
     let mut contains = quads.iter().filter(|quad| quad.predicate == CONTAINS);
     !has_pages
