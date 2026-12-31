@@ -76,7 +76,7 @@ impl core::error::Error for KeyError {}
 /// and `s`.
 ///
 /// It hashes the message with SHA-256 and refuses a point that is not on the
-/// curve of the key.
+/// curve of the key. [`verify_signature`](crate::verify_signature) is one.
 pub type VerifySignature<'a> = &'a dyn Fn(&PublicKey, &[u8], &[u8; 64]) -> bool;
 
 impl PublicKey {
@@ -140,6 +140,11 @@ impl PublicKey {
             Some(Self { curve, point })
         };
         read().ok_or(KeyError)
+    }
+
+    /// The key with a point that a private key gave.
+    pub(crate) const fn of_point(curve: Curve, point: [u8; 33]) -> Self {
+        Self { curve, point }
     }
 
     fn compressed(curve: Curve, point: [u8; 33]) -> Option<Self> {

@@ -55,8 +55,10 @@
 - Add `purrack-identity`: DID documents of the AT Protocol, public keys by role,
   the confirmation of handles, account status, the check of the host that may
   write, and `did:plc`: the replay of operation logs and new operations.
-  A generated fixture holds the life of one synthetic account. The host signs with
-  keys that serve one purpose, and a server gives the records of its own accounts.
+  A generated fixture holds the life of one synthetic account. A key signs only for
+  the purposes that the host names, and a server gives the records of its own
+  accounts. It signs with a key in memory and checks signatures, on P-256 and
+  secp256k1.
 - Add `purrack-atproto`: the AT Protocol data model in DRISL-CBOR and JSON,
   its identifiers, and the validation of records under pinned Lexicons.
 - Offer code under MIT, Apache-2.0 or MulanPSL-2.0 and documentation under

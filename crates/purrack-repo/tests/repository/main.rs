@@ -22,7 +22,9 @@ mod store;
 use std::fmt::Write as _;
 
 use purrack_atproto::{Cid, Codec, Data, Did, Limits as DataLimits, Object};
-use purrack_identity::{Identity, Network, PublicKey, Purpose, SecretKey, SignError};
+use purrack_identity::{
+    Identity, Network, PublicKey, Purpose, SecretKey, SignError, verify_signature,
+};
 use purrack_repo::car::{CarError, Limits, Reader, Writer};
 use purrack_repo::{
     BlockMap, Blocks, Change, Commit, CommitError, Draft, Proof, Repository, RepositoryError,
@@ -119,14 +121,17 @@ impl Step {
         Repository::read(self.car.as_slice(), LIMITS).expect("a repository")
     }
 
-    /// Accept the one signature that the record names.
+    /// Accept a signature that holds, if it is the one that the record names.
     fn verify(&self, key: &PublicKey, message: &[u8], signature: &[u8; 64]) -> bool {
         let digest = Cid::of(Codec::Raw, message);
         let digest = digest.digest().iter().fold(String::new(), |mut out, byte| {
             write!(out, "{byte:02x}").expect("a digit");
             out
         });
-        key.to_did_key() == self.signer && digest == self.digest && *signature == self.signature
+        verify_signature(key, message, signature)
+            && key.to_did_key() == self.signer
+            && digest == self.digest
+            && *signature == self.signature
     }
 
     fn check(&self, commit: &Commit, identity: &Identity) -> Result<(), CommitError> {

@@ -67,8 +67,8 @@ assert!(account.check_writer(&former, &key, now, hour).is_err());
 | Keys | P-256 and secp256k1. The signing key, the Spaces key and the keys that control a DID have types of their own. The Spaces key is on P-256 |
 | Handles | DNS wins over HTTPS. A handle is confirmed only if it names the DID whose document claims it. A reserved handle has no `Lookup` |
 | No answer | If neither way gives a DID and one gives no answer, the handle is unresolved, which is not the same as absent |
-| Operation logs | `History::replay` checks the DID, each content identifier, each signature and the recovery rules. The caller passes the check of a signature, and the crate itself refuses the upper of its two values of `s`. An operation has at most 7500 bytes and ten rotation keys |
-| New operations | A `Draft` keeps what it does not change, also unknown keys and services. A `SecretKey` of the host signs it for one `Purpose`, or the caller signs its message, so no private key enters the crate. `History::append` on a clone checks the result before it goes to the directory. An account with more than five rotation keys, or a repeated one, needs a new list first |
+| Operation logs | `History::replay` checks the DID, each content identifier, each signature and the recovery rules. The caller passes the check of a signature, for which `verify_signature` serves. The crate refuses the upper of the two values of `s` in any case. An operation has at most 7500 bytes and ten rotation keys |
+| New operations | A `Draft` keeps what it does not change, also unknown keys and services. A `SecretKey` of the host signs it for one `Purpose`, or the caller signs its message. `MemoryKey` is a `SecretKey` in memory for the purposes that the host names. With a key in a secure device, the host implements `SecretKey`, and no private key enters the crate. `History::append` on a clone checks the result before it goes to the directory. An account with more than five rotation keys, or a repeated one, needs a new list first |
 | Own records | `txt_record`, `serve_handle` and `serve_document` give what a server says about its own accounts. A request for a name that the network does not admit, or for an account that the caller does not name, has no answer |
 | Status | The flag `active` decides, and the reason explains it. The status is a statement of one host without a signature |
 | Writing | A host may write if the document names it and its signing key, the document is recent, and the account is active. `Account::expire` ends that until a later lookup gives the document. The late answer of an earlier lookup changes nothing. `Account::refute` is for a server that says that there is no document, and it holds even if the clock went back |
@@ -77,37 +77,39 @@ A single owner creates an account, moves it and recovers it:
 
 ```rust
 use purrack_atproto::Handle;
-use purrack_identity::{Draft, Endpoint, History, Network, PublicKey, RotationKey, SigningKey};
-
-// These stand in for the key store of a host and its check of a signature.
-let sign = |key: &RotationKey, _: &[u8]| [key.0.point()[1] / 2; 64];
-let verify = |key: &PublicKey, message: &[u8], signature: &[u8; 64]| {
-    sign(&RotationKey(*key), message) == *signature
+use purrack_identity::{
+    Curve, Draft, Endpoint, History, MemoryKey, Network, Purpose, RotationKey, SecretKey,
+    SigningKey, verify_signature,
 };
-let owner = RotationKey("zDnaembgSGUhZULN2Caob4HLJPaxBh92N7rtH21TErzqf8HQo".parse()?);
-let server = RotationKey("zQ3shqwJEJyMBsBXCWyCBpUBMqxcon9oHB7mCvx4sSpMdLJwc".parse()?);
+
+// A host draws 32 bytes at random for each key. These stand in for them.
+let rotates = [Purpose::PlcOperation];
+let owner = MemoryKey::from_scalar(Curve::P256, &[1; 32], &rotates)?;
+let server = MemoryKey::from_scalar(Curve::K256, &[2; 32], &rotates)?;
+let signing = MemoryKey::from_scalar(Curve::K256, &[3; 32], &[Purpose::Commit])?;
+let rotation = |key: &MemoryKey| RotationKey(key.public_key());
 let (network, now, hour) = (Network::Development, 1_800_000_000_000, 60 * 60 * 1000);
 
-let mut draft = Draft::first(&[owner, server]);
+let mut draft = Draft::first(&[rotation(&owner), rotation(&server)]);
 draft.set_handle(&Handle::new("tom.cat.test")?);
-draft.set_signing_key(&SigningKey(server.0));
+draft.set_signing_key(&SigningKey(signing.public_key()));
 draft.set_host(&Endpoint::parse("https://old.test", network)?);
-let operation = draft.sign(&sign(&owner, &draft.message()?))?;
-let mut history = History::begin(operation, now, network, &verify)?;
+let operation = draft.sign_with(&owner)?;
+let mut history = History::begin(operation, now, network, &verify_signature)?;
 let did = history.did().clone();
 
 // The former server takes the account over. The key of the owner is stronger.
 let first = history.current().ok_or("no operation")?.clone();
 let mut theft = Draft::after(&first).ok_or("an ended DID")?;
-theft.set_rotation_keys(&[server]);
-let operation = theft.sign(&sign(&server, &theft.message()?))?;
-history.append(operation, now + hour, network, &verify)?;
+theft.set_rotation_keys(&[rotation(&server)]);
+let operation = theft.sign_with(&server)?;
+history.append(operation, now + hour, network, &verify_signature)?;
 
 let mut rescue = Draft::after(&first).ok_or("an ended DID")?;
-rescue.set_rotation_keys(&[owner]);
+rescue.set_rotation_keys(&[rotation(&owner)]);
 rescue.set_host(&Endpoint::parse("https://new.test", network)?);
-let operation = rescue.sign(&sign(&owner, &rescue.message()?))?;
-history.append(operation, now + 2 * hour, network, &verify)?;
+let operation = rescue.sign_with(&owner)?;
+history.append(operation, now + 2 * hour, network, &verify_signature)?;
 
 let state = history.current().and_then(|now| now.state.as_ref()).ok_or("an ended DID")?;
 assert_eq!(state.identity.did(), &did);
@@ -121,8 +123,9 @@ operation log with real signatures, its DID documents, and recorded lookups of i
 handles. `tools/identity_fixture.py` at the root of the repository writes it. The
 keys follow from public seeds, so use them for tests alone.
 
-The crate checks the form of a public key and not whether its point is on the
-curve. It has no ECDSA of its own.
+Reading a public key checks its form and not whether its point is on the curve.
+`verify_signature` refuses a key whose point is not. It uses ECDSA with SHA-256 from
+`thin-rust-ecdsa`, on both curves.
 
 An operation log cannot prove that it is complete. A directory can leave out the
 newest operations, or undone ones and so the trace of a takeover. The times are

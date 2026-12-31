@@ -16,6 +16,7 @@ readme = "README.md"
 purrack-atproto = { path = "../purrack-atproto" }
 purrdf-lex.workspace = true
 purrdf-xsd.workspace = true
+thin-rust-ecdsa.workspace = true
 
 [lints]
 workspace = true
