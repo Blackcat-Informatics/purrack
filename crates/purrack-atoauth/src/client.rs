@@ -10,7 +10,7 @@ use purrack_identity::{Endpoint, Network};
 use purrdf_lex::json::{Object, Value};
 
 use crate::json::{JsonError, read_object, strings};
-use crate::url::https_server;
+use crate::url::{https_server, is_private_use_redirect};
 use crate::value::Scopes;
 
 /// A client identifier: the HTTPS address of its metadata document.
@@ -30,14 +30,16 @@ impl ClientId {
     ///
     /// # Errors
     /// [`ClientError::ClientId`] unless `text` is a URI of HTTPS with a host that
-    /// `network` admits, without a port, user information or a fragment. An IP address
-    /// is refused, and so is the `http://localhost` form for development.
+    /// `network` admits and with a path, without a port, user information, a fragment or a
+    /// path segment `.` or `..`. An IP address is refused, and so is the
+    /// `http://localhost` form for development.
     pub fn parse(text: &str, network: Network) -> Result<Self, ClientError> {
         let server = https_server(text, network).ok_or(ClientError::ClientId)?;
         // The profile allows no port, not even the default one written out.
-        let authority = text.strip_prefix("https://").unwrap_or_default();
-        let authority = authority.split(['/', '?']).next().unwrap_or_default();
-        if authority.contains(':') {
+        let rest = text.strip_prefix("https://").unwrap_or_default();
+        let rest = rest.split('?').next().unwrap_or_default();
+        let (authority, path) = rest.split_once('/').ok_or(ClientError::ClientId)?;
+        if authority.contains(':') || path.split('/').any(|part| part == "." || part == "..") {
             return Err(ClientError::ClientId);
         }
         Ok(Self {
@@ -68,7 +70,8 @@ pub enum ApplicationType {
 pub enum ClientAuthentication {
     /// A public client, which has no key.
     None,
-    /// A confidential client that signs `private_key_jwt` assertions with `ES256`, with
+    /// A confidential client that signs `private_key_jwt` assertions with `ES256`, the only
+    /// algorithm that the server document of this crate states, with
     /// its keys in the document. The keys themselves are not checked.
     KeySet(Value),
     /// The same, with its keys at this HTTPS address, which the host fetches.
@@ -134,8 +137,10 @@ impl ClientMetadata {
     /// Check the document that was fetched from `fetched_from`.
     ///
     /// Each redirect URI is HTTPS with a host that the network of the identifier admits,
-    /// and has no fragment. A native client's redirect also has the origin of its
-    /// identifier. Loopback addresses and private-use schemes are refused.
+    /// without a fragment or a written default port. A native client's redirect also has the
+    /// origin of its identifier, or it has a private-use scheme instead: the host of the
+    /// identifier with its labels in reverse order, then `:/` and a path. Loopback addresses
+    /// are refused.
     ///
     /// # Errors
     /// [`ClientError`], which names the member at fault.
@@ -174,10 +179,14 @@ impl ClientMetadata {
         let redirect_uris = strings(&object, "redirect_uris")
             .filter(|uris| !uris.is_empty())
             .ok_or(ClientError::Member("redirect_uris"))?;
-        let admitted = |uri: &&str| {
-            https_server(uri, network).is_some_and(|server| {
-                application_type == ApplicationType::Web || server == fetched_from.server
-            })
+        let native = application_type == ApplicationType::Native;
+        let admitted = |uri: &&str| match https_server(uri, network) {
+            Some(server) => {
+                let authority = uri.split(['/', '?']).nth(2).unwrap_or_default();
+                let default = authority.contains(':') && server.port() == 443;
+                !default && (!native || server == fetched_from.server)
+            }
+            None => native && is_private_use_redirect(uri, fetched_from.server.host()),
         };
         if !redirect_uris.iter().all(admitted) {
             return Err(ClientError::RedirectUri);
@@ -262,33 +271,35 @@ impl ClientMetadata {
     }
 }
 
-/// The authentication that the document names. The member is required, since its default
-/// in RFC 7591 is a client secret, which the profile does not have.
+/// The authentication that the document names. A document that names none is that of a
+/// public client, since the profile makes the member optional and only a confidential client
+/// must set it. The default of RFC 7591, a client secret, is not in the profile.
 fn authentication(object: &Object, network: Network) -> Result<ClientAuthentication, ClientError> {
     let algorithm = object.get("token_endpoint_auth_signing_alg");
     let es256 = algorithm.map(|value| value.as_str() == Some("ES256"));
-    let method = object.get("token_endpoint_auth_method");
-    match method.and_then(Value::as_str) {
-        Some("none") if es256 != Some(false) => Ok(ClientAuthentication::None),
-        Some("private_key_jwt") if es256 == Some(true) => {
-            match (object.get("jwks"), object.get("jwks_uri")) {
-                (Some(set), None) => set
-                    .as_object()
-                    .and_then(|members| members.get("keys")?.as_array())
-                    .filter(|keys| !keys.is_empty())
-                    .map(|_keys| ClientAuthentication::KeySet(set.clone()))
-                    .ok_or(ClientError::Member("jwks")),
-                (None, Some(address)) => address
-                    .as_str()
-                    .filter(|address| https_server(address, network).is_some())
-                    .map(|address| ClientAuthentication::KeySetAt(address.to_owned()))
-                    .ok_or(ClientError::Member("jwks_uri")),
-                _ => Err(ClientError::Member("jwks")),
-            }
-        }
-        Some("none" | "private_key_jwt") => {
+    let method = match object.get("token_endpoint_auth_method") {
+        None => Some("none"),
+        Some(method) => method.as_str(),
+    };
+    match method {
+        Some("none" | "private_key_jwt") if es256 == Some(false) => {
             Err(ClientError::Member("token_endpoint_auth_signing_alg"))
         }
+        Some("none") => Ok(ClientAuthentication::None),
+        Some("private_key_jwt") => match (object.get("jwks"), object.get("jwks_uri")) {
+            (Some(set), None) => set
+                .as_object()
+                .and_then(|members| members.get("keys")?.as_array())
+                .filter(|keys| !keys.is_empty())
+                .map(|_keys| ClientAuthentication::KeySet(set.clone()))
+                .ok_or(ClientError::Member("jwks")),
+            (None, Some(address)) => address
+                .as_str()
+                .filter(|address| https_server(address, network).is_some())
+                .map(|address| ClientAuthentication::KeySetAt(address.to_owned()))
+                .ok_or(ClientError::Member("jwks_uri")),
+            _ => Err(ClientError::Member("jwks")),
+        },
         _ => Err(ClientError::Member("token_endpoint_auth_method")),
     }
 }

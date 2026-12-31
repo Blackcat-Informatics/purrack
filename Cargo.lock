@@ -41,6 +41,7 @@ dependencies = [
  "purrdf-iri",
  "purrdf-lex",
  "thin-rust-base64",
+ "thin-rust-sha2",
 ]
 
 [[package]]

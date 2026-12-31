@@ -6,10 +6,10 @@
 #![expect(clippy::expect_used, reason = "a failed step fails its test")]
 
 use purrack_atoauth::{
-    ApplicationType, AuthorizationServer, BindingError, ClientError, ClientId, ClientMetadata,
-    CodeChallenge, CodeVerifier, Endpoints, IssuerError, JsonError, MAX_METADATA_BYTES, Origin,
-    Path, PkceError, Scopes, ValueError, authorization_server_document, check_issuer,
-    check_issuer_binding, protected_resource_document,
+    ApplicationType, AuthorizationServer, BindingError, ClientAuthentication, ClientError,
+    ClientId, ClientMetadata, CodeChallenge, CodeVerifier, Endpoints, IssuerError, JsonError,
+    MAX_METADATA_BYTES, Origin, Path, PkceError, Scopes, ValueError, authorization_server_document,
+    check_issuer, check_issuer_binding, protected_resource_document,
 };
 use purrack_atproto::Did;
 use purrack_identity::{Identity, Network};
@@ -283,6 +283,9 @@ fn a_client_identifier_is_https_without_a_port() {
         "https://user@app.test/client.json",
         "https://app.test/client.json#part",
         "https://10.0.0.1/client.json",
+        "https://app.test",
+        "https://app.test?x=/",
+        "https://app.test/a/../client.json",
     ] {
         assert_eq!(
             ClientId::parse(text, Network::Development),
@@ -310,6 +313,7 @@ fn a_redirect_outside_the_admitted_forms_is_refused() {
         "http://127.0.0.1/callback",
         "test.app:/callback",
         "https://app.test/callback#part",
+        "https://app.test:443/callback",
     ] {
         let uris = format!(r#"["{uri}"]"#);
         assert_eq!(
@@ -322,6 +326,36 @@ fn a_redirect_outside_the_admitted_forms_is_refused() {
     assert!(read(&elsewhere).is_ok(), "a web client");
     let native = elsewhere.replacen('{', r#"{"application_type":"native","#, 1);
     assert_eq!(read(&native), Err(ClientError::RedirectUri));
+    let port = document("redirect_uris", r#"["https://app.test:8443/callback"]"#);
+    assert!(read(&port).is_ok(), "a port that is not the default one");
+}
+
+#[test]
+fn a_native_client_may_use_the_scheme_of_its_reversed_host() {
+    let read_native = |uri: &str| {
+        let document = document("redirect_uris", &format!(r#"["{uri}"]"#));
+        read(&document.replacen('{', r#"{"application_type":"native","#, 1))
+    };
+    let client = read_native("test.app:/callback").expect("a native client");
+    assert_eq!(client.check_redirect("test.app:/callback"), Ok(()));
+    assert!(read_native("https://app.test/callback").is_ok());
+    for uri in [
+        "test.app://callback",
+        "test.app:callback",
+        "test.app.other:/callback",
+        "app.test:/callback",
+        "test:/callback",
+        "test.app:/callback#part",
+        "http://127.0.0.1/callback",
+    ] {
+        assert_eq!(read_native(uri), Err(ClientError::RedirectUri), "{uri}");
+    }
+}
+
+#[test]
+fn a_client_that_names_no_authentication_is_public() {
+    let client = read(&document("token_endpoint_auth_method", "")).expect("a client");
+    assert_eq!(client.authentication(), &ClientAuthentication::None);
 }
 
 #[test]
@@ -332,7 +366,6 @@ fn each_member_that_the_profile_needs_is_named_when_it_fails() {
         ("redirect_uris", "[]"),
         ("scope", r#""openid""#),
         ("dpop_bound_access_tokens", "false"),
-        ("token_endpoint_auth_method", ""),
         ("token_endpoint_auth_method", r#""client_secret_basic""#),
         ("token_endpoint_auth_signing_alg", r#""none""#),
         ("application_type", r#""service""#),
@@ -364,8 +397,9 @@ fn a_confidential_client_has_es256_and_one_source_of_keys() {
             Err(ClientError::Member("jwks"))
         );
     }
+    assert!(client(set).is_ok(), "the algorithm is optional");
     assert_eq!(
-        client(set),
+        client(&format!("{}{set}", es256.replace("ES256", "RS256"))),
         Err(ClientError::Member("token_endpoint_auth_signing_alg"))
     );
 }

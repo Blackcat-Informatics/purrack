@@ -5,7 +5,7 @@
 
 use core::fmt;
 
-use purrack_atproto::{Cid, Codec};
+use thin_rust_sha2::Sha256;
 
 /// The length of the unpadded base64url form of 32 bytes.
 const CHALLENGE_LENGTH: usize = 43;
@@ -63,8 +63,7 @@ impl<'a> CodeVerifier<'a> {
     /// The `S256` challenge: the unpadded base64url form of the SHA-256 of the verifier.
     #[must_use]
     pub fn challenge(&self) -> CodeChallenge {
-        // A raw content identifier holds the SHA-256 digest of its bytes.
-        let digest = *Cid::of(Codec::Raw, self.0.as_bytes()).digest();
+        let digest = Sha256::digest(self.0.as_bytes());
         let mut text = [0; CHALLENGE_LENGTH];
         // The buffer has the exact length for 32 bytes, so the call cannot fail. If it
         // did, the text would hold zero bytes, which no received challenge can.
