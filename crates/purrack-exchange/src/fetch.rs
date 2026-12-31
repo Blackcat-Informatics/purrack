@@ -63,8 +63,9 @@ pub struct Fetched {
     pub status: u16,
     /// The headers, with the names in lower case.
     pub headers: Vec<(String, String)>,
-    /// The address that answered, which is the requested one when the host followed no
-    /// redirect.
+    /// The address that answered. A host that followed no redirect gives `None` or the exact
+    /// text of [`Fetching::url`], and not the spelling of its own URL library. An engine can
+    /// take another spelling for the answer of another address.
     pub final_url: Option<String>,
     /// The whole body, which holds at most [`Fetching::max_body`] bytes.
     pub body: Vec<u8>,

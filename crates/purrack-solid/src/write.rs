@@ -36,7 +36,7 @@ impl<F: Fetch, C: Clock> Client<F, C> {
     /// [`ReadError::Url`] if the target is not a URL of HTTP, before anything is sent,
     /// [`ReadError::Exchange`] if no answer came, and [`ReadError::Redirected`] if another URL
     /// answered. If the host names an answering URL that is not one of HTTP, the error is
-    /// [`ReadError::Url`] too, with that URL.
+    /// [`ReadError::Url`] with that URL, and the write is in doubt too.
     pub fn write(&self, request: &WriteRequest) -> Result<Written, ReadError> {
         let target = http_url(&request.target)?;
         let headers = request.headers.iter();
@@ -47,9 +47,10 @@ impl<F: Fetch, C: Clock> Client<F, C> {
         let response =
             self.exchange_with(request.method, &target, &headers, body, self.one_head())?;
         if response.url() != target.as_str() {
+            let answered = response.url().split('?').next().unwrap_or_default();
             return Err(ReadError::Redirected {
                 url: target.as_str().to_owned(),
-                answered: response.url().to_owned(),
+                answered: answered.to_owned(),
             });
         }
         Ok(Written {

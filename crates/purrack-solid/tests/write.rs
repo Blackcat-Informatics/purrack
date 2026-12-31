@@ -216,7 +216,8 @@ fn a_write_without_an_answer_is_an_error_and_is_not_sent_again() {
     let error = Client::new(&followed, Still).write(&request);
     let error = error.expect_err("another URL answered");
     assert!(matches!(&error, ReadError::Redirected { url, .. } if url == NOTE));
-    assert!(!error.to_string().contains("t1"), "{error}");
+    let shown = format!("{error} {error:?}");
+    assert!(!shown.contains("t1"), "{shown}");
 
     // The write was made, although the page that says so is too long to read.
     let long = host(Err(FetchError::TooLarge {

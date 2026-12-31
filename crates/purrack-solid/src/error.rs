@@ -55,7 +55,7 @@ pub enum ReadError {
     Redirected {
         /// The target of the write.
         url: String,
-        /// The URL that answered.
+        /// The URL that answered, without its query, which can hold a token.
         answered: String,
     },
     /// A line of the field `Link` is malformed, so the link that a caller needs may be
@@ -178,8 +178,6 @@ impl fmt::Display for ReadError {
                 }
             }
             Self::Redirected { url, answered } => {
-                // A query can hold a token.
-                let answered = answered.split('?').next().unwrap_or_default();
                 write!(f, "the write to <{url}> was answered by <{answered}>")
             }
             Self::LinkField { url, error } => {
