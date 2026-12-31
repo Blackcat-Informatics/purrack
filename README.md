@@ -41,6 +41,8 @@ states what the work aims for.
 | [`purrack-notify`](crates/purrack-notify/README.md) | Solid Notifications descriptions, subscription requests, channels and messages, and the events of a channel over a connection of the host |
 | [`purrack-acl`](crates/purrack-acl/README.md) | Solid access control documents, WAC and ACP, read, written and evaluated locally |
 | [`purrack-write`](crates/purrack-write/README.md) | The requests that write to a Solid pod, N3 Patch documents and the checks made before a request is sent |
+| [`purrack-sdjwt`](crates/purrack-sdjwt/README.md) | SD-JWT credentials with selective disclosure (RFC 9901): issued, held, presented and verified, with signatures from the host, and checked against the metadata of their type |
+| [`purrack-attestation`](crates/purrack-attestation/README.md) | Attestations and person identification data of the EUDI Wallet, as SD-JWT credentials |
 
 ## Roadmap
 
@@ -160,6 +162,7 @@ the citation record.
 | --- | --- |
 | AT Protocol | The open protocol for social applications in which a personal data server holds each account's records |
 | AppView | An AT Protocol service that builds feeds and threads from the records of many accounts |
+| Attestation | A signed statement of attributes of a person or a company, which a wallet holds and presents |
 | CAR | The archive format in which the AT Protocol exports a repository |
 | CID | A content identifier: a digest of some bytes, with a code for their kind |
 | DID | A decentralized identifier, the lasting name of an AT Protocol account |
@@ -168,8 +171,10 @@ the citation record.
 | EU Digital Identity Wallet | The wallet for identity data and attestations that the European Union's eIDAS regulation defines |
 | GTS | The archive format that PurRDF reads and writes, in which content is addressed by its digest |
 | Lexicon | A schema of the AT Protocol, which names and describes the records of a collection or an endpoint |
+| PID | Person identification data: the attestation of a person's identity that an EU Member State provides |
 | Pod | A personal data store of Solid, whose resources lie in containers below the root of a storage |
 | Relay | An AT Protocol service that collects the changes of many personal data servers |
+| SD-JWT | A signed credential whose holder chooses which claims a verifier sees |
 | Solid | The specifications for personal data stores, called pods, that applications read and write with their owner's permission |
 | Space | An AT Protocol area for restricted records, with its own members and synchronization |
 | Type index | A Solid document that says where the resources of a class are |
