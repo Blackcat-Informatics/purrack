@@ -340,8 +340,9 @@ fn is_text(value: &Value) -> bool {
     value.as_str().is_some()
 }
 
-/// Whether `text` has the structure of ETSI EN 319 412-1, clause 5.1.4: a scheme, a country,
-/// for a trade register also a subdivision, and after a hyphen the number.
+/// Whether `text` has the general structure of ETSI EN 319 412-1, clause 5.1.4: a scheme, a
+/// country, for a trade register also a subdivision, and after a hyphen the number. The scheme
+/// `PSD` uses the extended structure of ETSI TS 119 495, which is not checked here.
 fn is_registration(text: &str) -> bool {
     let Some((prefix, number)) = text.split_once('-') else {
         return false;

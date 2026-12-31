@@ -64,8 +64,9 @@ impl core::error::Error for IssuerCertificateError {
 pub struct IssuerCertificate<'a>(Certificate<'a>);
 
 impl<'a> IssuerCertificate<'a> {
-    /// Read `der`, which the caller has from `x5u` or `x5c`, as the certificate that `header`
-    /// names.
+    /// Read `der`, the DER bytes of the certificate that `header` names. The caller takes them
+    /// from `x5u`, where the resource is PEM text, or from the first entry of `x5c`, which is
+    /// base64 of DER. The caller decodes the PEM or the base64 first.
     ///
     /// Each of `x5t#S256` and `x5c` that is there must name it, and one of them must be there.
     /// The address in `x5u` alone names no certificate, since its server can change the answer.

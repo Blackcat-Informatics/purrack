@@ -65,9 +65,11 @@ European Digital Identity Wallet, over the credentials of
 
 ## The certificate of the issuer
 
-[`IssuerCertificate::read`] takes the bytes that the caller has from `x5u` or `x5c`. The signed
-header must name them, by the digest `x5t#S256` or by the first entry of `x5c`, and each of the
-two that is there must agree. The crate fetches nothing.
+[`IssuerCertificate::read`] takes the DER bytes of the certificate. The caller takes them from
+`x5u`, where the resource is PEM text, or from the first entry of `x5c`, which is base64 of DER,
+and decodes them first. The signed header must name the certificate, by the digest `x5t#S256` or
+by the first entry of `x5c`, and each of the two that is there must agree. The crate fetches
+nothing.
 
 - [`IssuerCertificate::key`] gives the key for ES256. A caller that checks the signature of the
   credential with it knows that the certificate is that of the signer.
@@ -127,6 +129,9 @@ leaves these rules to the caller:
 - A registration number is mandatory for a legal person that has one. The crate cannot tell such
   an issuer from another, so [`IssuerCertificate::registration`] gives the number and no check
   asks for it.
+- A registration number with the scheme `PSD` has the extended structure of ETSI TS 119 495. Only
+  the general structure of ETSI EN 319 412-1 is checked.
+- A certificate whose key usage also has `cRLSign` is refused for every kind.
 - The key of a certificate on P-384 or P-521 is not given, since only ES256 is checked here.
 - `status` is checked for its `status_list` only. Another mechanism is not checked. The form of
   `uri` is checked only as a non-empty text, not as a URI.

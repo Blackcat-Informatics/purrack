@@ -81,6 +81,39 @@ KoZIzj0EAwIDSAAwRQIhAKEda1CeALnS6vzc/uL6KbKOx7WabLB5T/Lu4xgpo3pUAiA06SCUW1uJ6HX6
 CLpR+O3geWvZwAan4Cswaw==\
 ";
 
+/// subject=C=DE,OU=Unit
+const UNIT_ONLY: &str = "\
+MIIBijCCATCgAwIBAgIUBX3dF6uJeNAmBwYBCUGVBGCknhkwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAcMQswCQYDVQQGEwJERTENMAsGA1UECwwEVW5pdDBZMBMGByqGSM49AgEGCCqGSM49AwEH\
+A0IABH/Nzidw9sRdQYPL7m/bS3tYBzM1e+nvE7rPbjx70VRFx/FEzRu9m36HLN/tue659LNpXW6pCyStikYjKIWI\
+5a2jLDAqMBgGA1UdEQQRMA+CDXByb3ZpZGVyLnRlc3QwDgYDVR0PAQH/BAQDAgeAMAoGCCqGSM49BAMCA0gAMEUC\
+IQD+EZzHVGo/vM9Q1UbOsd33uNGBkrv6Be71k/7XRyY6PAIgeb6WYo1s+tbu91S/aia59NgarLgNTdouHi7IEk7S\
+/68=\
+";
+
+/// subject=C=DE,CN=Enciphered
+const ENC_ONLY: &str = "\
+MIIBkDCCATagAwIBAgIUecCveBHkpsgZM8tHc0V11wtulf4wCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAiMQswCQYDVQQGEwJERTETMBEGA1UEAwwKRW5jaXBoZXJlZDBZMBMGByqGSM49AgEGCCqG\
+SM49AwEHA0IABH/Nzidw9sRdQYPL7m/bS3tYBzM1e+nvE7rPbjx70VRFx/FEzRu9m36HLN/tue659LNpXW6pCySt\
+ikYjKIWI5a2jLDAqMBgGA1UdEQQRMA+CDXByb3ZpZGVyLnRlc3QwDgYDVR0PAQH/BAQDAgUgMAoGCCqGSM49BAMC\
+A0gAMEUCIFIx/zsHpGxWFXUSHl/E88KFnkN99GHE+M5sMyJiwdAPAiEA2B3rU5p/AP/hNwfp2bD5mmrCVHJcFw+H\
+/IwGD3V+ysg=\
+";
+
+/// subject=C=DE,CN=Everything
+const ALL_BITS: &str = "\
+MIIBkTCCATagAwIBAgIUIzK2Vur8ezVPU2eYOs4WdKnVkD4wCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAiMQswCQYDVQQGEwJERTETMBEGA1UEAwwKRXZlcnl0aGluZzBZMBMGByqGSM49AgEGCCqG\
+SM49AwEHA0IABH/Nzidw9sRdQYPL7m/bS3tYBzM1e+nvE7rPbjx70VRFx/FEzRu9m36HLN/tue659LNpXW6pCySt\
+ikYjKIWI5a2jLDAqMBgGA1UdEQQRMA+CDXByb3ZpZGVyLnRlc3QwDgYDVR0PAQH/BAQDAgXgMAoGCCqGSM49BAMC\
+A0kAMEYCIQCq/46tXI6NLy4t2CJw00Zl18TVGlzdZy+h0PnWu9iCXwIhALt5ByN7A1nkymXaAjFo2fe/afCO5SyI\
+pp7mol32DgTo\
+";
+
 /// The private key of appendix A.3 of RFC 7515.
 const D: [u8; 32] = [
     142, 155, 16, 158, 113, 144, 152, 191, 152, 4, 135, 223, 31, 93, 119, 233, 203, 41, 96, 110,
@@ -247,6 +280,27 @@ fn a_certificate_states_its_issuer_or_the_claims_do() {
 }
 
 /// The types of ETSI EN 319 412-2, table 1, and two certificates of no type.
+/// A certificate with a subject of an organizational unit and a country only has no name for
+/// its issuer, so a qualified or public-sector attestation must state the name in its claims.
+#[test]
+fn an_issuer_with_no_organization_or_common_name_states_its_name() {
+    let der = der(UNIT_ONLY);
+    let certificate = IssuerCertificate::read(&header(UNIT_ONLY), &der).unwrap();
+    assert_eq!(certificate.name(), None);
+    let none = json::read("{}").unwrap();
+    let none = none.as_object().unwrap();
+    let stated = json::read(r#"{"issuing_authority":"A"}"#).unwrap();
+    let stated = stated.as_object().unwrap();
+    for kind in [Kind::Qualified, Kind::PublicSector] {
+        let missing = IssuerCertificateError::Missing("issuing_authority");
+        assert_eq!(certificate.check_issuer(kind, none), Err(missing));
+        assert_eq!(certificate.check_issuer(kind, stated), Ok(()));
+    }
+    for kind in [Kind::Pid, Kind::NonQualified] {
+        assert_eq!(certificate.check_issuer(kind, none), Ok(()));
+    }
+}
+
 #[test]
 fn the_key_usage_decides_which_kinds_a_key_signs() {
     const EVERY: [Kind; 4] = [
@@ -260,6 +314,8 @@ fn the_key_usage_decides_which_kinds_a_key_signs() {
         ("B", PERSON, &EVERY),
         ("C", PLAIN, &EVERY[2..]),
         ("D", AGREE, &EVERY[3..]),
+        ("E", ENC_ONLY, &[]),
+        ("F", ALL_BITS, &EVERY[..]),
         ("an authority", AUTHORITY, &[]),
         ("no key usage", CURVE, &[]),
     ] {
