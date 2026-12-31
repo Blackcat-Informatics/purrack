@@ -11,6 +11,7 @@ use purrdf_sparql_eval::{
     HttpExchange, HttpExchangeRequest, HttpFailure, HttpOutcome, HttpResponse, HttpStatus,
     TrippedGovernor,
 };
+use thin_rust_ecdsa::p256::{Signature, VerifyingKey};
 
 /// The file is no list of exchanges.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,6 +216,18 @@ impl HttpExchange for &Replay {
             body: request.body.to_vec(),
         };
         let mut state = self.state();
+        // A proof whose signature does not hold is no request of any server.
+        let mut proofs = request.headers.iter().filter(|(name, _)| name == "dpop");
+        let problem = match (proofs.next(), proofs.next()) {
+            (Some(_), Some(_)) => Some("is not the only one"),
+            (Some((_, proof)), None) => proof_problem(proof),
+            (None, _) => None,
+        };
+        if let Some(problem) = problem {
+            let problem = format!("{request}, whose proof {problem}");
+            state.unrecorded.push(problem.clone());
+            return Err(HttpFailure::Fault(format!("not recorded: {problem}")));
+        }
         let mut left = state.exchanges.iter_mut().filter(|exchange| !exchange.used);
         if let Some(exchange) = left.find(|exchange| exchange.request == request) {
             exchange.used = true;
@@ -238,6 +251,72 @@ impl HttpExchange for &Replay {
         state.unrecorded.push(problem.clone());
         Err(HttpFailure::Fault(format!("not recorded: {problem}")))
     }
+}
+
+/// Why a `DPoP` proof is refused, or `None` if its signature holds for the key in its header.
+///
+/// The header must be that of an ES256 proof by RFC 9449 section 4.2, with a P-256 key as its
+/// `jwk`. The signature covers the header and the payload, as RFC 7515 section 5.1 gives them.
+/// The claims are not read, because the recorded request holds the whole proof.
+fn proof_problem(proof: &str) -> Option<&'static str> {
+    let read = |part: &str| {
+        let mut bytes = vec![0; thin_rust_base64::decoded_url_len(part.as_bytes()).ok()?];
+        thin_rust_base64::decode_url_to_slice(part.as_bytes(), &mut bytes).ok()?;
+        Some(bytes)
+    };
+    let Some((signed, signature)) = proof.rsplit_once('.') else {
+        return Some("is not a signed text");
+    };
+    let Some((header, payload)) = signed.split_once('.') else {
+        return Some("is not a signed text");
+    };
+    if read(payload).is_none() {
+        return Some("has a payload that is not base64url");
+    }
+    let header = read(header).and_then(|bytes| {
+        let text = String::from_utf8(bytes).ok()?;
+        json::read(&text).ok()
+    });
+    let Some(header) = header.as_ref().and_then(Value::as_object) else {
+        return Some("has no header");
+    };
+    let Some(jwk) = header.get("jwk").and_then(Value::as_object) else {
+        return Some("has no key");
+    };
+    let is = |object: &Object, name: &str, value: &str| {
+        object.get(name).and_then(Value::as_str) == Some(value)
+    };
+    if !is(header, "typ", "dpop+jwt") || !is(header, "alg", "ES256") {
+        return Some("has a header that is not of an ES256 proof");
+    }
+    if !is(jwk, "kty", "EC") || !is(jwk, "crv", "P-256") {
+        return Some("has a key that is not a P-256 point");
+    }
+    let coordinate = |name: &str| {
+        let text = jwk.get(name).and_then(Value::as_str)?;
+        <[u8; 32]>::try_from(read(text)?).ok()
+    };
+    let (Some(x), Some(y)) = (coordinate("x"), coordinate("y")) else {
+        return Some("has a key that is not a P-256 point");
+    };
+    let mut compressed = [0; 33];
+    compressed[0] = 2 | (y[31] & 1);
+    compressed[1..].copy_from_slice(&x);
+    let Ok(key) = VerifyingKey::from_bytes(&compressed) else {
+        return Some("has a key that is not on P-256");
+    };
+    // The compressed form holds one bit of y, so the rest of the point must agree too.
+    if key.coordinates() != (x, y) {
+        return Some("has a key that is not on P-256");
+    }
+    let signature = read(signature).and_then(|bytes| <[u8; 64]>::try_from(bytes).ok());
+    let Some(signature) = signature else {
+        return Some("has no ES256 signature");
+    };
+    let holds = key.verify_any_s(signed.as_bytes(), &Signature::from_bytes(&signature));
+    holds
+        .is_err()
+        .then_some("has a signature that does not hold")
 }
 
 fn read_exchange(item: &Value) -> Result<Exchange, String> {

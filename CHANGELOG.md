@@ -27,7 +27,8 @@
   HTTP exchange of the host. It logs in with Solid-OIDC, and a session
   authenticates its requests to the origins that the caller names.
 - Add `purrack-testkit`: an implementation of PurRDF's HTTP exchange that answers
-  from a file and reports each request that the file lacks.
+  from a file and reports each request that the file lacks. It refuses a request
+  whose `DPoP` proof has an ES256 signature that does not hold.
 - Add `purrack-resolve`: the lookup of AT Protocol handles over DNS and HTTPS and
   of the documents of `did:plc` and `did:web`, through the host. It checks each
   redirect against the network and keeps "no answer" apart from "no account". It

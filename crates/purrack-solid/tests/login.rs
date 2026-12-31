@@ -3,43 +3,31 @@
 
 //! Logins through the client, over recorded exchanges of a synthetic pod and provider.
 //!
-//! The proofs in the files were made by another program. Their signatures are the
-//! SHA-512 of the signed text and not of P-256, so these tests show which text is
-//! signed, and not that a server accepts it.
+//! The proofs are signed with the key of appendix A.3 of RFC 7515, and the replay checks
+//! each signature. The provider's token is a synthetic one: its signature is not checked
+//! here, which is the choice of the login flow over TLS.
 
 use std::cell::Cell;
 
 use purrack_exchange::{Clock, Entropy, Unavailable, UnixTime};
 use purrack_oidc::{
-    Application, Expected, FlowError, Grant, Login, ProofKey, PublicKey, SignError, TokenError,
-    TokenRules, Tokens,
+    Application, Expected, FlowError, Grant, Login, P256ProofKey, ProofKey, TokenError, TokenRules,
+    Tokens,
 };
 use purrack_solid::{Client, LoginError, ReadError, Session};
 use purrack_testkit::Replay;
-use thin_rust_sha2::Sha512;
 
 const NOTE: &str = "https://pod.test/private/note";
 
-/// The public key of the examples of RFC 9449.
-const X: [u8; 32] = [
-    151, 203, 69, 174, 28, 126, 223, 139, 85, 222, 20, 72, 9, 16, 216, 247, 48, 164, 14, 90, 65,
-    132, 94, 54, 81, 5, 31, 89, 80, 22, 4, 91,
-];
-const Y: [u8; 32] = [
-    245, 81, 56, 141, 255, 206, 147, 250, 58, 227, 54, 211, 78, 87, 46, 52, 150, 163, 30, 107, 122,
-    191, 212, 195, 86, 181, 52, 9, 219, 198, 68, 48,
+/// The private key of appendix A.3 of RFC 7515, which signs with ES256.
+const D: [u8; 32] = [
+    142, 155, 16, 158, 113, 144, 152, 191, 152, 4, 135, 223, 31, 93, 119, 233, 203, 41, 96, 110,
+    190, 210, 38, 59, 95, 87, 194, 19, 223, 132, 244, 178,
 ];
 
-struct Key;
-
-impl ProofKey for Key {
-    fn public_key(&self) -> PublicKey {
-        PublicKey { x: X, y: Y }
-    }
-
-    fn sign(&self, message: &[u8]) -> Result<[u8; 64], SignError> {
-        Ok(Sha512::digest(message))
-    }
+#[expect(clippy::expect_used, reason = "a broken fixture must stop the test")]
+fn key() -> P256ProofKey {
+    P256ProofKey::from_scalar(&D).expect("a key")
 }
 
 /// The time 1500, and bytes that count up from 1 with each draw.
@@ -87,20 +75,20 @@ fn a_login_ends_in_an_authenticated_read_and_the_token_stays_with_its_origin() {
     let grant = login.finish(&came_back).expect("a code");
 
     // The provider first refuses the proof, since it needs its nonce.
-    let tokens = client.tokens(&provider, application, &grant, &Key, &host);
+    let tokens = client.tokens(&provider, application, &grant, &key(), &host);
     let tokens = tokens.expect("the tokens");
     let expected = Expected {
         rules: TokenRules::SolidOidc,
         issuer: provider.issuer(),
         client_id: application.id,
-        key: &Key.public_key(),
+        key: &key().public_key(),
         nonce: Some(login.nonce()),
         now: host.now().expect("a time"),
     };
     let token = client.identify(&tokens, &expected).expect("an ID token");
     assert_eq!(token.webid(), "https://pod.test/card#me");
 
-    let session = Session::new(&replay, &tokens, Key, draws_after(5));
+    let session = Session::new(&replay, &tokens, key(), draws_after(5));
     let session = session
         .allow("https://POD.test:443/any")
         .expect("an origin");
@@ -133,9 +121,9 @@ fn an_agent_logs_in_with_its_secret_and_reads() {
     };
     let grant = Grant::agent(&provider).expect("a grant");
     let host = Host::default();
-    let tokens = client.tokens(&provider, application, &grant, &Key, &host);
+    let tokens = client.tokens(&provider, application, &grant, &key(), &host);
     let tokens = tokens.expect("the tokens");
-    let session = Session::new(&replay, &tokens, Key, draws_after(1));
+    let session = Session::new(&replay, &tokens, key(), draws_after(1));
     let session = session.allow(NOTE).expect("an origin");
     assert!(!format!("{session:?}").contains("a2"));
     let note = Client::new(session).get(NOTE).expect("the note");
@@ -164,12 +152,12 @@ fn a_token_is_refused_if_the_profile_lists_another_issuer() {
     let state = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI";
     let came_back = format!("{back}?code=c1&state={state}&iss=https%3A%2F%2Flogin.test%2F");
     let grant = login.finish(&came_back).expect("a code");
-    let tokens = client.tokens(&provider, application, &grant, &Key, &host);
+    let tokens = client.tokens(&provider, application, &grant, &key(), &host);
     let expected = Expected {
         rules: TokenRules::SolidOidc,
         issuer: provider.issuer(),
         client_id: application.id,
-        key: &Key.public_key(),
+        key: &key().public_key(),
         nonce: Some(login.nonce()),
         now: host.now().expect("a time"),
     };
@@ -190,7 +178,7 @@ fn a_token_from_another_address_is_refused() {
         secret: Some("s1"),
     };
     let grant = Grant::agent(&provider).expect("a grant");
-    let refused = client.tokens(&provider, application, &grant, &Key, &Host::default());
+    let refused = client.tokens(&provider, application, &grant, &key(), &Host::default());
     assert!(matches!(
         refused,
         Err(LoginError::Flow(FlowError::Redirected))
@@ -216,7 +204,7 @@ fn a_nonce_that_a_proof_cannot_carry_is_not_kept_for_later_requests() {
     // The first answer gives two values, which a proof cannot carry. The next proof has none.
     let replay = Replay::from_json(include_str!("pod/login-nonce.json")).expect("exchanges");
     let tokens = Tokens::read(true, r#"{"access_token":"a2","token_type":"DPoP"}"#);
-    let session = Session::new(&replay, &tokens.expect("a token"), Key, draws_after(1));
+    let session = Session::new(&replay, &tokens.expect("a token"), key(), draws_after(1));
     let session = session.allow(NOTE).expect("an origin");
     let client = Client::new(session);
     assert_eq!(client.get(NOTE).expect("the first").body(), b"first");
@@ -240,7 +228,7 @@ fn metadata_from_another_address_is_refused() {
 fn a_session_authenticates_no_origin_of_plain_http() {
     let replay = Replay::from_json(r#"{"exchanges": []}"#).expect("exchanges");
     let tokens = Tokens::read(true, r#"{"access_token":"a2","token_type":"DPoP"}"#);
-    let session = Session::new(&replay, &tokens.expect("a token"), Key, draws_after(1));
+    let session = Session::new(&replay, &tokens.expect("a token"), key(), draws_after(1));
     let refused = session.allow("http://pod.test/");
     assert!(matches!(refused, Err(ReadError::NotHttps { .. })));
 }

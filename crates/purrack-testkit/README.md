@@ -49,6 +49,7 @@ the hexadecimal digits `bodyHex`, and is empty without them.
 | Subject | Rule |
 | --- | --- |
 | Matching | The method, the target, all headers in their order and the body. The case of a header name does not count. The time limit of the request is not compared |
+| `DPoP` proofs | A request with a `DPoP` header must carry one ES256 proof, whose signature holds for the P-256 key in its own header. Otherwise the request fails as not recorded, and `Replay::finish` reports it |
 | Order | Each exchange answers once. Equal requests get their answers in the order of the file |
 | A request that is not recorded | It fails, and `Replay::finish` reports it even if the caller hid the failure |
 | A recorded request that never came | `Replay::finish` reports it |

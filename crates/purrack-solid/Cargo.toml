@@ -25,7 +25,6 @@ purrdf-xsd.workspace = true
 
 [dev-dependencies]
 purrack-testkit = { path = "../purrack-testkit" }
-thin-rust-sha2.workspace = true
 
 [lints]
 workspace = true
