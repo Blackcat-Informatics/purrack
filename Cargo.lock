@@ -136,7 +136,6 @@ dependencies = [
  "purrdf-rdf",
  "purrdf-sparql-eval",
  "purrdf-xsd",
- "thin-rust-sha2",
 ]
 
 [[package]]

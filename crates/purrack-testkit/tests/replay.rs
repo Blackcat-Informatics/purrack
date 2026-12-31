@@ -254,7 +254,7 @@ fn every_part_of_a_header_and_a_body_counts() {
 /// The key of appendix A.3 of RFC 7515, and a proof of `GET` for it, signed in the form of
 /// RFC 9449 section 4.2. Its signature is changed when `altered` is set.
 #[expect(clippy::expect_used, reason = "a broken fixture must stop the test")]
-fn proof(y: [u8; 32], altered: bool) -> String {
+fn proof(alg: &str, y: [u8; 32], altered: bool) -> String {
     const X: &str = "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU";
     const D: [u8; 32] = [
         142, 155, 16, 158, 113, 144, 152, 191, 152, 4, 135, 223, 31, 93, 119, 233, 203, 41, 96,
@@ -267,7 +267,7 @@ fn proof(y: [u8; 32], altered: bool) -> String {
     };
     let y = encode(&y);
     let header = format!(
-        r#"{{"typ":"dpop+jwt","alg":"ES256","jwk":{{"kty":"EC","crv":"P-256","x":"{X}","y":"{y}"}}}}"#
+        r#"{{"typ":"dpop+jwt","alg":"{alg}","jwk":{{"kty":"EC","crv":"P-256","x":"{X}","y":"{y}"}}}}"#
     );
     let payload = r#"{"htm":"GET","htu":"https://cat.test/card","iat":1}"#;
     let signed = format!(
@@ -296,21 +296,36 @@ fn y_bytes() -> [u8; 32] {
 fn a_proof_is_refused_unless_its_signature_holds_for_its_key() {
     let mut wrong = y_bytes();
     wrong[5] ^= 0x10;
-    for (name, proof, refused) in [
-        ("the signature holds", proof(y_bytes(), false), None),
+    let valid = proof("ES256", y_bytes(), false);
+    let altered = proof("ES256", y_bytes(), true);
+    for (name, proofs, refused) in [
+        ("the signature holds", vec![valid.clone()], None),
         (
             "the signature is altered",
-            proof(y_bytes(), true),
+            vec![altered.clone()],
             Some("a signature that does not hold"),
         ),
         (
             "the key is not on the curve",
-            proof(wrong, false),
+            vec![proof("ES256", wrong, false)],
             Some("a key that is not on P-256"),
+        ),
+        (
+            "the header names another algorithm",
+            vec![proof("none", y_bytes(), false)],
+            Some("a header that is not of an ES256 proof"),
+        ),
+        (
+            "an altered proof follows a valid one",
+            vec![valid, altered],
+            Some("is not the only one"),
         ),
     ] {
         let replay = Replay::from_json(FILE).expect("a file");
-        let headers = [("DPoP", proof.as_str())];
+        let headers: Vec<_> = proofs
+            .iter()
+            .map(|proof| ("DPoP", proof.as_str()))
+            .collect();
         let result = (&replay).exchange(get(CARD, &headers));
         let message = match result {
             Err(HttpFailure::Fault(message)) => message,
@@ -320,6 +335,12 @@ fn a_proof_is_refused_unless_its_signature_holds_for_its_key() {
             Some(problem) => assert!(message.contains(problem), "{name}: {message}"),
             None => assert!(!message.contains("proof"), "{name}: {message}"),
         }
+        let unmet = replay.finish().expect_err("no request was recorded");
+        let reported = unmet
+            .unrecorded
+            .iter()
+            .any(|request| request.contains("whose proof"));
+        assert_eq!(reported, refused.is_some(), "{name}: {unmet:?}");
     }
 }
 

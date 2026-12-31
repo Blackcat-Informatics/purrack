@@ -217,10 +217,13 @@ impl HttpExchange for &Replay {
         };
         let mut state = self.state();
         // A proof whose signature does not hold is no request of any server.
-        let proof = request.headers.iter().find(|(name, _)| name == "dpop");
-        if let Some((_, proof)) = proof
-            && let Some(problem) = proof_problem(proof)
-        {
+        let mut proofs = request.headers.iter().filter(|(name, _)| name == "dpop");
+        let problem = match (proofs.next(), proofs.next()) {
+            (Some(_), Some(_)) => Some("is not the only one"),
+            (Some((_, proof)), None) => proof_problem(proof),
+            (None, _) => None,
+        };
+        if let Some(problem) = problem {
             let problem = format!("{request}, whose proof {problem}");
             state.unrecorded.push(problem.clone());
             return Err(HttpFailure::Fault(format!("not recorded: {problem}")));
@@ -252,8 +255,9 @@ impl HttpExchange for &Replay {
 
 /// Why a `DPoP` proof is refused, or `None` if its signature holds for the key in its header.
 ///
-/// The key is the `jwk` of the header, as an ES256 key on P-256, and the signature covers the
-/// header and the payload, as RFC 7515 section 5.1 gives them.
+/// The header must be that of an ES256 proof by RFC 9449 section 4.2, with a P-256 key as its
+/// `jwk`. The signature covers the header and the payload, as RFC 7515 section 5.1 gives them.
+/// The claims are not read, because the recorded request holds the whole proof.
 fn proof_problem(proof: &str) -> Option<&'static str> {
     let read = |part: &str| {
         let mut bytes = vec![0; thin_rust_base64::decoded_url_len(part.as_bytes()).ok()?];
@@ -263,9 +267,12 @@ fn proof_problem(proof: &str) -> Option<&'static str> {
     let Some((signed, signature)) = proof.rsplit_once('.') else {
         return Some("is not a signed text");
     };
-    let Some((header, _)) = signed.split_once('.') else {
+    let Some((header, payload)) = signed.split_once('.') else {
         return Some("is not a signed text");
     };
+    if read(payload).is_none() {
+        return Some("has a payload that is not base64url");
+    }
     let header = read(header).and_then(|bytes| {
         let text = String::from_utf8(bytes).ok()?;
         json::read(&text).ok()
@@ -276,6 +283,15 @@ fn proof_problem(proof: &str) -> Option<&'static str> {
     let Some(jwk) = header.get("jwk").and_then(Value::as_object) else {
         return Some("has no key");
     };
+    let is = |object: &Object, name: &str, value: &str| {
+        object.get(name).and_then(Value::as_str) == Some(value)
+    };
+    if !is(header, "typ", "dpop+jwt") || !is(header, "alg", "ES256") {
+        return Some("has a header that is not of an ES256 proof");
+    }
+    if !is(jwk, "kty", "EC") || !is(jwk, "crv", "P-256") {
+        return Some("has a key that is not a P-256 point");
+    }
     let coordinate = |name: &str| {
         let text = jwk.get(name).and_then(Value::as_str)?;
         <[u8; 32]>::try_from(read(text)?).ok()
