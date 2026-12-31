@@ -208,6 +208,16 @@ fn a_write_without_an_answer_is_an_error_and_is_not_sent_again() {
         assert_eq!(host.sent.take().len(), 1);
     }
 
+    // The host followed a redirect to a page that has nothing to do with the write.
+    let followed = host(Ok(Fetched {
+        final_url: Some("https://other.test/login?token=t1".to_owned()),
+        ..answer(200)
+    }));
+    let error = Client::new(&followed, Still).write(&request);
+    let error = error.expect_err("another URL answered");
+    assert!(matches!(&error, ReadError::Redirected { url, .. } if url == NOTE));
+    assert!(!error.to_string().contains("t1"), "{error}");
+
     // The write was made, although the page that says so is too long to read.
     let long = host(Err(FetchError::TooLarge {
         limit: 1,

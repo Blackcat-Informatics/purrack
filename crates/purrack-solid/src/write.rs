@@ -25,14 +25,18 @@ impl<F: Fetch, C: Clock> Client<F, C> {
     /// a refused one is never sent.
     ///
     /// An answer of any status is an outcome and not an error. That includes a redirect, which
-    /// is not followed.
+    /// is not followed. The fragment of the target is not sent, so a write to `card#me` is one to
+    /// the whole of `card`.
     ///
-    /// An error can leave the write in doubt. With [`ReadError::Exchange`], the server can have
-    /// made the write although no answer came. Read the resource before the write is sent again.
+    /// An error can leave the write in doubt. With [`ReadError::Exchange`] and
+    /// [`ReadError::Redirected`], the server can have made the write although its answer did not
+    /// come. Read the resource before the write is sent again.
     ///
     /// # Errors
-    /// [`ReadError::Url`] if the target is not a URL of HTTP, before anything is sent, and
-    /// [`ReadError::Exchange`] if no answer came.
+    /// [`ReadError::Url`] if the target is not a URL of HTTP, before anything is sent,
+    /// [`ReadError::Exchange`] if no answer came, and [`ReadError::Redirected`] if another URL
+    /// answered. If the host names an answering URL that is not one of HTTP, the error is
+    /// [`ReadError::Url`] too, with that URL.
     pub fn write(&self, request: &WriteRequest) -> Result<Written, ReadError> {
         let target = http_url(&request.target)?;
         let headers = request.headers.iter();
@@ -42,6 +46,12 @@ impl<F: Fetch, C: Clock> Client<F, C> {
         let body = request.body.as_deref().unwrap_or_default();
         let response =
             self.exchange_with(request.method, &target, &headers, body, self.one_head())?;
+        if response.url() != target.as_str() {
+            return Err(ReadError::Redirected {
+                url: target.as_str().to_owned(),
+                answered: response.url().to_owned(),
+            });
+        }
         Ok(Written {
             outcome: Outcome::from_status(response.status()),
             response,

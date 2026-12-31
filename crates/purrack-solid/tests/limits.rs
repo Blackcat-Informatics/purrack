@@ -111,7 +111,10 @@ fn each_request_carries_the_limit_of_its_kind_and_the_time_of_the_client() {
         send_to: None,
         features: Features::default(),
     };
-    // The answers of the last three are no channel, no metadata and no token.
+    // The answers of three of these are no channel, no metadata and no token.
+    let write = purrack_write::delete(NOTE, None).expect("a request");
+    let _written = client.write(&write).expect("an answer");
+    sent("write", &[MAX_SMALL_BODY]);
     client.subscribe(NOTE, &subscription).expect_err("Turtle");
     sent("subscribe", &[MAX_SMALL_BODY]);
     client

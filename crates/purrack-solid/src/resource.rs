@@ -82,8 +82,8 @@ impl Resource {
     }
 
     /// The bytes of the resource, whatever its media type is. They are all of its bytes,
-    /// except in a [`ReadError::Status`]: the body of such an answer is empty if it was over
-    /// the limit of the request.
+    /// except in a [`ReadError::Status`] and in the answer to a write: the body of such an
+    /// answer is empty if it was over the limit of the request.
     #[must_use]
     pub fn body(&self) -> &[u8] {
         &self.response.body

@@ -160,8 +160,24 @@ fn a_graph_with_a_triple_term_is_refused_and_the_same_graph_without_it_is_accept
 
 #[test]
 fn a_container_is_created_only_at_a_path_that_ends_in_a_slash() {
-    let refused = create_container("https://pod.test/cat/notes");
-    assert!(matches!(refused, Err(RequestError::ContainerPath { .. })));
+    for target in [
+        "https://pod.test/cat/notes",
+        "https://pod.test/cat/notes#/",
+        "https://pod.test/cat/notes?v=/",
+    ] {
+        let encode = |_: GraphFormat, _: &[Triple]| Ok(Vec::new());
+        for refused in [
+            create_container(target),
+            create_in_container(target, "text/turtle", Vec::new()),
+            post_graph(target, GraphFormat::Turtle, &[], encode),
+        ] {
+            assert!(
+                matches!(refused, Err(RequestError::ContainerPath { .. })),
+                "{target}"
+            );
+        }
+    }
+    assert!(create_container("https://pod.test/cat/notes/?v=1").is_ok());
     let container = create_container("https://pod.test/cat/notes/").expect("a container");
     assert_eq!(container.body, None);
     assert!(

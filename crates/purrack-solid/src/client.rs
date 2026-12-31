@@ -67,7 +67,7 @@ pub const MAX_WALK_REQUESTS: usize = 32;
 /// a success is taken with its header fields, and its body is not read. That holds for each
 /// request of [`Client::storage_of`], and for the request for the resource itself in
 /// [`Client::access_control`], [`Client::wac_effective`] and
-/// [`Client::notification_descriptions`]. An answer over the limit that is not a success is
+/// [`Client::notification_descriptions`], and for [`Client::write`]. An answer over the limit that is not a success is
 /// read by its status and header fields, and its body is then empty. A call that can send
 /// several requests also has one deadline for all of them, see [`Client::with_deadline`].
 ///

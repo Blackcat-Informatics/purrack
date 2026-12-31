@@ -332,6 +332,13 @@ fn with_body(
     })
 }
 
+/// Whether the path of a URL ends in a slash. A slash at the end of a query or a fragment does
+/// not count, since the server reads the path, and a fragment is not sent.
+fn names_container(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    path.ends_with('/')
+}
+
 /// Create an opaque resource only if none is there: `PUT` with `If-None-Match: *`. The body is
 /// bytes the caller has already encoded; this operation does not check them as a graph. A graph
 /// goes through [`put_graph`].
@@ -397,7 +404,7 @@ pub fn put_graph(
 /// checked, and `encode` runs only on the triples that pass, as for [`put_graph`].
 ///
 /// # Errors
-/// [`RequestError::ContainerPath`] if `container` does not end in a slash,
+/// [`RequestError::ContainerPath`] if the path of `container` does not end in a slash,
 /// [`RequestError::Graph`] if a triple term is in the graph, [`RequestError::GraphTerm`] for
 /// an IRI that cannot be written, and [`RequestError::Encoding`] if `encode` refuses.
 pub fn post_graph(
@@ -406,7 +413,7 @@ pub fn post_graph(
     triples: &[Triple],
     encode: impl FnOnce(GraphFormat, &[Triple]) -> Result<Vec<u8>, String>,
 ) -> Result<WriteRequest, RequestError> {
-    if !container.ends_with('/') {
+    if !names_container(container) {
         return Err(RequestError::ContainerPath {
             target: container.to_owned(),
         });
@@ -429,9 +436,9 @@ fn check_graph_for(format: GraphFormat, triples: &[Triple]) -> Result<(), Reques
 /// containment triple, which the server writes itself.
 ///
 /// # Errors
-/// [`RequestError::ContainerPath`] if `target` does not end in a slash.
+/// [`RequestError::ContainerPath`] if the path of `target` does not end in a slash.
 pub fn create_container(target: &str) -> Result<WriteRequest, RequestError> {
-    if !target.ends_with('/') {
+    if !names_container(target) {
         return Err(RequestError::ContainerPath {
             target: target.to_owned(),
         });
@@ -448,14 +455,14 @@ pub fn create_container(target: &str) -> Result<WriteRequest, RequestError> {
 /// sent with its media type.
 ///
 /// # Errors
-/// [`RequestError::ContainerPath`] if `container` does not end in a slash, and
+/// [`RequestError::ContainerPath`] if the path of `container` does not end in a slash, and
 /// [`RequestError::MediaType`] if `content_type` is not a media type.
 pub fn create_in_container(
     container: &str,
     content_type: &str,
     body: Vec<u8>,
 ) -> Result<WriteRequest, RequestError> {
-    if !container.ends_with('/') {
+    if !names_container(container) {
         return Err(RequestError::ContainerPath {
             target: container.to_owned(),
         });

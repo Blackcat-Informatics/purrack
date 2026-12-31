@@ -119,7 +119,8 @@ impl core::error::Error for FetchError {}
 ///   `Location` header, so that the engine checks each address that it visits.
 /// - **Once.** The host sends each request once, also after a lost connection. If a write is
 ///   made and then sent again, the answer to the second request can deny the first: a creation
-///   with `If-None-Match: *` would report that the resource existed.
+///   with `If-None-Match: *` would report that the resource existed. The engine can make a new
+///   request after a refusal, such as one with a nonce that the server asks for.
 pub trait Fetch {
     /// Make the request and read the whole answer, within both bounds.
     ///
