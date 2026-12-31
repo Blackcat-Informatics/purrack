@@ -56,8 +56,8 @@ The documents of the channel types are separate. The type `WebSocketChannel2023`
 Editor's Draft of 27 December 2022, and the connection of [`Channel::connect`] follows it. The
 deployed server decides which types it offers, so the crate takes them from its caller.
 
-The JSON reader and writer are `purrdf_lex::json`. The tests use synthetic documents. A test
-of [`purrack-solid`](../purrack-solid) reads a recording of Community Solid Server 7.3.1.
+The JSON reader and writer are `purrdf_lex::json`. The tests use synthetic documents. Tests
+of [`purrack-solid`](../purrack-solid) read two recordings of Community Solid Server 7.3.1.
 
 Not in this crate: the request for a description resource and the links that lead to it, a
 WebSocket implementation, and the delivery to an `ldp:inbox`.

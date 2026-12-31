@@ -4,20 +4,20 @@
 //! Notifications: the descriptions of a resource, subscriptions to them, and deliveries to an
 //! inbox. The protocol reads each document as [`purrack_notify`] does.
 
+use purrack_exchange::{Clock, Fetch, Verb};
 use purrack_notify::{
     Channel, DecodeError, Description, Features, JSON_LD, NAMESPACE, Service, SubscriptionRequest,
     read_description, read_subscription_response, short_name,
 };
 use purrdf_iri::vocab::rdf;
 use purrdf_rdf::{RdfDataset, TermRef};
-use purrdf_sparql_eval::{HttpExchange, HttpMethod};
 
-use crate::client::{Client, http_url, success};
+use crate::client::{Budget, Client, MAX_DOCUMENT_BODY, MAX_SMALL_BODY, http_url, success};
 use crate::error::ReadError;
 use crate::resource::Resource;
 use crate::vocab::STORAGE_DESCRIPTION;
 
-impl<E: HttpExchange> Client<E> {
+impl<F: Fetch, C: Clock> Client<F, C> {
     /// Read the notification descriptions that a resource names, through its `describedby`
     /// links and the link to its storage's description. Each is read as JSON-LD, and gives the
     /// subscription services and the channels that it describes. A description in another
@@ -28,6 +28,9 @@ impl<E: HttpExchange> Client<E> {
     /// a notification description is passed over: one that is not `application/ld+json`, or
     /// one with a `@context` that the client does not load. A target that is a notification
     /// description and does not parse is an error. The result is empty if no target is one.
+    /// Each target is at most [`MAX_DOCUMENT_BODY`] bytes. The body of the resource is not
+    /// needed, so its length does not matter. All requests share one deadline, see
+    /// [`Client::with_deadline`].
     ///
     /// # Errors
     /// [`ReadError::LinkField`] if a line of `Link` is malformed and no description is found, any
@@ -35,14 +38,16 @@ impl<E: HttpExchange> Client<E> {
     /// answers with a failure, and [`ReadError::Notification`] for a notification description
     /// that does not parse, and [`ReadError::Document`] for an expanded one whose RDF does not parse.
     pub fn notification_descriptions(&self, url: &str) -> Result<Vec<Description>, ReadError> {
-        let resource = self.get(url)?;
+        let url = http_url(url)?;
+        let budget = self.budget()?;
+        let resource = success(self.head(&url, budget)?)?;
         let mut targets = resource.related("describedby")?;
         targets.extend(resource.related(STORAGE_DESCRIPTION)?);
         targets.sort();
         targets.dedup();
         let mut found = Vec::new();
         for target in &targets {
-            found.extend(self.descriptions_in(target)?);
+            found.extend(self.descriptions_in(target, budget)?);
         }
         if let (true, Some(error)) = (found.is_empty(), resource.link_faults().first()) {
             return Err(ReadError::LinkField {
@@ -54,12 +59,15 @@ impl<E: HttpExchange> Client<E> {
     }
 
     /// Read one target, which gives nothing if it is not a notification description.
-    fn descriptions_in(&self, target: &str) -> Result<Vec<Description>, ReadError> {
+    fn descriptions_in(&self, target: &str, budget: Budget) -> Result<Vec<Description>, ReadError> {
+        let target = http_url(target)?;
+        let limits = self.within(budget, &target, MAX_DOCUMENT_BODY)?;
         let response = success(self.exchange_with(
-            HttpMethod::Get,
-            &http_url(target)?,
+            Verb::Get,
+            &target,
             &[("accept", JSON_LD)],
             &[],
+            limits,
         )?)?;
         if !is_json_ld(&response) {
             return Ok(Vec::new());
@@ -87,6 +95,9 @@ impl<E: HttpExchange> Client<E> {
     /// such as 415 for a request whose media type it does not read, or 422 for a body or a
     /// channel type that it does not offer.
     ///
+    /// The response is at most [`MAX_SMALL_BODY`] bytes. If a success is longer, the call fails
+    /// although the service can have made the channel.
+    ///
     /// # Errors
     /// [`ReadError::Notification`] if the request has no topic or the response does not read
     /// as the channel that was requested, [`ReadError::NotJsonLd`] for a response of another
@@ -102,10 +113,11 @@ impl<E: HttpExchange> Client<E> {
             error: Box::new(error),
         })?;
         let response = success(self.exchange_with(
-            HttpMethod::Post,
+            Verb::Post,
             &target,
             &[("accept", JSON_LD), ("content-type", JSON_LD)],
             body.as_bytes(),
+            self.one(MAX_SMALL_BODY),
         )?)?;
         let text = json_ld_text(&response)?;
         read_subscription_response(text, request).map_err(|error| notification(&response, error))
@@ -113,6 +125,9 @@ impl<E: HttpExchange> Client<E> {
 
     /// Deliver `body` to an inbox with a POST of `media_type`. The inbox must answer with a
     /// success, and that response is returned.
+    ///
+    /// The response is at most [`MAX_SMALL_BODY`] bytes. If a success is longer, the call fails
+    /// although the inbox can have taken the delivery.
     ///
     /// # Errors
     /// Any [`ReadError`] of the exchange, including [`ReadError::Status`] for an answer that
@@ -124,10 +139,11 @@ impl<E: HttpExchange> Client<E> {
         body: &[u8],
     ) -> Result<Resource, ReadError> {
         success(self.exchange_with(
-            HttpMethod::Post,
+            Verb::Post,
             &http_url(inbox)?,
             &[("content-type", media_type)],
             body,
+            self.one(MAX_SMALL_BODY),
         )?)
     }
 }

@@ -118,6 +118,19 @@ fn a_key_signs_for_its_purposes_alone() {
 }
 
 #[test]
+fn a_key_for_spaces_secrets_signs_nothing() {
+    let all = [Purpose::SpacesKem, Purpose::Commit, Purpose::PlcOperation];
+    // Also a key that the host names for signing too.
+    for held in [&all[..1], &all[..]] {
+        let key = MemoryKey::from_scalar(Curve::P256, &[7; 32], held).expect("a key");
+        for purpose in all {
+            let refusal = key.sign(purpose, b"a message").err();
+            assert_eq!(refusal, Some(SignError::Purpose(purpose)), "{held:?}");
+        }
+    }
+}
+
+#[test]
 fn a_scalar_outside_the_curve_is_refused() {
     for curve in [Curve::P256, Curve::K256] {
         for scalar in [[0; 32], [0xff; 32]] {

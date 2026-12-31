@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 
+use purrack_exchange::{Clock, Unavailable, UnixTime};
 use purrack_notify::{
     Connection, Connector, DecodeError, Features, Kind, SubscriptionRequest, Unconnected,
 };
@@ -13,11 +14,20 @@ use purrack_testkit::Replay;
 
 const CHANNEL: &str = "WebSocketChannel2023";
 
+/// A clock that stands still.
+struct Still;
+
+impl Clock for Still {
+    fn now(&self) -> Result<UnixTime, Unavailable> {
+        Ok(UnixTime::from_micros(0))
+    }
+}
+
 /// Run `test` over a file, and check that it sent exactly the recorded requests.
 #[expect(clippy::expect_used, reason = "a broken file must stop the test")]
-fn with(file: &str, test: impl FnOnce(Client<&Replay>)) {
+fn with(file: &str, test: impl FnOnce(Client<&Replay, Still>)) {
     let replay = Replay::from_json(file).expect("a file of exchanges");
-    test(Client::new(&replay));
+    test(Client::new(&replay, Still));
     assert_eq!(replay.finish(), Ok(()));
 }
 
@@ -122,7 +132,7 @@ fn a_target_that_is_no_notification_description_is_passed_over_and_a_malformed_l
             .expect_err("a channel type that the service does not offer");
         assert!(matches!(
             refusal,
-            ReadError::Status(ref response) if response.status().code() == 422
+            ReadError::Status(ref response) if response.status() == 422
         ));
     });
 }
@@ -144,6 +154,32 @@ impl Connection for Socket {
     fn receive(&mut self) -> Result<Option<String>, String> {
         Ok(self.0.next())
     }
+}
+
+/// The channel was made before the resource existed, so its first message is a `Create`.
+#[test]
+fn a_recorded_create_message_of_community_solid_server_is_read_from_its_channel() {
+    const NOTE: &str = "https://pod.test/notes/b";
+    const SERVICE: &str = "https://pod.test/.notifications/WebSocketChannel2023/";
+    let file = include_str!("pod/notify-community-server-create.json");
+    with(file, |client| {
+        let channel = client.subscribe(SERVICE, &request(NOTE));
+        let channel = channel.expect("the channel");
+        assert_eq!(channel.topics, [NOTE]);
+
+        let recording = purrdf_lex::json::read(file).expect("JSON");
+        let messages = recording.get("messages").and_then(|list| list.as_array());
+        let messages = messages.expect("the messages").iter();
+        let messages = messages.map(|text| text.as_str().expect("a text").to_owned());
+        let host = Recorded(RefCell::new(messages.collect()));
+        let events: Vec<_> = channel.connect(&host).expect("a connection").collect();
+        let [Ok(event)] = events.as_slice() else {
+            panic!("one event: {events:?}");
+        };
+        assert_eq!(event.kind, Kind::Create);
+        assert_eq!(event.object, NOTE);
+        assert_eq!(event.state.as_deref(), Some("\"1798737219162-text/plain\""));
+    });
 }
 
 #[test]
@@ -198,7 +234,7 @@ fn a_recording_of_community_solid_server_runs_from_discovery_to_its_messages() {
         let refusal = client.subscribe(SERVICE, &hook).expect_err("a refusal");
         assert!(matches!(
             refusal,
-            ReadError::Status(ref response) if response.status().code() == 422
+            ReadError::Status(ref response) if response.status() == 422
         ));
     });
 }

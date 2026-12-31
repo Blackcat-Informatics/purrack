@@ -56,7 +56,7 @@ impl fmt::Display for InvalidScalar {
 impl core::error::Error for InvalidScalar {}
 
 /// A private key in memory that signs for the purposes that the host names, and for no
-/// other one.
+/// other one. A key that the host names [`Purpose::SpacesKem`] for signs nothing.
 ///
 /// Signing is deterministic by RFC 6979, so a repeated message gives the same signature.
 /// Dropping the key overwrites its scalar in the storage that the library holds. Copies
@@ -122,7 +122,8 @@ impl SecretKey for MemoryKey {
     }
 
     fn sign(&self, purpose: Purpose, message: &[u8]) -> Result<[u8; 64], SignError> {
-        if !self.purposes.contains(&purpose) {
+        let kem = self.purposes.contains(&Purpose::SpacesKem);
+        if kem || !self.purposes.contains(&purpose) {
             return Err(SignError::Purpose(purpose));
         }
         Ok(match &self.scalar {

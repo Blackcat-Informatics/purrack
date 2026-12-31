@@ -5,37 +5,12 @@
 
 use core::fmt;
 
+use purrack_exchange::Verb;
 use purrack_exchange::header::media_ranges;
 use purrdf_core::loss::LossLedger;
 
 use crate::loss::{refusal_ledger, triple_term_ledger};
 use crate::patch::{Patch, PatchError, Triple, check_graph};
-
-/// The method of a request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Method {
-    /// `PUT`.
-    Put,
-    /// `POST`.
-    Post,
-    /// `PATCH`.
-    Patch,
-    /// `DELETE`.
-    Delete,
-}
-
-impl Method {
-    /// The name of the method on the wire.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Put => "PUT",
-            Self::Post => "POST",
-            Self::Patch => "PATCH",
-            Self::Delete => "DELETE",
-        }
-    }
-}
 
 /// A body format that a write can carry. Each format has a loss pair in [`crate::loss`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,11 +82,11 @@ pub enum Precondition<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WriteRequest {
     /// The method.
-    pub method: Method,
+    pub method: Verb,
     /// The target, as an absolute URL.
     pub target: String,
-    /// The header fields, in the order they are sent.
-    pub headers: Vec<(String, String)>,
+    /// The header fields, by lower-case name, in the order they are sent.
+    pub headers: Vec<(&'static str, String)>,
     /// The body, if there is one.
     pub body: Option<Vec<u8>>,
 }
@@ -340,21 +315,28 @@ fn check_entity_tag(value: &str) -> Result<(), RequestError> {
 /// Build a request with a body. The `Content-Type` is always set, including for a zero-byte
 /// body, because a representation of no bytes still has a media type.
 fn with_body(
-    method: Method,
+    method: Verb,
     target: &str,
-    headers: Vec<(String, String)>,
+    headers: Vec<(&'static str, String)>,
     content_type: &str,
     body: Vec<u8>,
 ) -> Result<WriteRequest, RequestError> {
     check_media_type(content_type)?;
     let mut headers = headers;
-    headers.insert(0, ("content-type".to_owned(), content_type.to_owned()));
+    headers.insert(0, ("content-type", content_type.to_owned()));
     Ok(WriteRequest {
         method,
         target: target.to_owned(),
         headers,
         body: Some(body),
     })
+}
+
+/// Whether the path of a URL ends in a slash. A slash at the end of a query or a fragment does
+/// not count, since the server reads the path, and a fragment is not sent.
+fn names_container(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    path.ends_with('/')
 }
 
 /// Create an opaque resource only if none is there: `PUT` with `If-None-Match: *`. The body is
@@ -368,8 +350,8 @@ pub fn create(
     content_type: &str,
     body: Vec<u8>,
 ) -> Result<WriteRequest, RequestError> {
-    let headers = vec![("if-none-match".to_owned(), "*".to_owned())];
-    with_body(Method::Put, target, headers, content_type, body)
+    let headers = vec![("if-none-match", "*".to_owned())];
+    with_body(Verb::Put, target, headers, content_type, body)
 }
 
 /// Replace a resource whose strong entity tag is `etag`: `PUT` with `If-Match`.
@@ -384,8 +366,8 @@ pub fn replace(
     body: Vec<u8>,
 ) -> Result<WriteRequest, RequestError> {
     check_entity_tag(etag)?;
-    let headers = vec![("if-match".to_owned(), etag.to_owned())];
-    with_body(Method::Put, target, headers, content_type, body)
+    let headers = vec![("if-match", etag.to_owned())];
+    with_body(Verb::Put, target, headers, content_type, body)
 }
 
 /// Create or replace a graph with `PUT` in `format`.
@@ -409,20 +391,20 @@ pub fn put_graph(
     check_graph_for(format, triples)?;
     let body = encode(format, triples).map_err(|message| RequestError::Encoding { message })?;
     let headers = match precondition {
-        Precondition::CreateOnly => vec![("if-none-match".to_owned(), "*".to_owned())],
+        Precondition::CreateOnly => vec![("if-none-match", "*".to_owned())],
         Precondition::Match(etag) => {
             check_entity_tag(etag)?;
-            vec![("if-match".to_owned(), etag.to_owned())]
+            vec![("if-match", etag.to_owned())]
         }
     };
-    with_body(Method::Put, target, headers, format.media_type(), body)
+    with_body(Verb::Put, target, headers, format.media_type(), body)
 }
 
 /// Create a graph in a container with `POST`, so that the server names it. The triples are
 /// checked, and `encode` runs only on the triples that pass, as for [`put_graph`].
 ///
 /// # Errors
-/// [`RequestError::ContainerPath`] if `container` does not end in a slash,
+/// [`RequestError::ContainerPath`] if the path of `container` does not end in a slash,
 /// [`RequestError::Graph`] if a triple term is in the graph, [`RequestError::GraphTerm`] for
 /// an IRI that cannot be written, and [`RequestError::Encoding`] if `encode` refuses.
 pub fn post_graph(
@@ -431,20 +413,14 @@ pub fn post_graph(
     triples: &[Triple],
     encode: impl FnOnce(GraphFormat, &[Triple]) -> Result<Vec<u8>, String>,
 ) -> Result<WriteRequest, RequestError> {
-    if !container.ends_with('/') {
+    if !names_container(container) {
         return Err(RequestError::ContainerPath {
             target: container.to_owned(),
         });
     }
     check_graph_for(format, triples)?;
     let body = encode(format, triples).map_err(|message| RequestError::Encoding { message })?;
-    with_body(
-        Method::Post,
-        container,
-        Vec::new(),
-        format.media_type(),
-        body,
-    )
+    with_body(Verb::Post, container, Vec::new(), format.media_type(), body)
 }
 
 /// A triple term in a graph is refused for the format. Any other refusal concerns an IRI.
@@ -460,17 +436,17 @@ fn check_graph_for(format: GraphFormat, triples: &[Triple]) -> Result<(), Reques
 /// containment triple, which the server writes itself.
 ///
 /// # Errors
-/// [`RequestError::ContainerPath`] if `target` does not end in a slash.
+/// [`RequestError::ContainerPath`] if the path of `target` does not end in a slash.
 pub fn create_container(target: &str) -> Result<WriteRequest, RequestError> {
-    if !target.ends_with('/') {
+    if !names_container(target) {
         return Err(RequestError::ContainerPath {
             target: target.to_owned(),
         });
     }
     Ok(WriteRequest {
-        method: Method::Put,
+        method: Verb::Put,
         target: target.to_owned(),
-        headers: vec![("if-none-match".to_owned(), "*".to_owned())],
+        headers: vec![("if-none-match", "*".to_owned())],
         body: None,
     })
 }
@@ -479,19 +455,19 @@ pub fn create_container(target: &str) -> Result<WriteRequest, RequestError> {
 /// sent with its media type.
 ///
 /// # Errors
-/// [`RequestError::ContainerPath`] if `container` does not end in a slash, and
+/// [`RequestError::ContainerPath`] if the path of `container` does not end in a slash, and
 /// [`RequestError::MediaType`] if `content_type` is not a media type.
 pub fn create_in_container(
     container: &str,
     content_type: &str,
     body: Vec<u8>,
 ) -> Result<WriteRequest, RequestError> {
-    if !container.ends_with('/') {
+    if !names_container(container) {
         return Err(RequestError::ContainerPath {
             target: container.to_owned(),
         });
     }
-    with_body(Method::Post, container, Vec::new(), content_type, body)
+    with_body(Verb::Post, container, Vec::new(), content_type, body)
 }
 
 /// Delete a resource, guarded by its strong entity tag if one is given.
@@ -502,10 +478,10 @@ pub fn delete(target: &str, etag: Option<&str>) -> Result<WriteRequest, RequestE
     let mut headers = Vec::new();
     if let Some(etag) = etag {
         check_entity_tag(etag)?;
-        headers.push(("if-match".to_owned(), etag.to_owned()));
+        headers.push(("if-match", etag.to_owned()));
     }
     Ok(WriteRequest {
-        method: Method::Delete,
+        method: Verb::Delete,
         target: target.to_owned(),
         headers,
         body: None,
@@ -532,10 +508,10 @@ pub fn patch_request(
     let mut headers = Vec::new();
     if let Some(etag) = etag {
         check_entity_tag(etag)?;
-        headers.push(("if-match".to_owned(), etag.to_owned()));
+        headers.push(("if-match", etag.to_owned()));
     }
     with_body(
-        Method::Patch,
+        Verb::Patch,
         target,
         headers,
         content_type,

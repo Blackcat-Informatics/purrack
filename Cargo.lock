@@ -33,6 +33,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "purrack-atoauth"
+version = "0.1.0"
+dependencies = [
+ "purrack-atproto",
+ "purrack-identity",
+ "purrdf-iri",
+ "purrdf-lex",
+ "thin-rust-base64",
+ "thin-rust-sha2",
+]
+
+[[package]]
 name = "purrack-atproto"
 version = "0.1.0"
 dependencies = [
@@ -109,7 +121,6 @@ dependencies = [
  "purrack-testkit",
  "purrdf-iri",
  "purrdf-lex",
- "purrdf-sparql-eval",
 ]
 
 [[package]]
@@ -133,11 +144,12 @@ dependencies = [
  "purrack-notify",
  "purrack-oidc",
  "purrack-testkit",
+ "purrack-write",
  "purrdf-iri",
  "purrdf-lex",
  "purrdf-rdf",
- "purrdf-sparql-eval",
  "purrdf-xsd",
+ "thin-rust-base64",
 ]
 
 [[package]]
@@ -156,6 +168,7 @@ dependencies = [
 name = "purrack-testkit"
 version = "0.1.0"
 dependencies = [
+ "purrack-exchange",
  "purrdf-core",
  "purrdf-lex",
  "purrdf-sparql-eval",

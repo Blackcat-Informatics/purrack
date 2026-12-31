@@ -4,19 +4,24 @@
 //! The requests of a login, and a session that authenticates each request with its result.
 
 use core::fmt;
+use core::time::Duration;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
-use purrack_exchange::{Clock, Entropy, header};
+use purrack_exchange::{
+    Clock, Entropy, Fetch, FetchError, Fetched, Fetching, Unavailable, Verb, header,
+};
 use purrack_oidc::{
     Application, Expected, FlowError, Grant, IdToken, ProofError, ProofKey, Provider,
     ProviderError, Target, TokenError, TokenRequest, Tokens, proof, read_id_token,
 };
 use purrdf_iri::Iri;
-use purrdf_sparql_eval::{HttpExchange, HttpExchangeRequest, HttpFailure, HttpMethod, HttpOutcome};
 
-use crate::client::{Client, canonical, http_url, success, without_userinfo};
+use crate::client::{
+    Client, MAX_SMALL_BODY, canonical, http_url, is_success, success, without_userinfo,
+};
 use crate::error::ReadError;
+use crate::resource::lines;
 
 const NONCE: &str = "dpop-nonce";
 
@@ -71,9 +76,10 @@ fn require_https(url: &Iri) -> Result<(), ReadError> {
     })
 }
 
-impl<E: HttpExchange> Client<E> {
+impl<F: Fetch, C: Clock> Client<F, C> {
     /// Read the metadata of the login provider `issuer`, one of
-    /// [`Profile::oidc_issuers`](crate::Profile::oidc_issuers).
+    /// [`Profile::oidc_issuers`](crate::Profile::oidc_issuers). The metadata is at most
+    /// [`MAX_SMALL_BODY`] bytes.
     ///
     /// # Errors
     /// [`LoginError::Read`], [`LoginError::Provider`], and [`FlowError::Redirected`] if the
@@ -89,7 +95,7 @@ impl<E: HttpExchange> Client<E> {
             .and_then(|url| http_url(&url))
             .map_err(LoginError::Read)?;
         let headers = [("accept", "application/json")];
-        let response = self.exchange_with(HttpMethod::Get, &url, &headers, &[]);
+        let response = self.exchange_with(Verb::Get, &url, &headers, &[], self.one(MAX_SMALL_BODY));
         let response = response.and_then(success).map_err(LoginError::Read)?;
         if response.url() != url.as_str() {
             return Err(LoginError::Flow(FlowError::Redirected));
@@ -100,10 +106,14 @@ impl<E: HttpExchange> Client<E> {
     }
 
     /// Ask the provider for tokens that are bound to `key`. If the provider needs
-    /// its nonce in the proof, the request is sent once more with it.
+    /// its nonce in the proof, the request is sent once more with it. Both attempts share one
+    /// deadline, see [`Client::with_deadline`].
     ///
-    /// The host must not follow a redirect of this request. It could send the code or the
-    /// secret again to another address, before this method refuses the answer.
+    /// The answer is at most [`MAX_SMALL_BODY`] bytes. A refusal over that size has no error
+    /// code that can be read, so it is a [`FlowError::Answer`].
+    ///
+    /// The host must follow no redirect of this request, as [`Fetch`] states. It could send
+    /// the code or the secret again to another address, before this method refuses the answer.
     ///
     /// # Errors
     /// [`LoginError::Read`], [`LoginError::Proof`] and [`LoginError::Flow`].
@@ -120,6 +130,7 @@ impl<E: HttpExchange> Client<E> {
             .map_err(LoginError::Flow)?;
         let url = http_url(&request.url).map_err(LoginError::Read)?;
         require_https(&url).map_err(LoginError::Read)?;
+        let budget = self.budget().map_err(LoginError::Read)?;
         let mut nonce: Option<String> = None;
         loop {
             let target = Target {
@@ -141,7 +152,9 @@ impl<E: HttpExchange> Client<E> {
                     .map(|value| ("authorization", value)),
             );
             let body = request.body.as_bytes();
-            let response = self.exchange_with(HttpMethod::Post, &url, &headers, body);
+            let limits = self.within(budget, &url, MAX_SMALL_BODY);
+            let limits = limits.map_err(LoginError::Read)?;
+            let response = self.exchange_with(Verb::Post, &url, &headers, body, limits);
             let response = response.map_err(LoginError::Read)?;
             // The token must come from the address that was asked, not from a redirect.
             if response.url() != url.as_str() {
@@ -150,7 +163,7 @@ impl<E: HttpExchange> Client<E> {
             let text = core::str::from_utf8(response.body());
             let text =
                 text.map_err(|_error| LoginError::Flow(FlowError::Answer { part: "body" }))?;
-            match Tokens::read(response.status().is_success(), text) {
+            match Tokens::read(is_success(response.status()), text) {
                 Err(FlowError::NonceNeeded) if nonce.is_none() => {
                     let given = response
                         .header(NONCE)
@@ -186,15 +199,19 @@ impl<E: HttpExchange> Client<E> {
     }
 }
 
-/// An exchange that authenticates requests with an access token and a proof for each.
+/// A [`Fetch`] that authenticates requests with an access token and a proof for each.
 /// Give it to [`Client::new`], and each operation of that client is authenticated.
 ///
 /// Only a request to an origin that the caller named with [`Session::allow`] carries the
 /// token. The others go out without it, so a link to another server does not tell that
-/// server who asks. A host that follows redirects by itself must drop the fields
-/// `Authorization` and `DPoP` when the origin changes.
-pub struct Session<E, K, H> {
-    exchange: E,
+/// server who asks. The host follows no redirect, as [`Fetch`] states, so the token does not
+/// reach another origin that way.
+///
+/// A request that is sent once more for a nonce of the server keeps its limits: both
+/// attempts share its time, by the clock of the host, and each has its body limit. So they
+/// also stay within the deadline of the [`Client`] call that sent the request.
+pub struct Session<F, K, H> {
+    fetch: F,
     key: K,
     host: H,
     access: String,
@@ -202,7 +219,7 @@ pub struct Session<E, K, H> {
     nonces: Mutex<BTreeMap<String, String>>,
 }
 
-impl<E, K, H> fmt::Debug for Session<E, K, H> {
+impl<F, K, H> fmt::Debug for Session<F, K, H> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Session")
             .field("origins", &self.origins)
@@ -210,12 +227,12 @@ impl<E, K, H> fmt::Debug for Session<E, K, H> {
     }
 }
 
-impl<E, K, H> Session<E, K, H> {
+impl<F, K, H> Session<F, K, H> {
     /// A session with the access token of `tokens`, which is bound to `key`. It
     /// authenticates no request until [`Session::allow`] names an origin.
-    pub fn new(exchange: E, tokens: &Tokens, key: K, host: H) -> Self {
+    pub fn new(fetch: F, tokens: &Tokens, key: K, host: H) -> Self {
         Self {
-            exchange,
+            fetch,
             key,
             host,
             access: tokens.access.clone(),
@@ -238,72 +255,89 @@ impl<E, K, H> Session<E, K, H> {
     }
 }
 
-impl<E: HttpExchange, K: ProofKey, H: Clock + Entropy> Session<E, K, H> {
-    fn authenticated(
-        &self,
-        origin: &str,
-        request: HttpExchangeRequest<'_>,
-    ) -> Result<HttpOutcome, HttpFailure> {
+impl<F: Fetch, K: ProofKey, H: Clock + Entropy> Session<F, K, H> {
+    fn authenticated(&self, origin: &str, request: Fetching<'_>) -> Result<Fetched, FetchError> {
         let nonces = || self.nonces.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = || self.host.now().map_err(FetchError::Unavailable);
+        let authorization = format!("DPoP {}", self.access);
+        let started = now()?;
+        let mut timeout = request.timeout;
         let mut again = false;
         loop {
             let nonce = nonces().get(origin).cloned();
             let target = Target {
-                method: request.method.as_str(),
-                url: request.target,
+                method: request.verb.as_str(),
+                url: request.url,
                 access_token: Some(&self.access),
                 nonce: nonce.as_deref(),
             };
-            let proof = proof(&self.key, &self.host, target);
-            let proof = proof.map_err(|error| HttpFailure::Fault(error.to_string()))?;
-            let mut headers = request.profile_headers.to_vec();
-            headers.push(("authorization".to_owned(), format!("DPoP {}", self.access)));
-            headers.push(("dpop".to_owned(), proof));
-            let outcome = self.exchange.exchange(HttpExchangeRequest {
-                profile_headers: &headers,
+            let proof = proof(&self.key, &self.host, target).map_err(no_proof)?;
+            let mut headers = request.headers.to_vec();
+            headers.push(("authorization", &authorization));
+            headers.push(("dpop", &proof));
+            let outcome = self.fetch.fetch(Fetching {
+                headers: &headers,
+                timeout,
                 ..request
-            })?;
-            let HttpOutcome::Response(response) = &outcome else {
-                return Ok(outcome);
+            });
+            // The fields of an answer over its limit are read too, since its body is not needed.
+            let response = match &outcome {
+                Ok(response) => response,
+                Err(FetchError::TooLarge { response, .. }) => response,
+                Err(_) => return outcome,
             };
             // A nonce belongs to the server that answered.
-            let answered = response.final_url.as_deref().unwrap_or(request.target);
+            let answered = response.final_url.as_deref().unwrap_or(request.url);
             let ours = canonical(answered)
                 .and_then(|url| self::origin(&url))
                 .as_deref()
                 == Some(origin);
-            let given = response
-                .header(NONCE)
+            let given = lines(response, NONCE)
+                .next()
                 .filter(|_| ours)
                 .filter(|n| is_nonce(n));
             if let Some(given) = given {
                 nonces().insert(origin.to_owned(), given.to_owned());
             }
-            let wants_nonce = response.status.code() == 401 && given.is_some() && {
-                let lines = response.headers.iter();
-                lines
-                    .filter(|(name, _)| name.eq_ignore_ascii_case("www-authenticate"))
-                    .filter_map(|(_, line)| header::www_authenticate(line).ok())
+            let wants_nonce = response.status == 401
+                && given.is_some()
+                && lines(response, "www-authenticate")
+                    .filter_map(|line| header::www_authenticate(line).ok())
                     .flatten()
                     .any(|challenge| {
                         challenge.scheme() == "dpop"
                             && challenge.parameter("error") == Some("use_dpop_nonce")
-                    })
-            };
+                    });
             if again || !wants_nonce {
-                return Ok(outcome);
+                return outcome;
             }
             again = true;
+            let spent = now()?.micros().saturating_sub(started.micros());
+            timeout = request
+                .timeout
+                .checked_sub(Duration::from_micros(spent))
+                .filter(|left| !left.is_zero())
+                .ok_or(FetchError::Timeout)?;
         }
     }
 }
 
-impl<E: HttpExchange, K: ProofKey, H: Clock + Entropy> HttpExchange for Session<E, K, H> {
-    fn exchange(&self, request: HttpExchangeRequest<'_>) -> Result<HttpOutcome, HttpFailure> {
-        let origin = canonical(request.target).and_then(|url| origin(&url));
+/// The error of a request that is not sent, since it has no proof.
+const fn no_proof(error: ProofError) -> FetchError {
+    FetchError::Unavailable(match error {
+        ProofError::Host(missing) => missing,
+        _ => Unavailable {
+            what: "proof for the request",
+        },
+    })
+}
+
+impl<F: Fetch, K: ProofKey, H: Clock + Entropy> Fetch for Session<F, K, H> {
+    fn fetch(&self, request: Fetching<'_>) -> Result<Fetched, FetchError> {
+        let origin = canonical(request.url).and_then(|url| origin(&url));
         match origin.filter(|origin| self.origins.contains(origin)) {
             Some(origin) => self.authenticated(&origin, request),
-            None => self.exchange.exchange(request),
+            None => self.fetch.fetch(request),
         }
     }
 }

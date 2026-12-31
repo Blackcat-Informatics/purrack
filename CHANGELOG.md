@@ -5,6 +5,10 @@
 
 ## Unreleased
 
+- Add `purrack-atoauth`: the pure checks of the AT Protocol OAuth profile. It
+  builds the metadata documents of the resource and authorization servers, checks
+  the issuer of an account, PKCE with `S256`, client metadata and redirect URIs.
+  It opens no socket and keeps no state.
 - Add `purrack-sdjwt`: SD-JWT credentials by RFC 9901 in the compact form. An
   issuer hides claims at any depth, a holder presents the ones it chooses with a
   proof of its key, and a verifier checks both. It signs and checks with ES256.
@@ -26,17 +30,35 @@
   that a resource's `acl` link names, and the walk to the WAC document that
   controls a resource, and the notification descriptions of a resource; it sends
   subscriptions to notification services and deliveries to an inbox, through the
-  HTTP exchange of the host. It logs in with Solid-OIDC, and a session
+  HTTP client of the host. It logs in with Solid-OIDC, and a session
   authenticates its requests to the origins that the caller names.
+- Bound each request of `purrack-solid` in size and time, through `Fetch` of
+  `purrack-exchange`. `Client::new` also takes the clock of the host, and each
+  call that can send several requests has one deadline, which
+  `Client::with_deadline` sets. `Client::with_max_body` sets the limit of
+  `Client::get`. A read that needs only header fields takes a resource of any
+  length. `ReadError::Exchange` holds a `FetchError`, and
+  `Resource::status` gives the code as a `u16`. `Session` implements `Fetch` and
+  no longer PurRDF's `HttpExchange`, so it cannot serve `SERVICE` or `LOAD`.
+- Send writes with `purrack-solid`: `Client::write` takes a request of
+  `purrack-write` and gives the outcome that the server states. `Verb` of
+  `purrack-exchange` adds `PUT`, `PATCH` and `DELETE`, and replaces `Method` of
+  `purrack-write`. A host sends each request once.
 - Add `purrack-testkit`: an implementation of PurRDF's HTTP exchange that answers
   from a file and reports each request that the file lacks. It refuses a request
   whose `DPoP` proof has an ES256 signature that does not hold.
+- Add the discovery responder of `purrack-identity`: the answer to each request for
+  `/.well-known/atproto-did` and `/.well-known/did.json`, and the TXT record of a handle,
+  as data that the host sends. The host still provides the sockets. The Spaces KEM key has
+  its own purpose, which no signing request may use.
 - Add `purrack-resolve`: the lookup of AT Protocol handles over DNS and HTTPS and
   of the documents of `did:plc` and `did:web`, through the host. It checks each
   redirect against the network and keeps "no answer" apart from "no account". It
   reads operation logs, sends new operations to the directory, applies identity
-  events and answers eight methods of `com.atproto.identity`.
-- Add `purrack-exchange`: the clock, entropy and TXT interfaces of a host, and the
+  events and answers eight methods of `com.atproto.identity`. Each call has one
+  deadline for all its requests, and each request a limit for its body.
+- Add `purrack-exchange`: the clock, entropy, TXT and HTTP request interfaces of a
+  host, with a time limit and a body limit for each HTTP request, and the
   header fields `Link`, `WWW-Authenticate`, `ETag`, `Allow`, `Accept-Patch`,
   `Accept-Post` and `Accept-Put`.
 - Add `purrack-notify`: the descriptions, subscriptions, channels and messages of

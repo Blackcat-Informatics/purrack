@@ -6,6 +6,7 @@
 use core::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use purrack_exchange::{FetchError, Fetched, Fetching, Unavailable};
 use purrdf_lex::json::{self, Limits, Object, Value};
 use purrdf_sparql_eval::{
     HttpExchange, HttpExchangeRequest, HttpFailure, HttpOutcome, HttpResponse, HttpStatus,
@@ -215,6 +216,17 @@ impl HttpExchange for &Replay {
                 .collect(),
             body: request.body.to_vec(),
         };
+        match self.answer(&request) {
+            Ok(Answer::Response(response)) => Ok(HttpOutcome::Response(response)),
+            Ok(Answer::Transport(message)) => Err(HttpFailure::Transport(message)),
+            Err(problem) => Err(HttpFailure::Fault(problem)),
+        }
+    }
+}
+
+impl Replay {
+    /// The recorded answer to `request`, or why there is none.
+    fn answer(&self, request: &Request) -> Result<Answer, String> {
         let mut state = self.state();
         // A proof whose signature does not hold is no request of any server.
         let mut proofs = request.headers.iter().filter(|(name, _)| name == "dpop");
@@ -226,19 +238,16 @@ impl HttpExchange for &Replay {
         if let Some(problem) = problem {
             let problem = format!("{request}, whose proof {problem}");
             state.unrecorded.push(problem.clone());
-            return Err(HttpFailure::Fault(format!("not recorded: {problem}")));
+            return Err(format!("not recorded: {problem}"));
         }
         let mut left = state.exchanges.iter_mut().filter(|exchange| !exchange.used);
-        if let Some(exchange) = left.find(|exchange| exchange.request == request) {
+        if let Some(exchange) = left.find(|exchange| exchange.request == *request) {
             exchange.used = true;
-            return match exchange.answer.clone() {
-                Answer::Response(response) => Ok(HttpOutcome::Response(response)),
-                Answer::Transport(message) => Err(HttpFailure::Transport(message)),
-            };
+            return Ok(exchange.answer.clone());
         }
         let left = state.exchanges.iter().filter(|exchange| !exchange.used);
         let nearest = left
-            .map(|exchange| (exchange.request.differences(&request), &exchange.request))
+            .map(|exchange| (exchange.request.differences(request), &exchange.request))
             .min_by_key(|(different, _)| different.len());
         // A header can hold a credential, so the text names it and has no value.
         let problem = match nearest {
@@ -249,7 +258,7 @@ impl HttpExchange for &Replay {
             None => format!("{request}, after the last recorded exchange"),
         };
         state.unrecorded.push(problem.clone());
-        Err(HttpFailure::Fault(format!("not recorded: {problem}")))
+        Err(format!("not recorded: {problem}"))
     }
 }
 
@@ -317,6 +326,49 @@ fn proof_problem(proof: &str) -> Option<&'static str> {
     holds
         .is_err()
         .then_some("has a signature that does not hold")
+}
+
+/// The recorded answers as the bounded client of a host gives them.
+///
+/// The request is matched as for [`HttpExchange`], with any method of
+/// [`Verb`](purrack_exchange::Verb). A body over `max_body` is refused as too large. The time
+/// limit is not applied, since a recorded answer comes at once.
+impl purrack_exchange::Fetch for &Replay {
+    fn fetch(&self, request: Fetching<'_>) -> Result<Fetched, FetchError> {
+        let headers = request.headers.iter();
+        let recorded = self.answer(&Request {
+            method: request.verb.as_str().to_owned(),
+            target: request.url.to_owned(),
+            headers: headers
+                .map(|(name, value)| (name.to_ascii_lowercase(), (*value).to_owned()))
+                .collect(),
+            body: request.body.to_vec(),
+        });
+        let Ok(Answer::Response(response)) = recorded else {
+            return Err(FetchError::Unavailable(Unavailable {
+                what: "recorded answer",
+            }));
+        };
+        let status = response.status.code();
+        if response.body.len() > request.max_body {
+            let head = Fetched {
+                status,
+                headers: response.headers,
+                final_url: response.final_url,
+                body: Vec::new(),
+            };
+            return Err(FetchError::TooLarge {
+                limit: request.max_body,
+                response: Box::new(head),
+            });
+        }
+        Ok(Fetched {
+            status,
+            headers: response.headers,
+            final_url: response.final_url,
+            body: response.body,
+        })
+    }
 }
 
 fn read_exchange(item: &Value) -> Result<Exchange, String> {

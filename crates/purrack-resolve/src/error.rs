@@ -6,8 +6,8 @@
 use core::fmt;
 
 use purrack_atproto::Did;
+use purrack_exchange::{FetchError, Unavailable};
 use purrack_identity::{DocumentError, MethodError, PlcError};
-use purrdf_sparql_eval::HttpFailure;
 
 /// Why a DID gave no document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,10 +23,11 @@ pub enum ResolveError {
     Redirected,
     /// The server answered with this other status.
     Status(u16),
-    /// The host gave no response.
-    Exchange(HttpFailure),
-    /// The host gave an outcome without a status and a body.
-    NoResponse,
+    /// The host gave no complete response within the time or the size that the request
+    /// allows.
+    Fetch(FetchError),
+    /// The host told no time, so no request can be bounded.
+    Clock(Unavailable),
     /// The answer is not the document of the DID.
     Document(DocumentError),
     /// The operation log of the DID does not hold.
@@ -52,8 +53,8 @@ impl fmt::Display for ResolveError {
             Self::Gone => f.write_str("the server says that the DID ended"),
             Self::Redirected => f.write_str("the document is at another address"),
             Self::Status(status) => write!(f, "the server answered with status {status}"),
-            Self::Exchange(failure) => write!(f, "the host gave no response: {failure:?}"),
-            Self::NoResponse => f.write_str("the host gave no readable response"),
+            Self::Fetch(error) => write!(f, "the host gave no response: {error}"),
+            Self::Clock(error) => write!(f, "the host gave no time: {error}"),
             Self::Document(error) => error.fmt(f),
             Self::Log(error) => error.fmt(f),
         }
@@ -67,9 +68,12 @@ impl core::error::Error for ResolveError {}
 pub enum PublishError {
     /// The directory refused the operation with this status. Nothing changed.
     Refused(u16),
-    /// The directory may have taken the operation. Read the
-    /// [history](crate::Resolver::history) before another try.
+    /// The request was given to the host, which may have sent it, and the directory may have
+    /// taken the operation. Read the [history](crate::Resolver::history) before another try.
     Unknown(ResolveError),
+    /// The request was never sent, because the time of the call had run out or the host told
+    /// no time. The directory has not changed.
+    NotSent(ResolveError),
 }
 
 impl fmt::Display for PublishError {
@@ -82,6 +86,7 @@ impl fmt::Display for PublishError {
                 )
             }
             Self::Unknown(error) => write!(f, "the operation is not confirmed: {error}"),
+            Self::NotSent(error) => write!(f, "the operation was not sent: {error}"),
         }
     }
 }

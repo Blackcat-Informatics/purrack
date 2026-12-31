@@ -6,9 +6,8 @@ use core::time::Duration;
 use purrack_acl::Dialect;
 use purrack_acl::acp::AcrDocument;
 use purrack_acl::wac::{AclDocument, DiscoveryError, Effective};
+use purrack_exchange::{Clock, Fetch, FetchError, Fetching, Verb};
 use purrdf_iri::{Iri, parse_uri};
-use purrdf_sparql_eval::remote_http::DEFAULT_TIMEOUT;
-use purrdf_sparql_eval::{HttpExchange, HttpExchangeRequest, HttpMethod, HttpOutcome};
 
 use crate::acl::{AccessControl, AccessDocument};
 use crate::container::Container;
@@ -22,6 +21,30 @@ const TURTLE: &str = "text/turtle";
 const ANY: &str = "*/*";
 const NOT_FOUND: u16 = 404;
 
+/// The time that one request may take, unless the caller sets another.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The time that one call may take in all, across its requests, unless the caller sets
+/// another.
+const DEFAULT_DEADLINE: Duration = Duration::from_secs(60);
+
+/// The most bytes of an answer that holds a few fields: the metadata of a login provider,
+/// a token, a channel, or the answer of an inbox. A request that needs only the status and
+/// the header fields of a resource has this limit too.
+// Provider metadata is a few KiB, and an ID token with many claims stays below 16 KiB.
+pub const MAX_SMALL_BODY: usize = 64 * 1024;
+
+/// The most bytes of a document that the client parses: a profile, a listing, a type index,
+/// an access control document or a notification description.
+// A listing is the longest of them. At about 300 bytes for each member with its metadata,
+// this holds more than 10,000 members. A parsed graph takes more memory than its text.
+pub const MAX_DOCUMENT_BODY: usize = 4 * 1024 * 1024;
+
+/// The most bytes of a resource that [`Client::get`] reads, unless the caller sets another
+/// limit with [`Client::with_max_body`].
+// A photo or a long text fits, and a host with little memory can still hold it.
+pub const DEFAULT_MAX_BODY: usize = 16 * 1024 * 1024;
+
 /// Whether a field `Content-Type` names Turtle, whatever its parameters are.
 fn is_turtle(media_type: &str) -> bool {
     media_type
@@ -34,22 +57,55 @@ fn is_turtle(media_type: &str) -> bool {
 /// needs more ends in [`ReadError::WalkLimit`].
 pub const MAX_WALK_REQUESTS: usize = 32;
 
-/// Reads pods through the HTTP exchange of the host. Each read is a `GET`, and the only
-/// other request is a `POST` of a subscription, of a delivery to an inbox or for a token.
+/// Reads and writes pods through the HTTP client of the host. Each read is a `GET`. A write is
+/// a request of [`purrack_write`] that the caller gives to [`Client::write`]. The other requests
+/// are a `POST` of a subscription, of a delivery to an inbox or for a token.
+///
+/// Each request has a time limit and a body limit, which the host enforces as [`Fetch`]
+/// states. Where the body is needed, a success over its limit is a [`ReadError::Exchange`]
+/// with [`FetchError::TooLarge`]. Where only the status and the `Link` field are needed, such
+/// a success is taken with its header fields, and its body is not read. That holds for each
+/// request of [`Client::storage_of`], and for the request for the resource itself in
+/// [`Client::access_control`], [`Client::wac_effective`] and
+/// [`Client::notification_descriptions`], and for [`Client::write`]. An answer over the limit that is not a success is
+/// read by its status and header fields, and its body is then empty. A call that can send
+/// several requests also has one deadline for all of them, see [`Client::with_deadline`].
+///
 /// The client adds no credentials. Over a [`Session`](crate::Session), its requests have them.
 #[derive(Clone, Debug)]
-pub struct Client<E> {
-    exchange: E,
+pub struct Client<F, C> {
+    fetch: F,
+    clock: C,
     timeout: Duration,
+    deadline: Duration,
+    max_body: usize,
 }
 
-impl<E: HttpExchange> Client<E> {
-    /// A client whose requests go through `exchange`, with the time limit that
-    /// the exchange defines.
-    pub const fn new(exchange: E) -> Self {
+/// The instant after which a call sends no request, in microseconds since the Unix epoch.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Budget {
+    until: u64,
+}
+
+/// What one request may take, and whether its body is needed.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Limits {
+    timeout: Duration,
+    max_body: usize,
+    head_only: bool,
+}
+
+impl<F: Fetch, C: Clock> Client<F, C> {
+    /// A client whose requests go through `fetch`, and which measures its deadlines by
+    /// `clock`. A request has a time limit of 30 seconds, a call that can send several has 60
+    /// seconds in all, and [`Client::get`] reads at most [`DEFAULT_MAX_BODY`].
+    pub const fn new(fetch: F, clock: C) -> Self {
         Self {
-            exchange,
+            fetch,
+            clock,
             timeout: DEFAULT_TIMEOUT,
+            deadline: DEFAULT_DEADLINE,
+            max_body: DEFAULT_MAX_BODY,
         }
     }
 
@@ -60,18 +116,42 @@ impl<E: HttpExchange> Client<E> {
         self
     }
 
-    /// Get a resource of any media type.
+    /// Set the time that one call may take in all, if it can send several requests:
+    /// [`Client::storage_of`], [`Client::access_control`], [`Client::wac_effective`],
+    /// [`Client::notification_descriptions`] and [`Client::tokens`].
+    ///
+    /// A request of such a call gets no more time than the call has left, and after the
+    /// deadline no request is sent and the call fails with [`FetchError::Timeout`]. An answer
+    /// that arrives after the deadline is still used. The deadline is a time of the host's
+    /// clock, so a clock that runs back moves it. The other methods send one request, have
+    /// its time limit alone and do not read the clock.
+    #[must_use]
+    pub const fn with_deadline(mut self, deadline: Duration) -> Self {
+        self.deadline = deadline;
+        self
+    }
+
+    /// Set the most bytes of a resource that [`Client::get`] reads, which the host enforces.
+    /// The other requests keep [`MAX_DOCUMENT_BODY`] or [`MAX_SMALL_BODY`].
+    #[must_use]
+    pub const fn with_max_body(mut self, max_body: usize) -> Self {
+        self.max_body = max_body;
+        self
+    }
+
+    /// Get a resource of any media type, of at most the size that
+    /// [`Client::with_max_body`] sets.
     ///
     /// # Errors
-    /// [`ReadError`] if the URL is not one of HTTP, no response came, or the
-    /// status is not a success.
+    /// [`ReadError`] if the URL is not one of HTTP, no response came, the status is not a
+    /// success, or the resource is over the limit.
     pub fn get(&self, url: &str) -> Result<Resource, ReadError> {
-        success(self.send(&http_url(url)?, ANY)?)
+        success(self.send(&http_url(url)?, ANY, self.one(self.max_body))?)
     }
 
     /// Get a resource and ask for Turtle or JSON-LD.
     fn get_rdf(&self, url: &str) -> Result<Resource, ReadError> {
-        success(self.send(&http_url(url)?, RDF)?)
+        success(self.send(&http_url(url)?, RDF, self.one(MAX_DOCUMENT_BODY))?)
     }
 
     /// Read what the document of a WebID says about it.
@@ -96,8 +176,9 @@ impl<E: HttpExchange> Client<E> {
     /// Find the storage that holds a resource, by asking for the resource and
     /// then for each container above it, until one says that it is a storage.
     ///
-    /// The walk starts at the URL that answered. If the host followed a redirect of the
-    /// resource, that URL and the storage can be on another origin than `url`.
+    /// The walk starts at the URL that the host reports as the one that answered. It needs no
+    /// body, so the length of a resource does not matter. The walk has one deadline, see
+    /// [`Client::with_deadline`].
     ///
     /// The result is `None` if every container answered and none is a storage.
     ///
@@ -105,10 +186,12 @@ impl<E: HttpExchange> Client<E> {
     /// If no storage was found, the first resource on the way that may be the storage
     /// gives the error: [`ReadError::Status`] if it refused to answer, and
     /// [`ReadError::LinkField`] if a line of its field `Link` is malformed. Any other
-    /// [`ReadError`] if the host gave no outcome, and [`ReadError::WalkLimit`] if
-    /// the walk would send more than [`MAX_WALK_REQUESTS`] requests.
+    /// [`ReadError`] if the host gave no response or no time, and [`ReadError::WalkLimit`] if the walk would send more
+    /// than [`MAX_WALK_REQUESTS`] requests.
     pub fn storage_of(&self, url: &str) -> Result<Option<String>, ReadError> {
-        let first = self.send(&http_url(url)?, ANY)?;
+        let url = http_url(url)?;
+        let budget = self.budget()?;
+        let first = self.head(&url, budget)?;
         let start = without_query(first.iri());
         let mut unknown = None;
         let mut resource = first;
@@ -141,7 +224,7 @@ impl<E: HttpExchange> Client<E> {
             }
             requests += 1;
             path.truncate(parent);
-            resource = self.send(&http_url(&path)?, ANY)?;
+            resource = self.head(&http_url(&path)?, budget)?;
         }
     }
 
@@ -178,7 +261,13 @@ impl<E: HttpExchange> Client<E> {
     /// states with a `Link` of `rel="type"`. A malformed line of its `Link` field is an
     /// error when the document would otherwise be read as WAC.
     ///
+    /// The body of the resource is not needed, so its length does not matter. The document is
+    /// at most [`MAX_DOCUMENT_BODY`] bytes. Both requests share one deadline, see
+    /// [`Client::with_deadline`].
+    ///
     /// # Errors
+    /// [`ReadError::Exchange`] if no response came or the document is over its limit,
+    /// [`ReadError::Clock`] if the host tells no time,
     /// [`ReadError::Status`] if the resource or its document answers with neither a success
     /// nor a 404, [`ReadError::LinkField`] if a line of `Link` is malformed and names no
     /// document, or hides the type of the document,
@@ -186,8 +275,17 @@ impl<E: HttpExchange> Client<E> {
     /// [`ReadError::AccessMedia`] if the document is not Turtle, and [`ReadError::Access`]
     /// if it does not parse in its language.
     pub fn access_control(&self, url: &str) -> Result<Option<AccessControl>, ReadError> {
-        let resource = self.send(&http_url(url)?, ANY)?;
-        if resource.status().code() == NOT_FOUND {
+        let url = http_url(url)?;
+        self.access_control_within(&url, self.budget()?)
+    }
+
+    fn access_control_within(
+        &self,
+        url: &Iri,
+        budget: Budget,
+    ) -> Result<Option<AccessControl>, ReadError> {
+        let resource = self.head(url, budget)?;
+        if resource.status() == NOT_FOUND {
             return Ok(None);
         }
         let resource = success(resource)?;
@@ -212,8 +310,10 @@ impl<E: HttpExchange> Client<E> {
         };
         // A resource that inherits its rules has no document of its own, so the server
         // answers 404 for it, and the walk up must go on.
-        let response = self.send(&http_url(&target)?, TURTLE)?;
-        if response.status().code() == NOT_FOUND {
+        let target = http_url(&target)?;
+        let limits = self.within(budget, &target, MAX_DOCUMENT_BODY)?;
+        let response = self.send(&target, TURTLE, limits)?;
+        if response.status() == NOT_FOUND {
             return Ok(None);
         }
         let response = success(response)?;
@@ -256,7 +356,9 @@ impl<E: HttpExchange> Client<E> {
     ///
     /// Both URLs are taken in the spelling that the client sends, so the source that the
     /// walk reports matches the rules of the document. The source is the URL asked for at
-    /// each step, not the URL that answered after a redirect.
+    /// each step, not another URL that the host reports as the one that answered.
+    ///
+    /// The whole walk has one deadline, see [`Client::with_deadline`].
     ///
     /// The caller evaluates a request with [`Effective::evaluate`], which uses no network. A
     /// document in another language stops the walk with an error. Skipping it would pass over
@@ -264,7 +366,7 @@ impl<E: HttpExchange> Client<E> {
     ///
     /// # Errors
     /// [`DiscoveryError::Fetch`] with a [`ReadError`] if either URL is not an HTTP URL that
-    /// the client accepts, or if a step fails, including [`ReadError::NotWac`] for a document
+    /// the client accepts, if the host tells no time, or if a step fails, including [`ReadError::NotWac`] for a document
     /// in Access Control Policy. [`DiscoveryError::OutsideRoot`] and
     /// [`DiscoveryError::NoRootDocument`] as for [`Effective::discover`].
     pub fn wac_effective(
@@ -274,8 +376,10 @@ impl<E: HttpExchange> Client<E> {
     ) -> Result<Effective, DiscoveryError<ReadError>> {
         let url = http_url(url).map_err(DiscoveryError::Fetch)?;
         let root = http_url(root).map_err(DiscoveryError::Fetch)?;
+        let budget = self.budget().map_err(DiscoveryError::Fetch)?;
         Effective::discover(url.as_str(), root.as_str(), |candidate| {
-            let Some(control) = self.access_control(candidate)? else {
+            let candidate = http_url(candidate)?;
+            let Some(control) = self.access_control_within(&candidate, budget)? else {
                 return Ok(None);
             };
             match control.document() {
@@ -288,48 +392,123 @@ impl<E: HttpExchange> Client<E> {
     }
 
     /// Get the response for `url`, whatever its status is.
-    fn send(&self, url: &Iri, accept: &str) -> Result<Resource, ReadError> {
-        self.exchange_with(HttpMethod::Get, url, &[("accept", accept)], &[])
+    fn send(&self, url: &Iri, accept: &str, limits: Limits) -> Result<Resource, ReadError> {
+        self.exchange_with(Verb::Get, url, &[("accept", accept)], &[], limits)
+    }
+
+    /// Get the status and the header fields for `url`, whatever its status is. If the
+    /// response is over [`MAX_SMALL_BODY`], the body was not read and is empty, also for a
+    /// success. So a caller must not use the body.
+    pub(crate) fn head(&self, url: &Iri, budget: Budget) -> Result<Resource, ReadError> {
+        let limits = Limits {
+            head_only: true,
+            ..self.within(budget, url, MAX_SMALL_BODY)?
+        };
+        self.send(url, ANY, limits)
+    }
+
+    /// The deadline of a call that starts now.
+    pub(crate) fn budget(&self) -> Result<Budget, ReadError> {
+        let now = self.clock.now().map_err(ReadError::Clock)?;
+        let deadline = u64::try_from(self.deadline.as_micros()).unwrap_or(u64::MAX);
+        Ok(Budget {
+            until: now.micros().saturating_add(deadline),
+        })
+    }
+
+    /// The limits of the only request of a call.
+    pub(crate) const fn one(&self, max_body: usize) -> Limits {
+        Limits {
+            timeout: self.timeout,
+            max_body,
+            head_only: false,
+        }
+    }
+
+    /// The limits of the only request of a call that needs no body of its answer.
+    pub(crate) const fn one_head(&self) -> Limits {
+        Limits {
+            timeout: self.timeout,
+            max_body: MAX_SMALL_BODY,
+            head_only: true,
+        }
+    }
+
+    /// The limits of a request to `url` within `budget`: its time is the time limit of a
+    /// request, or the time left in the call if that is less.
+    pub(crate) fn within(
+        &self,
+        budget: Budget,
+        url: &Iri,
+        max_body: usize,
+    ) -> Result<Limits, ReadError> {
+        let now = self.clock.now().map_err(ReadError::Clock)?.micros();
+        let left = budget.until.saturating_sub(now);
+        if left == 0 {
+            return Err(ReadError::Exchange {
+                url: without_fragment(url).to_owned(),
+                failure: FetchError::Timeout,
+            });
+        }
+        Ok(Limits {
+            timeout: self.timeout.min(Duration::from_micros(left)),
+            max_body,
+            head_only: false,
+        })
     }
 
     /// Send a request with its method, its header fields and its body, and get the response,
-    /// whatever its status is.
+    /// whatever its status is. An answer over its limit is given with an empty body if it is
+    /// not a success, or if `limits` says that the body is not needed.
     pub(crate) fn exchange_with(
         &self,
-        method: HttpMethod,
+        verb: Verb,
         url: &Iri,
         headers: &[(&'static str, &str)],
         body: &[u8],
+        limits: Limits,
     ) -> Result<Resource, ReadError> {
         let target = without_fragment(url);
-        let request = HttpExchangeRequest {
-            method,
-            target,
-            fixed_headers: headers,
-            profile_headers: &[],
+        let request = Fetching {
+            verb,
+            url: target,
+            headers,
             body,
-            timeout: self.timeout,
-            stop: None,
+            timeout: limits.timeout,
+            max_body: limits.max_body,
         };
-        match self.exchange.exchange(request) {
-            Ok(HttpOutcome::Response(response)) => {
-                let answered = http_url(response.final_url.as_deref().unwrap_or(target))?;
-                let answered = http_url(without_fragment(&answered))?;
-                Ok(Resource::new(answered, response))
+        let response = match self.fetch.fetch(request) {
+            Ok(response) => response,
+            Err(FetchError::TooLarge { response, .. })
+                if limits.head_only || !is_success(response.status) =>
+            {
+                *response
             }
-            Ok(_) => Err(ReadError::NoResponse {
-                url: target.to_owned(),
-            }),
-            Err(failure) => Err(ReadError::Exchange {
-                url: target.to_owned(),
-                failure,
-            }),
-        }
+            Err(mut failure) => {
+                // The error is shown with `Debug`, and a header field or a body can hold a
+                // secret. A host leaves the body empty, and this does not depend on it.
+                if let FetchError::TooLarge { response, .. } = &mut failure {
+                    response.headers.clear();
+                    response.body.clear();
+                }
+                return Err(ReadError::Exchange {
+                    url: target.to_owned(),
+                    failure,
+                });
+            }
+        };
+        let answered = http_url(response.final_url.as_deref().unwrap_or(target))?;
+        let answered = http_url(without_fragment(&answered))?;
+        Ok(Resource::new(answered, response))
     }
 }
 
+pub(crate) fn is_success(status: u16) -> bool {
+    (200..=299).contains(&status)
+}
+
 pub(crate) fn success(resource: Resource) -> Result<Resource, ReadError> {
-    if resource.status().is_success() {
+    if is_success(resource.status()) {
         return Ok(resource);
     }
     Err(ReadError::Status(Box::new(resource)))

@@ -4,10 +4,10 @@
 use core::fmt;
 use std::sync::Arc;
 
+use purrack_exchange::Fetched;
 use purrack_exchange::header::{HeaderError, Link, link};
 use purrdf_iri::Iri;
 use purrdf_rdf::{RdfDataset, classify, parse_dataset};
-use purrdf_sparql_eval::{HttpResponse, HttpStatus};
 
 use crate::access::{WacAllow, wac_allow};
 use crate::client::{canonical, without_userinfo};
@@ -21,7 +21,7 @@ use crate::vocab;
 #[derive(Clone)]
 pub struct Resource {
     url: Iri,
-    response: HttpResponse,
+    response: Fetched,
     links: Vec<Link>,
     link_faults: Vec<HeaderError>,
 }
@@ -41,7 +41,7 @@ impl fmt::Debug for Resource {
 
 impl Resource {
     /// `url` is the URL that answered, without a fragment.
-    pub(crate) fn new(url: Iri, response: HttpResponse) -> Self {
+    pub(crate) fn new(url: Iri, response: Fetched) -> Self {
         let mut links = Vec::new();
         let mut link_faults = Vec::new();
         for line in lines(&response, "link") {
@@ -58,8 +58,8 @@ impl Resource {
         }
     }
 
-    /// The URL that answered. After a redirect that the host followed, it
-    /// differs from the one that was asked for.
+    /// The URL that answered, as the host reports it. It is the one that was asked for,
+    /// since the host follows no redirect.
     #[must_use]
     pub fn url(&self) -> &str {
         self.url.as_str()
@@ -69,19 +69,21 @@ impl Resource {
         &self.url
     }
 
-    /// The status of the response.
+    /// The status code of the response, such as 200.
     #[must_use]
-    pub const fn status(&self) -> HttpStatus {
+    pub const fn status(&self) -> u16 {
         self.response.status
     }
 
     /// The field `Content-Type` as it was written.
     #[must_use]
     pub fn media_type(&self) -> Option<&str> {
-        self.response.header("content-type")
+        self.header("content-type")
     }
 
-    /// The bytes of the resource, whatever its media type is.
+    /// The bytes of the resource, whatever its media type is. They are all of its bytes,
+    /// except in a [`ReadError::Status`] and in the answer to a write: the body of such an
+    /// answer is empty if it was over the limit of the request.
     #[must_use]
     pub fn body(&self) -> &[u8] {
         &self.response.body
@@ -90,7 +92,7 @@ impl Resource {
     /// The first value of the response header field `name`, in any case.
     #[must_use]
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.response.header(name)
+        lines(&self.response, name).next()
     }
 
     /// The value of each line of the response header field `name`, in any case.
@@ -188,7 +190,11 @@ impl Resource {
     }
 }
 
-fn lines<'a>(response: &'a HttpResponse, name: &'a str) -> impl Iterator<Item = &'a str> {
+/// The value of each line of the header field `name`, in any case.
+pub(crate) fn lines<'a, 'n>(
+    response: &'a Fetched,
+    name: &'n str,
+) -> impl Iterator<Item = &'a str> + use<'a, 'n> {
     let headers = response.headers.iter();
     headers
         .filter(move |(header, _)| header.eq_ignore_ascii_case(name))
