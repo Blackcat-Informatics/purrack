@@ -9,7 +9,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a failed step fails its test")]
 
-use purrack_attestation::{Attestation, IssuerCertificate, IssuerCertificateError, Kind};
+use purrack_attestation::{
+    Attestation, IssuerCertificate, IssuerCertificateError, Kind, PublicBody,
+};
 use purrack_exchange::{Entropy, Unavailable, UnixTime};
 use purrack_sdjwt::{Es256SigningKey, Issuance, Jws, KeyBinding, Policy, SdJwt, SdJwtError};
 use purrdf_lex::json::{self, Object, Value};
@@ -114,11 +116,177 @@ A0kAMEYCIQCq/46tXI6NLy4t2CJw00Zl18TVGlzdZy+h0PnWu9iCXwIhALt5ByN7A1nkymXaAjFo2fe/
 pp7mol32DgTo\
 ";
 
+/// subject=C=DE,CN=Person Data
+const PID_PROVIDER: &str = "\
+MIIBtzCCAVygAwIBAgIUBVQ5ijKOP8He7Pp4ye9FpOBH30swCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAjMQswCQYDVQQGEwJERTEUMBIGA1UEAwwLUGVyc29uIERhdGEwWTATBgcqhkjOPQIBBggq\
+hkjOPQMBBwNCAAR/zc4ncPbEXUGDy+5v20t7WAczNXvp7xO6z248e9FURcfxRM0bvZt+hyzf7bnuufSzaV1uqQsk\
+rYpGIyiFiOWto1EwTzAYBgNVHREEETAPgg1wcm92aWRlci50ZXN0MA4GA1UdDwEB/wQEAwIGQDAjBggrBgEFBQcB\
+AwQXMBUwEwYGBACORgEGMAkGBwQAi+xOAQEwCgYIKoZIzj0EAwIDSQAwRgIhAPAtPYgeTW0Ij2sIGFRDFFiDkdWJ\
+k0RziGjTRQlh/DLmAiEAu8RAjzowjzPPxa3Spneazb6KVitCETxvvPI+zMspnBM=\
+";
+
+/// subject=C=DE,CN=Wallet
+const WALLET: &str = "\
+MIIBsDCCAVegAwIBAgIUUIU7ChxpIKx/+dJFNLWtssQyysQwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAeMQswCQYDVQQGEwJERTEPMA0GA1UEAwwGV2FsbGV0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\
+AQcDQgAEf83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEXH8UTNG72bfocs3+257rn0s2ldbqkLJK2KRiMo\
+hYjlraNRME8wGAYDVR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBkAwIwYIKwYBBQUHAQMEFzAV\
+MBMGBgQAjkYBBjAJBgcEAIvsTgECMAoGCCqGSM49BAMCA0cAMEQCIADbY9l2mP1KKlFTTGsjqZGvJfQyqrJgKzer\
+3lWUgjGsAiBvhwUEJCB9L3FN/Bx362qmk36zP2BXsbLsTnL2E32rxw==\
+";
+
+/// subject=C=DE,CN=Qualified
+const QUALIFIED: &str = "\
+MIIBvjCCAWSgAwIBAgIUQKwKPOvj1AIIw2U4rbdrof9YLuQwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAhMQswCQYDVQQGEwJERTESMBAGA1UEAwwJUXVhbGlmaWVkMFkwEwYHKoZIzj0CAQYIKoZI\
+zj0DAQcDQgAEf83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEXH8UTNG72bfocs3+257rn0s2ldbqkLJK2K\
+RiMohYjlraNbMFkwGAYDVR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBkAwLQYIKwYBBQUHAQME\
+ITAfMAgGBgQAjkYBATATBgYEAI5GAQYwCQYHBACORgEGAjAKBggqhkjOPQQDAgNIADBFAiEAgGyrV3lkS3YP1QxL\
+cWg1PZZ6pdJYbBLA6B/9cNtwsOoCIAf5TNIU8G4lscQfychVktnleUE6TQm+fNBnoMb40RBN\
+";
+
+/// subject=C=DE,CN=Website
+const WEBSITE: &str = "\
+MIIBvDCCAWKgAwIBAgIUXZ8hsJ+BZNoFuj5OBGxNGddlELQwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAfMQswCQYDVQQGEwJERTEQMA4GA1UEAwwHV2Vic2l0ZTBZMBMGByqGSM49AgEGCCqGSM49\
+AwEHA0IABH/Nzidw9sRdQYPL7m/bS3tYBzM1e+nvE7rPbjx70VRFx/FEzRu9m36HLN/tue659LNpXW6pCyStikYj\
+KIWI5a2jWzBZMBgGA1UdEQQRMA+CDXByb3ZpZGVyLnRlc3QwDgYDVR0PAQH/BAQDAgZAMC0GCCsGAQUFBwEDBCEw\
+HzAIBgYEAI5GAQEwEwYGBACORgEGMAkGBwQAjkYBBgMwCgYIKoZIzj0EAwIDSAAwRQIgMaGRn13TNM+NnG7Qs3lI\
+CMQb2Cojx+9HA41k2bBqBtACIQCa32BwZ0WQfV3idXbyEu3CZw9ksVNLplAyGMA4CKeuRg==\
+";
+
+/// subject=C=CH,CN=Elsewhere
+const ELSEWHERE: &str = "\
+MIIBujCCAV+gAwIBAgIUPFxr7XyUFUV5RQKYhCwdJDsXSd0wCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAhMQswCQYDVQQGEwJDSDESMBAGA1UEAwwJRWxzZXdoZXJlMFkwEwYHKoZIzj0CAQYIKoZI\
+zj0DAQcDQgAEf83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEXH8UTNG72bfocs3+257rn0s2ldbqkLJK2K\
+RiMohYjlraNWMFQwGAYDVR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBkAwKAYIKwYBBQUHAQME\
+HDAaMAgGBgQAjkYBATAOBgYEAI5GAQcwBBMCQ0gwCgYIKoZIzj0EAwIDSQAwRgIhAIzjf41vMOhXWArRleur2pbI\
+ioMaw0V0+lfGmTIEM5uGAiEA2TmGVoOgOgjzii8SkoLU6p60+azwtojmPBpcPqMSjd0=\
+";
+
+/// subject=C=FR,CN=Body
+const BODY: &str = "\
+MIIB1zCCAX2gAwIBAgIUA4X6FkNwd8BlhPjnuA5Hib4xo60wCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAcMQswCQYDVQQGEwJGUjENMAsGA1UEAwwEQm9keTBZMBMGByqGSM49AgEGCCqGSM49AwEH\
+A0IABH/Nzidw9sRdQYPL7m/bS3tYBzM1e+nvE7rPbjx70VRFx/FEzRu9m36HLN/tue659LNpXW6pCyStikYjKIWI\
+5a2jeTB3MBgGA1UdEQQRMA+CDXByb3ZpZGVyLnRlc3QwDgYDVR0PAQH/BAQDAgZAMEsGCCsGAQUFBwEDBD8wPTAI\
+BgYEAI5GAQEwMQYHBACL7E4BAzAmEwJGUgwMT1U9UsOpZ2lzdHJlDBJodHRwczovL2xhdy50ZXN0LzEwCgYIKoZI\
+zj0EAwIDSAAwRQIgSd9BcxOlCr+qAcM03EpQSa8Dps26mSm9QFOoaTmpYxwCIQDtsabSKyLlIeRjTn3tbgCPT2MQ\
+CCCZnSaPtTjnrPaLqQ==\
+";
+
+/// subject=C=FR,CN=Lawless
+const LAWLESS: &str = "\
+MIIByDCCAW2gAwIBAgIUbJGvVUq4+grE7bxgyCGcOqAf3okwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAfMQswCQYDVQQGEwJGUjEQMA4GA1UEAwwHTGF3bGVzczBZMBMGByqGSM49AgEGCCqGSM49\
+AwEHA0IABH/Nzidw9sRdQYPL7m/bS3tYBzM1e+nvE7rPbjx70VRFx/FEzRu9m36HLN/tue659LNpXW6pCyStikYj\
+KIWI5a2jZjBkMBgGA1UdEQQRMA+CDXByb3ZpZGVyLnRlc3QwDgYDVR0PAQH/BAQDAgZAMDgGCCsGAQUFBwEDBCww\
+KjAIBgYEAI5GAQEwHgYHBACL7E4BAzATEwJGUgwLT1U9UmVnaXN0ZXIMADAKBggqhkjOPQQDAgNJADBGAiEAwpbq\
+IDqg5jZGMhWPq6gM/A5yl4CG9w6XaKBQMiN+AqYCIQDH39ByMD0cv6ogjX8Vnf8AZ290jd+1scDF/EIiwhEw2Q==\
+";
+
+/// subject=C=FR,CN=Unqualified
+const UNQUALIFIED_BODY: &str = "\
+MIIB0zCCAXmgAwIBAgIUGDBk3xkFhh6gxzBlDDLxvTikNbgwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAjMQswCQYDVQQGEwJGUjEUMBIGA1UEAwwLVW5xdWFsaWZpZWQwWTATBgcqhkjOPQIBBggq\
+hkjOPQMBBwNCAAR/zc4ncPbEXUGDy+5v20t7WAczNXvp7xO6z248e9FURcfxRM0bvZt+hyzf7bnuufSzaV1uqQsk\
+rYpGIyiFiOWto24wbDAYBgNVHREEETAPgg1wcm92aWRlci50ZXN0MA4GA1UdDwEB/wQEAwIGQDBABggrBgEFBQcB\
+AwQ0MDIwMAYHBACL7E4BAzAlEwJFVQwLT1U9UmVnaXN0ZXIMEmh0dHBzOi8vbGF3LnRlc3QvMTAKBggqhkjOPQQD\
+AgNIADBFAiEAixVQGKs4Acj3oOmzcyYOVL1pCR2L8uh5bLX4lPKBxzwCIEvYi5AeL884mPBQASE0yynqnFsx6snE\
+hSdoepkiRJSQ\
+";
+
+/// subject=C=DE,CN=Signature
+const SIGNATURE: &str = "\
+MIIBvjCCAWSgAwIBAgIUWEUZ6pqlECz7RmoP4ikxgopYGC0wCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAhMQswCQYDVQQGEwJERTESMBAGA1UEAwwJU2lnbmF0dXJlMFkwEwYHKoZIzj0CAQYIKoZI\
+zj0DAQcDQgAEf83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEXH8UTNG72bfocs3+257rn0s2ldbqkLJK2K\
+RiMohYjlraNbMFkwGAYDVR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBkAwLQYIKwYBBQUHAQME\
+ITAfMAgGBgQAjkYBATATBgYEAI5GAQYwCQYHBACORgEGATAKBggqhkjOPQQDAgNIADBFAiB93mMLW/kmwhWsHAbm\
+5/ZvKN0nT0iVarBXTUmpA56u1gIhAIqU0dIMuacJlf34B2G8+B9Av4GVMi4siauSBnIrRtMh\
+";
+
+/// subject=C=DE,CN=No Type
+const NO_TYPE: &str = "\
+MIIBszCCAVmgAwIBAgIULMgVnP9AzzX1UKK4DjP2zE7VsbkwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAfMQswCQYDVQQGEwJERTEQMA4GA1UEAwwHTm8gVHlwZTBZMBMGByqGSM49AgEGCCqGSM49\
+AwEHA0IABH/Nzidw9sRdQYPL7m/bS3tYBzM1e+nvE7rPbjx70VRFx/FEzRu9m36HLN/tue659LNpXW6pCyStikYj\
+KIWI5a2jUjBQMBgGA1UdEQQRMA+CDXByb3ZpZGVyLnRlc3QwDgYDVR0PAQH/BAQDAgZAMCQGCCsGAQUFBwEDBBgw\
+FjAIBgYEAI5GAQEwCgYGBACORgEGMAAwCgYIKoZIzj0EAwIDSAAwRQIhAPOQFWjkmUnKOIw2l7sYETrIYx8Ggc/0\
+36m2eBOIFWDZAiBDrMu6BdEORDCFi5QcI6B9zgRs+JPklrlOuFEmWCpOXg==\
+";
+
+/// subject=C=DE,CN=Two Types
+const TWO_TYPES: &str = "\
+MIIBxzCCAW2gAwIBAgIUYRcj0Gkd6TzODIlvdIAy09E+UtswCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAhMQswCQYDVQQGEwJERTESMBAGA1UEAwwJVHdvIFR5cGVzMFkwEwYHKoZIzj0CAQYIKoZI\
+zj0DAQcDQgAEf83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEXH8UTNG72bfocs3+257rn0s2ldbqkLJK2K\
+RiMohYjlraNkMGIwGAYDVR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBkAwNgYIKwYBBQUHAQME\
+KjAoMAgGBgQAjkYBATAcBgYEAI5GAQYwEgYHBACORgEGAQYHBACORgEGAjAKBggqhkjOPQQDAgNIADBFAiBvwqSQ\
+bqumRFhvUBRP/FkcCMMqzYzCFmVJjW7IQcNXDwIhANeQ05Gd0GrVmH4Yvhw3rVXcB2OURxp91aIzle6R6J1w\
+";
+
+/// subject=C=DE,CN=Two Roles
+const TWO_ROLES: &str = "\
+MIIBvTCCAWOgAwIBAgIUHW/NaofrEi/2mhsGX8SZ3dgcjwwwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAhMQswCQYDVQQGEwJERTESMBAGA1UEAwwJVHdvIFJvbGVzMFkwEwYHKoZIzj0CAQYIKoZI\
+zj0DAQcDQgAEf83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEXH8UTNG72bfocs3+257rn0s2ldbqkLJK2K\
+RiMohYjlraNaMFgwGAYDVR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBkAwLAYIKwYBBQUHAQME\
+IDAeMBwGBgQAjkYBBjASBgcEAIvsTgEBBgcEAIvsTgECMAoGCCqGSM49BAMCA0gAMEUCIEk3HN5ILZd0rlrVg9Bu\
+ckj1Z2fqOqRLV0xNp/3MyKNOAiEAotegv8iOQ6Uizat4vS3oI6ITT9+Bl4mzHySeSopmxo8=\
+";
+
+/// subject=C=FR,CN=Two Bodies
+const TWO_BODIES: &str = "\
+MIICETCCAbagAwIBAgIUQyaHqnzpgsoh75C6RxBpTtqNGXwwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAiMQswCQYDVQQGEwJGUjETMBEGA1UEAwwKVHdvIEJvZGllczBZMBMGByqGSM49AgEGCCqG\
+SM49AwEHA0IABH/Nzidw9sRdQYPL7m/bS3tYBzM1e+nvE7rPbjx70VRFx/FEzRu9m36HLN/tue659LNpXW6pCySt\
+ikYjKIWI5a2jgaswgagwGAYDVR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBkAwfAYIKwYBBQUH\
+AQMEcDBuMAgGBgQAjkYBATAwBgcEAIvsTgEDMCUTAkZSDAtPVT1SZWdpc3RlcgwSaHR0cHM6Ly9sYXcudGVzdC8x\
+MDAGBwQAi+xOAQMwJRMCRlIMC09VPVJlZ2lzdGVyDBJodHRwczovL2xhdy50ZXN0LzEwCgYIKoZIzj0EAwIDSQAw\
+RgIhAORboKDf9PBOSSWmiRtx/aGkhNOrluhxdG0PQA7pjyY8AiEAige+u357QTFZpxH27N6MLkL1ZUVy5dT5sDs2\
+O00G9ig=\
+";
+
+/// subject=C=FR,CN=Long Law
+const LONG_LAW: &str = "\
+MIICbjCCAhWgAwIBAgIUG//jJL5B6Tc6moTjGZ9Ux4OU3icwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAgMQswCQYDVQQGEwJGUjERMA8GA1UEAwwITG9uZyBMYXcwWTATBgcqhkjOPQIBBggqhkjO\
+PQMBBwNCAAR/zc4ncPbEXUGDy+5v20t7WAczNXvp7xO6z248e9FURcfxRM0bvZt+hyzf7bnuufSzaV1uqQskrYpG\
+IyiFiOWto4IBCzCCAQcwGAYDVR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBkAwgdoGCCsGAQUF\
+BwEDBIHNMIHKMAgGBgQAjkYBATCBvQYHBACL7E4BAzCBsRMCRVUMC09VPVJlZ2lzdGVyDIGdaHR0cHM6Ly9sYXcu\
+dGVzdC9hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh\
+YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh\
+YWFhYWFhYWFhYWFhYTAKBggqhkjOPQQDAgNHADBEAiBEB3pFoRTjkPvwDUpEKImFZHxEBw639wIlYzpwYjBClgIg\
+CWqUOmw6QJDIjal5+9hJh/vm8XH0jRDLH3I68ODaBGo=\
+";
+
 /// The private key of appendix A.3 of RFC 7515.
 const D: [u8; 32] = [
     142, 155, 16, 158, 113, 144, 152, 191, 152, 4, 135, 223, 31, 93, 119, 233, 203, 41, 96, 110,
     190, 210, 38, 59, 95, 87, 194, 19, 223, 132, 244, 178,
 ];
+
+const TYPE: Option<&str> = Some("QcType");
+const COMPLIANCE: Option<&str> = Some("QcCompliance");
+const BODIES: Option<&str> = Some("QcPSB");
+const LAW: Option<&str> = Some("QcCClegislation");
 
 struct Host;
 
@@ -326,6 +494,61 @@ fn the_key_usage_decides_which_kinds_a_key_signs() {
             assert_eq!(is_permitted, permitted.contains(&kind), "{name}: {kind:?}");
         }
     }
+}
+
+#[test]
+fn the_statements_of_a_certificate_decide_which_kinds_its_subject_signs() {
+    // The statement that refuses PID, a qualified attestation and a public-sector one.
+    for (name, text, refused) in [
+        (
+            "a provider of PID",
+            PID_PROVIDER,
+            [None, COMPLIANCE, COMPLIANCE],
+        ),
+        (
+            "a provider of wallets",
+            WALLET,
+            [TYPE, COMPLIANCE, COMPLIANCE],
+        ),
+        ("a qualified seal", QUALIFIED, [TYPE, None, BODIES]),
+        ("a qualified website", WEBSITE, [TYPE, TYPE, TYPE]),
+        ("another law", ELSEWHERE, [TYPE, LAW, LAW]),
+        ("a public body", BODY, [TYPE, None, None]),
+        ("a body with no law", LAWLESS, [TYPE, None, BODIES]),
+        (
+            "a body, not qualified",
+            UNQUALIFIED_BODY,
+            [TYPE, COMPLIANCE, COMPLIANCE],
+        ),
+        ("a qualified signature", SIGNATURE, [TYPE, None, BODIES]),
+        ("an empty type", NO_TYPE, [TYPE, TYPE, TYPE]),
+        ("two qualified types", TWO_TYPES, [TYPE, TYPE, TYPE]),
+        ("PID and wallets", TWO_ROLES, [TYPE, COMPLIANCE, COMPLIANCE]),
+        ("two sources", TWO_BODIES, [TYPE, None, BODIES]),
+        ("a long law of the Union", LONG_LAW, [TYPE, None, None]),
+        ("no statement", SEAL, [TYPE, COMPLIANCE, COMPLIANCE]),
+    ] {
+        let der = der(text);
+        let certificate = IssuerCertificate::read(&header(text), &der).unwrap();
+        let kinds = [Kind::Pid, Kind::Qualified, Kind::PublicSector];
+        for (kind, refused) in kinds.into_iter().zip(refused) {
+            let expected = refused.map_or(Ok(()), |one| Err(IssuerCertificateError::Role(one)));
+            assert_eq!(certificate.check_role(kind), expected, "{name}: {kind:?}");
+        }
+        assert_eq!(certificate.check_role(Kind::NonQualified), Ok(()));
+    }
+}
+
+#[test]
+fn a_certificate_states_the_source_and_the_law_of_a_public_body() {
+    let der = der(BODY);
+    let certificate = IssuerCertificate::read(&header(BODY), &der).unwrap();
+    let expected = PublicBody {
+        country: "FR",
+        source: "OU=Régistre",
+        law: "https://law.test/1",
+    };
+    assert_eq!(certificate.public_body(), Some(expected));
 }
 
 #[test]
