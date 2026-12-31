@@ -445,6 +445,22 @@ fn a_draft_turns_the_old_form_into_the_current_one() {
         let claimed = identity.claimed_handle().map(Handle::as_str);
         assert_eq!(claimed, Some("tom.cat.com"));
         assert_eq!(identity.host(), Some(&endpoint("old.cat.com")));
+
+        // The old form has no list of services, and new services still replace its host.
+        let mut moved = Draft::after(&before).expect("a draft");
+        let services = r#"{"services":{"atproto_pds":
+            {"type":"AtprotoPersonalDataServer","endpoint":"https://new.cat.com"}}}"#;
+        let services = Object::from_json(services, Limits::DEFAULT);
+        moved
+            .replace(&services.expect("an object"))
+            .expect("services");
+        let message = moved.message().expect("a message");
+        let has = |text: &str| {
+            message
+                .windows(text.len())
+                .any(|part| part == text.as_bytes())
+        };
+        assert!(has("https://new.cat.com") && !has("old.cat.com"));
     }
 }
 

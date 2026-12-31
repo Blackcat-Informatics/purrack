@@ -22,7 +22,7 @@ mod store;
 use std::fmt::Write as _;
 
 use purrack_atproto::{Cid, Codec, Data, Did, Limits as DataLimits, Object};
-use purrack_identity::{Identity, Network, PublicKey};
+use purrack_identity::{Identity, Network, PublicKey, Purpose, SecretKey, SignError};
 use purrack_repo::car::{CarError, Limits, Reader, Writer};
 use purrack_repo::{
     BlockMap, Blocks, Change, Commit, CommitError, Draft, Proof, Repository, RepositoryError,
@@ -228,6 +228,15 @@ fn a_commit_holds_only_for_its_account_and_present_key() {
         Err(CommitError::NoSigningKey)
     );
 
+    // The host signs only with a key that serves commits.
+    let sign = |purpose| {
+        let key = Held(first.signature, purpose);
+        commit.content().clone().sign_with(&key)
+    };
+    assert_eq!(sign(Purpose::Commit).as_ref(), Ok(&commit));
+    let refused = SignError::Purpose(Purpose::Commit);
+    assert_eq!(sign(Purpose::PlcOperation), Err(CommitError::Sign(refused)));
+
     // The other half of s, which any holder of a signature can compute, is
     // refused even if the caller accepts it.
     let mut signature = first.signature;
@@ -237,6 +246,21 @@ fn a_commit_holds_only_for_its_account_and_present_key() {
         upper.verify(&first.identity, &|_, _, _| true),
         Err(CommitError::Signature)
     );
+}
+
+/// A key of the host that gives this signature, for one purpose.
+struct Held([u8; 64], Purpose);
+
+impl SecretKey for Held {
+    fn public_key(&self) -> PublicKey {
+        let key = "zDnaembgSGUhZULN2Caob4HLJPaxBh92N7rtH21TErzqf8HQo";
+        key.parse().expect("a key")
+    }
+
+    fn sign(&self, purpose: Purpose, _: &[u8]) -> Result<[u8; 64], SignError> {
+        let served = purpose == self.1;
+        served.then_some(self.0).ok_or(SignError::Purpose(purpose))
+    }
 }
 
 #[test]

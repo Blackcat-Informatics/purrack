@@ -5,6 +5,15 @@
 
 ## Unreleased
 
+- Add `purrack-sdjwt`: SD-JWT credentials by RFC 9901 in the compact form. An
+  issuer hides claims at any depth, a holder presents the ones it chooses with a
+  proof of its key, and a verifier checks both. The host signs and checks the
+  signatures. A holder and a verifier check a credential against the metadata of
+  its type, by draft 28 of SD-JWT VC.
+- Add `purrack-attestation`: person identification data of the EUDI Wallet as
+  SD-JWT credentials, by Implementing Regulation (EU) 2024/2977 and PID Rulebook
+  1.7, and the kinds of attestations by ETSI TS 119 472-1. A check of its own
+  covers the rules that the errata of the Commission withdraw.
 - Add `purrack-solid`: a Solid client that reads a WebID profile, its storage,
   containers, type indexes, the field `WAC-Allow` and the access control document
   that a resource's `acl` link names, and the walk to the WAC document that
@@ -14,7 +23,12 @@
   authenticates its requests to the origins that the caller names.
 - Add `purrack-testkit`: an implementation of PurRDF's HTTP exchange that answers
   from a file and reports each request that the file lacks.
-- Add `purrack-exchange`: the clock and entropy interfaces of a host, and the
+- Add `purrack-resolve`: the lookup of AT Protocol handles over DNS and HTTPS and
+  of the documents of `did:plc` and `did:web`, through the host. It checks each
+  redirect against the network and keeps "no answer" apart from "no account". It
+  reads operation logs, sends new operations to the directory, applies identity
+  events and answers eight methods of `com.atproto.identity`.
+- Add `purrack-exchange`: the clock, entropy and TXT interfaces of a host, and the
   header fields `Link`, `WWW-Authenticate`, `ETag`, `Allow`, `Accept-Patch`,
   `Accept-Post` and `Accept-Put`.
 - Add `purrack-notify`: the descriptions, subscriptions, channels and messages of
@@ -35,7 +49,8 @@
 - Add `purrack-identity`: DID documents of the AT Protocol, public keys by role,
   the confirmation of handles, account status, the check of the host that may
   write, and `did:plc`: the replay of operation logs and new operations.
-  A generated fixture holds the life of one synthetic account.
+  A generated fixture holds the life of one synthetic account. The host signs with
+  keys that serve one purpose, and a server gives the records of its own accounts.
 - Add `purrack-atproto`: the AT Protocol data model in DRISL-CBOR and JSON,
   its identifiers, and the validation of records under pinned Lexicons.
 - Offer code under MIT, Apache-2.0 or MulanPSL-2.0 and documentation under

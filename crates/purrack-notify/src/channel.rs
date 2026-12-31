@@ -50,7 +50,8 @@ pub struct Features {
 
 /// A notification channel.
 ///
-/// Its `Debug` text leaves out `receive_from`, which can give access to the channel by itself.
+/// Its `Debug` text leaves out `id` and `receive_from`. On Community Solid Server both hold the
+/// secret part of the channel's address.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Channel {
     /// The identifier of the channel.
@@ -72,7 +73,7 @@ pub struct Channel {
 impl core::fmt::Debug for Channel {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Channel")
-            .field("id", &self.id)
+            .field("id", &"<redacted>")
             .field("channel_type", &self.channel_type)
             .field("topics", &self.topics)
             .field(
