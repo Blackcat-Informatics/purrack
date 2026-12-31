@@ -33,6 +33,8 @@ place in the tree. If nothing changed, the archive gets no export.
 - In the same way, nothing counts as gone because a resource does not link to it, if the field
   `Link` of that resource is malformed or names a target outside the root. A target that the
   server answers with 404 is gone in each case.
+- A resource is kept if something that names it may still hold it, and gone otherwise. So two
+  resources that name each other, with nothing else that names them, are gone with their folder.
 - If a resource is kept for one of these reasons, and the resource that it belonged to is gone, the
   archive says so by a new observation without that place.
 - `complete` is false if a resource could not be read, if a listing can leave something out, or if
@@ -57,8 +59,12 @@ The checks are those of `purrdf-gts`. The crate checks no signature of an archiv
 `restore` writes the latest state below a container of a pod and gives one outcome for each
 resource. A write creates, with `If-None-Match: *`, so what the server has already stays as it is.
 
-- Containers are written first, and access control documents last, the one of the root after all
-  others. Until its document is written, a resource has the rules that it inherits on the server,
+- Containers are written first, then the resources, then the descriptions, and access control
+  documents last, the one of the root after all others. A description or an access control
+  document waits until the resource that it describes has been written in this restore or has
+  been refused. Descriptions that describe each other never see their subject, so each is
+  reported with the outcome of a missing resource.
+ Until its document is written, a resource has the rules that it inherits on the server,
   and it keeps them if the document is not written. Restore a private pod below a container whose
   own rules are private.
 - With `Existing::Leave`, a resource gets an access control document or a description only if this
