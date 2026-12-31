@@ -69,6 +69,17 @@ fn own_and_member_controls_give_the_effective_policies() -> Outcome {
     assert_eq!(granted(&on_shelf), [READ, WRITE]);
     let on_book = resolve(on(BOOK, &book), &[on(SHELF, &shelf)], &anyone);
     assert_eq!(granted(&on_book), [LEND]);
+    // They also apply to the members of a member.
+    let box_url = "https://pod.example/shelf/box/";
+    let inner = document("<#acr> acp:resource <box/> .")?;
+    let page = document("<#acr> acp:resource <box/page> .")?;
+    let above = [on(box_url, &inner), on(SHELF, &shelf)];
+    let on_page = resolve(
+        on("https://pod.example/shelf/box/page", &page),
+        &above,
+        &anyone,
+    );
+    assert_eq!(granted(&on_page), [LEND]);
     assert_eq!(on_book.unresolved, []);
     // The document controls the resource that it names, and no other.
     assert_eq!(
@@ -100,7 +111,7 @@ fn a_policy_combines_its_matchers() -> Outcome {
     let acr = document(
         "[] acp:resource <book> ; acp:accessControl [ acp:apply <#a> ] .
          <#a> acp:allow acl:Read ; acp:allOf [ acp:vc ex:p ], [ acp:vc ex:q ] ;
-           acp:anyOf [ acp:vc ex:r ], [ acp:vc ex:s ] ; acp:noneOf [ acp:vc ex:out ] .",
+           acp:anyOf [ acp:vc ex:r ], [ acp:vc ex:s ] ; acp:noneOf [ acp:vc ex:out ], [ acp:vc ex:late ] .",
     )?;
     let out = "https://vocabulary.example/out";
     let case = |credentials: &[&str]| {
@@ -112,7 +123,9 @@ fn a_policy_combines_its_matchers() -> Outcome {
     assert!(case(&[P, Q, S]));
     assert!(!case(&[P, R]));
     assert!(!case(&[P, Q]));
+    assert!(!case(&[Q, R]));
     assert!(!case(&[P, Q, R, out]));
+    assert!(!case(&[P, Q, R, "https://vocabulary.example/late"]));
 
     // Without an all-of or any-of matcher, a policy is never satisfied.
     let open = document(
