@@ -74,6 +74,15 @@ fn writes(fetch: impl Fetch) {
     let read = client.get(NOTE).expect("the note");
     let text = String::from_utf8_lossy(read.body());
     assert!(text.contains("\"done\"") && !text.contains("\"open\""));
+    // The note is no longer open, so the condition of this patch does not hold.
+    let open = || status(Term::Literal("\"open\"".to_owned()));
+    let late = Patch {
+        conditions: vec![open()],
+        deletes: vec![open()],
+        ..Patch::default()
+    };
+    let late = send(patch_request(NOTE, None, &late, formats));
+    assert_eq!(late, (Outcome::Conflict, 409));
 
     assert_eq!(send(delete(NOTES, None)), (Outcome::Conflict, 409));
     let deleted = send(delete(NOTE, Some(&tag(NOTE))));

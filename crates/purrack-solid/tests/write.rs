@@ -75,7 +75,10 @@ fn the_recorded_writes_give_the_outcome_that_the_server_states() {
     let again = client.write(&new).expect("an answer");
     assert_eq!(again.outcome, Outcome::PreconditionFailed);
 
-    let change = |etag| replace(NOTE, etag, TURTLE, Vec::new()).expect("a request");
+    let change = |etag| {
+        let body = b"<> <https://terms.test/status> \"open\" .".to_vec();
+        replace(NOTE, etag, TURTLE, body).expect("a request")
+    };
     let stale = client.write(&change("\"v0\"")).expect("an answer");
     assert_eq!(stale.outcome, Outcome::PreconditionFailed);
     let fresh = client.write(&change(etag)).expect("an answer");
@@ -84,9 +87,6 @@ fn the_recorded_writes_give_the_outcome_that_the_server_states() {
     let change = patch_request(NOTE, None, &patch(), "text/n3").expect("a request");
     let changed = client.write(&change).expect("an answer");
     assert_eq!(changed.outcome, Outcome::Written);
-    // The condition of the patch does not hold a second time.
-    let unmatched = client.write(&change).expect("an answer");
-    assert_eq!(unmatched.outcome, Outcome::Unprocessable);
 
     let container = create_container("https://pod.test/notes/old/").expect("a request");
     let container = client.write(&container).expect("an answer");
