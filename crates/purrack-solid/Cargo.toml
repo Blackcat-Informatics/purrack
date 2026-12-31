@@ -3,7 +3,7 @@
 
 [package]
 name = "purrack-solid"
-description = "A Solid client that reads pods through an HTTP exchange of the host"
+description = "A Solid client that reads and writes pods through an HTTP exchange of the host"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,7 @@ purrack-acl = { path = "../purrack-acl" }
 purrack-exchange = { path = "../purrack-exchange" }
 purrack-notify = { path = "../purrack-notify" }
 purrack-oidc = { path = "../purrack-oidc" }
+purrack-write = { path = "../purrack-write" }
 purrdf-iri.workspace = true
 purrdf-lex.workspace = true
 purrdf-rdf.workspace = true
@@ -24,6 +25,7 @@ purrdf-xsd.workspace = true
 
 [dev-dependencies]
 purrack-testkit = { path = "../purrack-testkit" }
+thin-rust-base64.workspace = true
 
 [lints]
 workspace = true

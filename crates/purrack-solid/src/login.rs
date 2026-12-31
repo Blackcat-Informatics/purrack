@@ -259,10 +259,6 @@ impl<F: Fetch, K: ProofKey, H: Clock + Entropy> Session<F, K, H> {
     fn authenticated(&self, origin: &str, request: Fetching<'_>) -> Result<Fetched, FetchError> {
         let nonces = || self.nonces.lock().unwrap_or_else(PoisonError::into_inner);
         let now = || self.host.now().map_err(FetchError::Unavailable);
-        let method = match request.verb {
-            Verb::Get => "GET",
-            Verb::Post => "POST",
-        };
         let authorization = format!("DPoP {}", self.access);
         let started = now()?;
         let mut timeout = request.timeout;
@@ -270,7 +266,7 @@ impl<F: Fetch, K: ProofKey, H: Clock + Entropy> Session<F, K, H> {
         loop {
             let nonce = nonces().get(origin).cloned();
             let target = Target {
-                method,
+                method: request.verb.as_str(),
                 url: request.url,
                 access_token: Some(&self.access),
                 nonce: nonce.as_deref(),

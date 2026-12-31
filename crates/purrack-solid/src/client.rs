@@ -57,8 +57,9 @@ fn is_turtle(media_type: &str) -> bool {
 /// needs more ends in [`ReadError::WalkLimit`].
 pub const MAX_WALK_REQUESTS: usize = 32;
 
-/// Reads pods through the HTTP client of the host. Each read is a `GET`, and the only
-/// other request is a `POST` of a subscription, of a delivery to an inbox or for a token.
+/// Reads and writes pods through the HTTP client of the host. Each read is a `GET`. A write is
+/// a request of [`purrack_write`] that the caller gives to [`Client::write`]. The other requests
+/// are a `POST` of a subscription, of a delivery to an inbox or for a token.
 ///
 /// Each request has a time limit and a body limit, which the host enforces as [`Fetch`]
 /// states. Where the body is needed, a success over its limit is a [`ReadError::Exchange`]
@@ -66,7 +67,7 @@ pub const MAX_WALK_REQUESTS: usize = 32;
 /// a success is taken with its header fields, and its body is not read. That holds for each
 /// request of [`Client::storage_of`], and for the request for the resource itself in
 /// [`Client::access_control`], [`Client::wac_effective`] and
-/// [`Client::notification_descriptions`]. An answer over the limit that is not a success is
+/// [`Client::notification_descriptions`], and for [`Client::write`]. An answer over the limit that is not a success is
 /// read by its status and header fields, and its body is then empty. A call that can send
 /// several requests also has one deadline for all of them, see [`Client::with_deadline`].
 ///
@@ -421,6 +422,15 @@ impl<F: Fetch, C: Clock> Client<F, C> {
             timeout: self.timeout,
             max_body,
             head_only: false,
+        }
+    }
+
+    /// The limits of the only request of a call that needs no body of its answer.
+    pub(crate) const fn one_head(&self) -> Limits {
+        Limits {
+            timeout: self.timeout,
+            max_body: MAX_SMALL_BODY,
+            head_only: true,
         }
     }
 

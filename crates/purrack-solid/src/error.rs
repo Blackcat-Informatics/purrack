@@ -11,7 +11,7 @@ use purrdf_rdf::RdfDiagnostic;
 use crate::client::without_userinfo;
 use crate::resource::Resource;
 
-/// Why a resource could not be read, subscribed to, or delivered to.
+/// Why a resource could not be read, written, subscribed to, or delivered to.
 ///
 /// The text of an error hides what can be the password in a URL that is refused, in a link
 /// target and in a location, and it leaves out the query of a location. It repeats the
@@ -49,6 +49,15 @@ pub enum ReadError {
     /// `Location` of a redirect and the `WWW-Authenticate` of a refusal. Its body is empty if
     /// it was over the limit of the request.
     Status(Box<Resource>),
+    /// Another URL than the target answered a write, so the host followed a redirect, which
+    /// [`Fetch`](purrack_exchange::Fetch) does not allow. The answer does not say if the write
+    /// was made.
+    Redirected {
+        /// The target of the write.
+        url: String,
+        /// The URL that answered, without its query, which can hold a token.
+        answered: String,
+    },
     /// A line of the field `Link` is malformed, so the link that a caller needs may be
     /// the one that is missing. The error names the URL that answered.
     LinkField {
@@ -167,6 +176,9 @@ impl fmt::Display for ReadError {
                     }
                     None => Ok(()),
                 }
+            }
+            Self::Redirected { url, answered } => {
+                write!(f, "the write to <{url}> was answered by <{answered}>")
             }
             Self::LinkField { url, error } => {
                 write!(f, "<{url}> has a malformed field Link: {error}")

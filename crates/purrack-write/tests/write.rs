@@ -3,12 +3,13 @@
 
 //! Requests to a pod, built from synthetic inputs and checked before any is sent.
 
+use purrack_exchange::Verb;
 use purrack_write::loss::{
     SOLID_PATCH, SOURCE, TRIPLE_TERM_REFUSED, refusal_ledger, solid_profile,
 };
 use purrack_write::{
-    Format, GraphFormat, Method, Outcome, Patch, PatchError, Precondition, RequestError, Section,
-    Term, Triple, check_graph, choose_graph_format, choose_patch_format, create, create_container,
+    Format, GraphFormat, Outcome, Patch, PatchError, Precondition, RequestError, Section, Term,
+    Triple, check_graph, choose_graph_format, choose_patch_format, create, create_container,
     create_in_container, delete, patch_request, post_graph, put_graph, replace,
 };
 use purrdf_core::loss::{LossProfile, check_ledger_sound_in};
@@ -51,12 +52,8 @@ fn valid() -> Patch {
 #[test]
 fn a_create_is_guarded_and_status_412_is_a_precondition_failure() {
     let request = create(TARGET, "text/turtle", b"<a> <b> <c>.".to_vec()).expect("a request");
-    assert_eq!(request.method, Method::Put);
-    assert!(
-        request
-            .headers
-            .contains(&("if-none-match".to_owned(), "*".to_owned()))
-    );
+    assert_eq!(request.method, Verb::Put);
+    assert!(request.headers.contains(&("if-none-match", "*".to_owned())));
     assert_eq!(Outcome::from_status(412), Outcome::PreconditionFailed);
 }
 
@@ -81,11 +78,7 @@ fn an_update_with_a_weak_or_unquoted_tag_is_refused_before_it_is_built() {
         );
     }
     let strong = replace(TARGET, "\"v1\"", "text/turtle", Vec::new()).expect("a request");
-    assert!(
-        strong
-            .headers
-            .contains(&("if-match".to_owned(), "\"v1\"".to_owned()))
-    );
+    assert!(strong.headers.contains(&("if-match", "\"v1\"".to_owned())));
 }
 
 #[test]
@@ -118,10 +111,10 @@ fn two_invalid_patches_are_refused_and_the_valid_neighbour_is_built() {
     );
 
     let sent = patch_request(TARGET, Some("\"v1\""), &valid(), "text/n3").expect("the valid patch");
-    assert_eq!(sent.method, Method::Patch);
+    assert_eq!(sent.method, Verb::Patch);
     assert!(
         sent.headers
-            .contains(&("content-type".to_owned(), "text/n3".to_owned()))
+            .contains(&("content-type", "text/n3".to_owned()))
     );
     assert!(
         sent.body
@@ -167,20 +160,36 @@ fn a_graph_with_a_triple_term_is_refused_and_the_same_graph_without_it_is_accept
 
 #[test]
 fn a_container_is_created_only_at_a_path_that_ends_in_a_slash() {
-    let refused = create_container("https://pod.test/cat/notes");
-    assert!(matches!(refused, Err(RequestError::ContainerPath { .. })));
+    for target in [
+        "https://pod.test/cat/notes",
+        "https://pod.test/cat/notes#/",
+        "https://pod.test/cat/notes?v=/",
+    ] {
+        let encode = |_: GraphFormat, _: &[Triple]| Ok(Vec::new());
+        for refused in [
+            create_container(target),
+            create_in_container(target, "text/turtle", Vec::new()),
+            post_graph(target, GraphFormat::Turtle, &[], encode),
+        ] {
+            assert!(
+                matches!(refused, Err(RequestError::ContainerPath { .. })),
+                "{target}"
+            );
+        }
+    }
+    assert!(create_container("https://pod.test/cat/notes/?v=1").is_ok());
     let container = create_container("https://pod.test/cat/notes/").expect("a container");
     assert_eq!(container.body, None);
     assert!(
         container
             .headers
-            .contains(&("if-none-match".to_owned(), "*".to_owned()))
+            .contains(&("if-none-match", "*".to_owned()))
     );
     assert!(
         container
             .headers
             .iter()
-            .all(|(name, _)| name != "content-type"),
+            .all(|(name, _)| *name != "content-type"),
         "a bodyless container creation carries no Content-Type"
     );
 }
@@ -188,13 +197,13 @@ fn a_container_is_created_only_at_a_path_that_ends_in_a_slash() {
 #[test]
 fn a_delete_has_no_body_and_statuses_409_and_422_are_typed() {
     let deleted = delete(TARGET, None).expect("a request");
-    assert_eq!(deleted.method, Method::Delete);
+    assert_eq!(deleted.method, Verb::Delete);
     assert_eq!(deleted.body, None);
     assert!(
         deleted
             .headers
             .iter()
-            .all(|(name, _)| name != "content-type"),
+            .all(|(name, _)| *name != "content-type"),
         "a bodyless delete carries no Content-Type"
     );
     assert_eq!(Outcome::from_status(409), Outcome::Conflict);
@@ -363,7 +372,7 @@ fn a_resource_is_created_by_post_in_a_container_and_the_recorded_exchange_is_the
     assert_eq!(sent.target, container);
     assert_eq!(
         sent.headers,
-        vec![("content-type".to_owned(), "text/turtle".to_owned())]
+        vec![("content-type", "text/turtle".to_owned())]
     );
     assert_eq!(sent.body, Some(body));
     assert_eq!(Outcome::from_status(201), Outcome::Written);
@@ -379,7 +388,7 @@ fn the_patch_format_comes_from_accept_patch_and_a_refused_patch_carries_its_loss
         .expect("the server accepts N3 Patch");
     assert_eq!(
         sent.headers.first(),
-        Some(&("content-type".to_owned(), "text/n3".to_owned()))
+        Some(&("content-type", "text/n3".to_owned()))
     );
     assert!(matches!(
         patch_request(TARGET, None, &valid(), "text/turtle"),
@@ -463,11 +472,11 @@ fn an_accepted_graph_is_built_as_recorded_and_its_response_is_mapped() {
     assert_eq!(
         exchange.sent,
         vec![purrack_write::WriteRequest {
-            method: Method::Put,
+            method: Verb::Put,
             target: TARGET.to_owned(),
             headers: vec![
-                ("content-type".to_owned(), "text/turtle".to_owned()),
-                ("if-none-match".to_owned(), "*".to_owned()),
+                ("content-type", "text/turtle".to_owned()),
+                ("if-none-match", "*".to_owned()),
             ],
             body: Some(body),
         }]
@@ -542,7 +551,7 @@ fn the_graph_format_comes_from_accept_put_and_accept_post() {
     assert_eq!(posted.method.as_str(), "POST");
     assert_eq!(
         posted.headers.first(),
-        Some(&("content-type".to_owned(), "application/ld+json".to_owned()))
+        Some(&("content-type", "application/ld+json".to_owned()))
     );
 }
 
@@ -558,7 +567,7 @@ fn a_zero_byte_representation_still_carries_its_media_type() {
     .expect("an empty graph");
     assert_eq!(
         created.headers.first(),
-        Some(&("content-type".to_owned(), "text/turtle".to_owned()))
+        Some(&("content-type", "text/turtle".to_owned()))
     );
     assert_eq!(created.body, Some(Vec::new()));
 }
@@ -812,7 +821,7 @@ fn a_media_type_can_have_valid_parameters() {
         "text/plain; charset=\"utf-8\"; note=\"a;\\\"b\"",
     ] {
         let request = create(TARGET, value, Vec::new()).expect(value);
-        let sent = ("content-type".to_owned(), value.to_owned());
+        let sent = ("content-type", value.to_owned());
         assert!(request.headers.contains(&sent));
     }
     for value in [

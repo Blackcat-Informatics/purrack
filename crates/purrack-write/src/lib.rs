@@ -9,7 +9,7 @@ mod request;
 
 pub use patch::{Patch, PatchError, Section, Term, Triple, check_graph};
 pub use request::{
-    Format, GraphFormat, Method, Outcome, Precondition, RequestError, WriteRequest,
-    choose_graph_format, choose_patch_format, create, create_container, create_in_container,
-    delete, patch_request, post_graph, put_graph, replace,
+    Format, GraphFormat, Outcome, Precondition, RequestError, WriteRequest, choose_graph_format,
+    choose_patch_format, create, create_container, create_in_container, delete, patch_request,
+    post_graph, put_graph, replace,
 };
