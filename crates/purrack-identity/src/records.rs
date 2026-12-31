@@ -28,9 +28,17 @@ pub fn serve_handle(
     network: Network,
     account: impl FnOnce(&Handle) -> Option<Did>,
 ) -> Option<String> {
-    let handle = Handle::new(hostname(host)).ok()?.normalized();
-    let did = network.admits(&handle).then(|| account(&handle))??;
-    Some(did.to_string())
+    account_of(hostname(host), network, account).map(|did| did.to_string())
+}
+
+/// The account that the server lets use the handle `name`, if `network` admits it.
+pub(crate) fn account_of(
+    name: &str,
+    network: Network,
+    account: impl FnOnce(&Handle) -> Option<Did>,
+) -> Option<Did> {
+    let handle = Handle::new(name).ok()?.normalized();
+    network.admits(&handle).then(|| account(&handle))?
 }
 
 /// The body of `/.well-known/did.json`, of the type `application/did+ld+json`, for a request

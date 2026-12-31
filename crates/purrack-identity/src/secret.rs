@@ -15,6 +15,11 @@ pub enum Purpose {
     Commit,
     /// An operation of a `did:plc`. It can give the account to someone else.
     PlcOperation,
+    /// The agreement on shared secrets in Spaces, with the private part of a
+    /// [`KemKey`](crate::KemKey). A key with this purpose signs nothing, so
+    /// [`SecretKey::sign`] refuses it. The crate does no key agreement or
+    /// decapsulation: the host does both.
+    SpacesKem,
 }
 
 /// A private key that the host holds for some purposes. A host whose key is in a secure device
@@ -28,7 +33,8 @@ pub trait SecretKey {
     /// in the lower half of its range.
     ///
     /// # Errors
-    /// [`SignError`] if the key does not serve `purpose`, or if the host cannot sign now.
+    /// [`SignError`] if the key does not serve `purpose`, if it is a key for
+    /// [`Purpose::SpacesKem`], or if the host cannot sign now.
     fn sign(&self, purpose: Purpose, message: &[u8]) -> Result<[u8; 64], SignError>;
 }
 
@@ -46,6 +52,7 @@ impl fmt::Display for SignError {
         f.write_str(match self {
             Self::Purpose(Purpose::Commit) => "the key does not sign commits",
             Self::Purpose(Purpose::PlcOperation) => "the key does not sign operations of a DID",
+            Self::Purpose(Purpose::SpacesKem) => "a key for Spaces secrets does not sign",
             Self::Unavailable => "the host cannot use the key",
         })
     }

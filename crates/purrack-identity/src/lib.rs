@@ -5,6 +5,7 @@
 
 mod account;
 mod base58;
+mod discovery;
 mod document;
 mod ecdsa;
 mod handle;
@@ -15,6 +16,7 @@ mod records;
 mod secret;
 
 pub use account::{Account, AccountStatus, Reason, WriteRefusal};
+pub use discovery::{DiscoveryRequest, DiscoveryResponse, HttpMethod, serve_discovery, serve_txt};
 pub use document::{DocumentError, Identity, MAX_DOCUMENT_BYTES};
 pub use ecdsa::{InvalidScalar, MemoryKey, verify_signature};
 pub use handle::{Answer, Confirmation, Discovery, INVALID_HANDLE, Lookup};
