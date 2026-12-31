@@ -465,23 +465,25 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
             let is_held = self.may_hold(&container, kept);
             let container = is_held.then_some(container);
             let auxiliary = before.auxiliary.clone();
-            let auxiliary = auxiliary.filter(|_| self.may_link(before, kept));
             if let Some(found) = self.found.get(resource) {
                 let mut now = found.clone();
                 if now.parent.is_none() && resource != self.root && members.contains(resource) {
                     now.parent = container;
                 }
                 if now.auxiliary.is_none() && now.kind != Kind::Container {
-                    now.auxiliary = auxiliary;
+                    now.auxiliary = auxiliary.filter(|_| self.may_link(before, kept));
                 }
                 if !now.says_the_same(found) {
                     placed.push(now);
                 }
             } else if let Some(states_container) = kept.get(resource) {
                 let is_stated = *states_container || members.contains(resource);
+                // The role stays while the subject is there: an access control document must not
+                // become an ordinary member.
+                let is_there = |by: &str| self.found.contains_key(by) || kept.contains_key(by);
                 let now = Observation {
                     parent: container.filter(|_| is_stated),
-                    auxiliary,
+                    auxiliary: auxiliary.filter(|auxiliary| is_there(&auxiliary.subject)),
                     ..before.clone()
                 };
                 if !now.says_the_same(before) {
@@ -701,6 +703,27 @@ mod tests {
             // The same answers again change nothing.
             assert!(!again(&server, &mut bytes, "urn:x:third").appended);
         }
+    }
+
+    #[test]
+    fn a_document_that_is_kept_for_its_container_alone_stays_the_document_of_its_subject() {
+        let (root, folder) = (container(ROOT, &[FOLDER]), container(FOLDER, &[]));
+        let place = Auxiliary {
+            subject: FOLDER.to_owned(),
+            relation: "acl".to_owned(),
+        };
+        let document = Observation {
+            auxiliary: Some(place.clone()),
+            ..file(MEMBER)
+        };
+        let mut bytes = archive(&[&root, &folder, &document]);
+        // The folder names no document now, and its listing has a member that is not its own.
+        let server = Listing(BTreeMap::from([(ROOT, vec![FOLDER]), (FOLDER, vec![NOTE])]));
+        assert!(!again(&server, &mut bytes, "urn:x:second").complete);
+        let archive = Archive::read(&bytes).expect("an archive");
+        let document = archive.observation(MEMBER).expect("the document");
+        assert_eq!(document.kind, Kind::NonRdf);
+        assert_eq!(document.auxiliary.as_ref(), Some(&place));
     }
 
     #[test]

@@ -53,9 +53,9 @@ In each other case the resource is gone. It is also gone if a link names it and 
 404. Resources that name each other, with nothing else that may name them, are gone together.
 
 A resource that is kept gets a new observation if its place changed. The new one states the subject
-only if the subject may still name the resource. It states the container if the container may still
+unless the subject is gone, so an access control document stays one. It states the container if the container may still
 hold the resource and an earlier observation had it as a member, or if nothing else leads to it.
-A resource that was read through a link keeps its earlier container or subject by the same rule.
+A resource that was read by one of the two names keeps the other one while that may still name it.
 
 The archive holds one subject for each resource. If several named it, and the one in the archive no
 longer does, the export does not know that another one did.
@@ -108,12 +108,14 @@ resource. A write creates, with `If-None-Match: *`, so what the server has alrea
 
 Each write needs what comes before it:
 
-1. **Containers.** What lies in them needs them.
+1. **Containers**, also one that the archive says is auxiliary to something. What lies in them
+   needs them.
 2. **Resources that describe nothing.**
 3. **Descriptions**, each after the resource that it describes, since the server names the place of
    a description there, and since `Existing::Leave` asks if this restore created that resource. A
    description of an access control document goes after the resource that the document governs, and
-   counts as created with it.
+   counts as created with it. It is restored only if a container has it as a member, since the
+   server does not have the document yet that would name its place.
 4. **Access control documents.** A document can take the access of the restore away, so none is
    written while another resource waits. The deepest go first, and the one of a container after
    those of its members, since a container can give its rules to all below it. The document of the

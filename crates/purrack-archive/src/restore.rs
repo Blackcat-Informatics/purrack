@@ -188,11 +188,15 @@ pub fn restore<F: Fetch, C: Clock>(
 }
 
 /// The resource that must be there before `observation` is written, if it belongs to one. An access
-/// control document is written last, so what describes one needs the resource that it governs.
+/// control document is written last, so what describes one needs the resource that it governs. A
+/// container needs nothing, whatever the archive says that it belongs to, since its members need it.
 fn needed<'a>(
     observation: &'a Observation,
     governed: &BTreeMap<&'a str, &'a str>,
 ) -> Option<&'a str> {
+    if observation.kind == Kind::Container {
+        return None;
+    }
     let mut subject = observation.auxiliary.as_ref()?.subject.as_str();
     // An archive can have documents that govern each other.
     for _ in 0..governed.len() {
@@ -214,7 +218,7 @@ fn waits_for(
     needed.is_some_and(|subject| subject != observation.resource && pending.contains(subject))
 }
 
-/// The place of a resource that the server puts where it wants. A description that is also one of
+/// The place of a resource that the server puts where it wants, which is never a container. A description that is also one of
 /// the `members` keeps its own name, since nothing depends on the server knowing it as a
 /// description.
 fn server_place<'a>(
@@ -222,6 +226,7 @@ fn server_place<'a>(
     members: &BTreeSet<&str>,
 ) -> Option<&'a Auxiliary> {
     let auxiliary = observation.auxiliary.as_ref();
+    let auxiliary = auxiliary.filter(|_| observation.kind != Kind::Container);
     let is_member = members.contains(observation.resource.as_str());
     auxiliary.filter(|auxiliary| auxiliary.relation == ACL || !is_member)
 }
@@ -588,6 +593,60 @@ mod tests {
             );
             let names = ["", "photo", "photo.ttl"].map(|name| format!("{NEW}{name}"));
             assert_eq!(*server.0.borrow(), names);
+        }
+    }
+
+    #[test]
+    fn a_container_is_written_before_its_members_whatever_it_belongs_to() {
+        let [photo, folder, member, document] =
+            ["photo", "d/", "d/x", "d/.acl"].map(|name| format!("{OLD}{name}"));
+        let container = |url: &str, members: &[&String]| Observation {
+            contains: members.iter().map(|url| (*url).clone()).collect(),
+            content: Content::Graph(Vec::new()),
+            ..Observation::new(url.to_owned(), Kind::Container, 0)
+        };
+        let bytes = |url: &str| Observation {
+            media_type: Some(b"text/turtle".to_vec()),
+            content: Content::Bytes(Vec::new()),
+            ..Observation::new(url.to_owned(), Kind::NonRdf, 0)
+        };
+        let belongs = |subject: &str, relation: &str| {
+            Some(Auxiliary {
+                subject: subject.to_owned(),
+                relation: relation.to_owned(),
+            })
+        };
+        for (relation, is_listed) in [("timemap", true), ("describedby", false), ("acl", true)] {
+            let listed = if is_listed {
+                vec![&photo, &folder]
+            } else {
+                vec![&photo]
+            };
+            let archive = archive(&[
+                &container(OLD, &listed),
+                &Observation {
+                    auxiliary: belongs(&photo, relation),
+                    ..container(&folder, &[&member])
+                },
+                &bytes(&photo),
+                &bytes(&member),
+                &Observation {
+                    auxiliary: belongs(&folder, "acl"),
+                    ..bytes(&document)
+                },
+            ]);
+            let server = Willing::default();
+            let client = Client::new(&server, Still);
+            let restored = restore(&client, &archive, NEW, Existing::Leave).expect("a restore");
+            let names = ["", "d/", "d/x", "photo"].map(|name| format!("{NEW}{name}"));
+            assert_eq!(*server.0.borrow(), names, "{relation}");
+            // The server was asked for the place of the document: its container counts as created.
+            let last = restored.last().expect("the document");
+            assert_eq!(last.resource, document);
+            assert!(
+                matches!(last.outcome, RestoreOutcome::Unknown(_)),
+                "{last:?}"
+            );
         }
     }
 
