@@ -22,8 +22,8 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The value of the claim `category` for a kind that has one. A domestic PID can state
-    /// `category` on its own terms, so the common type does not reject it.
+    /// The value of the claim `category` for a kind that has one. A domestic PID can define
+    /// `category` for itself.
     const fn category(self) -> Option<&'static str> {
         match self {
             Self::Qualified => Some("urn:etsi:esi:eaa:eu:qualified"),
@@ -158,9 +158,9 @@ pub fn check_credential(kind: Kind, credential: &Credential) -> Result<(), Attes
 
 /// Check what only the published text of the law and of the ETSI specification asks for.
 ///
-/// The Commission advises otherwise in these errata, which have no legal effect. Its conformance
-/// tests apply that advice, not the published text. So no other check here asks for these rules, and an
-/// issuer that keeps to the published text calls this too.
+/// The errata of the Commission, or the PID Rulebook, advise otherwise. Those advices have no
+/// legal effect, and the conformance tests apply the errata. So no other check here asks for
+/// these rules, and an issuer that keeps to the published text calls this too.
 ///
 /// # Errors
 /// [`AttestationError`] if

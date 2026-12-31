@@ -678,6 +678,8 @@ fn a_status_names_its_list_or_nothing_is_said() {
     let form = Err(AttestationError::Form("status"));
     assert_eq!(check(r#""status":{}"#), form);
     assert_eq!(check(r#""status":{"status_list":{"idx":0,"uri":1}}"#), form);
+    let empty = r#""status":{"status_list":{"idx":0,"uri":""}}"#;
+    assert_eq!(check(empty), form);
     assert_eq!(
         check(r#""status":{"status_list":{"uri":"https://ages.test/1"}}"#),
         form

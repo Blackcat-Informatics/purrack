@@ -105,7 +105,8 @@ and it leaves these rules to the caller:
 - A qualified or public-sector attestation states the name, the country and the registration
   number of its issuer in the certificate or in claims.
 - `iss_reg_id` has the structure of ETSI EN 319 412-1.
-- `status` is checked for its `status_list` only. Another mechanism is not checked.
+- `status` is checked for its `status_list` only. Another mechanism is not checked. The form of
+  `uri` is checked only as a non-empty text, not as a URI.
 - A non-qualified attestation signed with a qualified certificate cannot be told apart from one
   signed with another, so its `x5c` rule is not applied.
 
