@@ -311,6 +311,9 @@ fn check_parties(kind: Kind, header: &Object, claims: &Object) -> Result<(), Att
         refuse(claims, "also_known_as")?;
     }
     if kind.category().is_some() {
+        check_form(claims, "iss_reg_id", |value| {
+            value.as_str().is_some_and(is_registration)
+        })?;
         // All attributes are about the one subject.
         refuse(claims, "subAttrs")?;
         if header.contains_key("x5c") {
@@ -335,6 +338,32 @@ fn typ(header: &Object) -> Option<&str> {
 
 fn is_text(value: &Value) -> bool {
     value.as_str().is_some()
+}
+
+/// Whether `text` has the structure of ETSI EN 319 412-1, clause 5.1.4: a scheme, a country,
+/// for a trade register also a subdivision, and after a hyphen the number.
+fn is_registration(text: &str) -> bool {
+    let Some((prefix, number)) = text.split_once('-') else {
+        return false;
+    };
+    let Some((scheme, place)) = prefix.split_at_checked(3) else {
+        return false;
+    };
+    let (country, part) = match place.split_once('+') {
+        Some((country, part)) => (country, Some(part)),
+        None => (place, None),
+    };
+    let is_local =
+        scheme.ends_with(':') && scheme.bytes().filter(|byte| *byte == b':').count() == 1;
+    let is_scheme = matches!(scheme, "VAT" | "NTR" | "PSD" | "LEI") || is_local;
+    let has_place = part.is_none_or(|part| {
+        scheme == "NTR"
+            && (1..=3).contains(&part.len())
+            && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    });
+    // A global identifier belongs to no country.
+    let has_country = pid::is_country(country) && (scheme != "LEI" || country == "XG");
+    is_scheme && has_place && has_country && !number.is_empty()
 }
 
 fn is_time(value: &Value) -> bool {
