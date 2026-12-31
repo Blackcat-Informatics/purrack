@@ -156,6 +156,32 @@ impl Connection for Socket {
     }
 }
 
+/// The channel was made before the resource existed, so its first message is a `Create`.
+#[test]
+fn a_recorded_create_message_of_community_solid_server_is_read_from_its_channel() {
+    const NOTE: &str = "https://pod.test/notes/b";
+    const SERVICE: &str = "https://pod.test/.notifications/WebSocketChannel2023/";
+    let file = include_str!("pod/notify-community-server-create.json");
+    with(file, |client| {
+        let channel = client.subscribe(SERVICE, &request(NOTE));
+        let channel = channel.expect("the channel");
+        assert_eq!(channel.topics, [NOTE]);
+
+        let recording = purrdf_lex::json::read(file).expect("JSON");
+        let messages = recording.get("messages").and_then(|list| list.as_array());
+        let messages = messages.expect("the messages").iter();
+        let messages = messages.map(|text| text.as_str().expect("a text").to_owned());
+        let host = Recorded(RefCell::new(messages.collect()));
+        let events: Vec<_> = channel.connect(&host).expect("a connection").collect();
+        let [Ok(event)] = events.as_slice() else {
+            panic!("one event: {events:?}");
+        };
+        assert_eq!(event.kind, Kind::Create);
+        assert_eq!(event.object, NOTE);
+        assert_eq!(event.state.as_deref(), Some("\"1798737219162-text/plain\""));
+    });
+}
+
 #[test]
 fn a_recording_of_community_solid_server_runs_from_discovery_to_its_messages() {
     const NOTE: &str = "https://pod.test/notes/a";
