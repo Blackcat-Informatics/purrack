@@ -22,7 +22,8 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The value of the claim `category`, which the other kinds do not have.
+    /// The value of the claim `category` for a kind that has one. A domestic PID can state
+    /// `category` on its own terms, so the common type does not reject it.
     const fn category(self) -> Option<&'static str> {
         match self {
             Self::Qualified => Some("urn:etsi:esi:eaa:eu:qualified"),
@@ -98,9 +99,9 @@ impl Attestation {
     /// # Errors
     /// [`AttestationError`] for a type or a category of another kind, for a technical claim or
     /// a header parameter that is absent or wrong, and for a visible claim of person
-    /// identification data that breaks its form. No issuer may let the holder hide a technical claim, so
-    /// a qualified or public-sector attestation without `status` and `shortLived` is refused.
-    /// The absence of a claim that the holder can hide is no error.
+    /// identification data that breaks its form. The holder cannot hide `status`, `shortLived`
+    /// or `oneTime`, so a qualified or public-sector attestation without `status` and
+    /// `shortLived` is refused. The absence of a claim that the holder can hide is no error.
     pub fn new(kind: Kind, seen: Verified) -> Result<Self, AttestationError> {
         let header = seen.protected_header();
         check(kind, typ(header), header, seen.claims())?;
@@ -157,8 +158,8 @@ pub fn check_credential(kind: Kind, credential: &Credential) -> Result<(), Attes
 
 /// Check what only the published text of the law and of the ETSI specification asks for.
 ///
-/// The Commission or its PID Rulebook advises otherwise, without legal effect, and its
-/// conformance tests follow that advice. So no other check here asks for these rules, and an
+/// The Commission advises otherwise in these errata, which have no legal effect. Its conformance
+/// tests apply that advice, not the published text. So no other check here asks for these rules, and an
 /// issuer that keeps to the published text calls this too.
 ///
 /// # Errors
@@ -270,7 +271,10 @@ fn check(
         // Other mechanisms are not checked here, see the Limits of the README.
         status.get("status_list").is_none_or(|list| {
             list.get("idx").is_some_and(|idx| idx.as_u64().is_some())
-                && list.get("uri").is_some_and(is_text)
+                && list
+                    .get("uri")
+                    .and_then(Value::as_str)
+                    .is_some_and(|uri| !uri.is_empty())
         })
     })?;
     refuse(claims, "aud")?;

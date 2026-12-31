@@ -35,10 +35,11 @@ European Digital Identity Wallet, over the credentials of
 - `nbf` and `exp` are mandatory. `aud` is not allowed.
 - `oneTime` and `shortLived` have the value null. No attestation has both `status` and
   `shortLived`. A qualified or public-sector one has one of them.
-- The holder cannot hide a claim of [`NEVER_HIDEABLE`](purrack_sdjwt::NEVER_HIDEABLE), nor `oneTime`
-  or `shortLived`, which state the issuer's choice of use.
-- `cnf` holds the public key of the holder as a JWK, with no private or shared key. An attestation without `cnf` is not bound
-  to a key.
+- The holder cannot hide a claim of [`NEVER_HIDEABLE`](purrack_sdjwt::NEVER_HIDEABLE). The rule
+  that the holder cannot hide `oneTime` or `shortLived` is the crate's own, since each states the
+  issuer's choice of use.
+- `cnf` holds the public key of the holder as a JWK, with no private or shared key. An
+  attestation without `cnf` is not bound to a key.
 - The header of a qualified or public-sector attestation has `x5u` and `x5t#S256`. The crate
   does not read the certificate.
 - An [`Attestation`] comes from a verified credential alone. A value that a wallet computes,
