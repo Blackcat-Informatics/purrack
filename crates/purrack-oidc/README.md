@@ -35,7 +35,7 @@ opens no connection and holds no key. The caller sends each request.
 | Agents | The grant `client_credentials` works only with a provider that lists it. Solid-OIDC does not define it |
 | Tokens | Only a token of the type `DPoP` is accepted. A provider that needs its nonce gives [`FlowError::NonceNeeded`], and the caller sends the request once more |
 | Algorithm | `ES256` alone. Some Solid servers offer other algorithms for a token and refuse them for a resource |
-| Signature | The crate contains no signing code. A [`ProofKey`] signs |
+| Signature | [`P256ProofKey`] signs with ES256 in memory, by RFC 6979. A host with its key elsewhere implements [`ProofKey`] |
 | URL | A proof names the URL as the caller wrote it, without query and fragment. Servers compare it as text, so it must be the URL that is sent. One with userinfo or without a path gives no proof |
 | Repetition | The same clock, random bytes and target give the same proof if the key signs by RFC 6979 |
 | Access token | A request with an access token carries its hash. The token itself is not in the proof |

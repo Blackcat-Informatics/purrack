@@ -16,7 +16,7 @@ mod transport;
 pub use challenge::authorization_server;
 pub use client_id::{CONTEXT, ClientIdentity, DocumentError, client_id_document};
 pub use flow::{Application, FlowError, Grant, Login, TokenRequest, Tokens};
-pub use key::{ProofKey, PublicKey, SignError};
+pub use key::{InvalidScalar, P256ProofKey, ProofKey, PublicKey, SignError};
 pub use proof::{ProofError, Target, proof};
 pub use provider::{Provider, ProviderError};
 pub use token::{Expected, IdToken, TokenError, TokenRules, UnconfirmedToken, read_id_token};

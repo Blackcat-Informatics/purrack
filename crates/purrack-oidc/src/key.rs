@@ -4,6 +4,7 @@
 use core::fmt;
 
 use purrdf_lex::json::{Object, Value, write_compact};
+use thin_rust_ecdsa::p256::SigningKey;
 use thin_rust_sha2::Sha256;
 
 use crate::base64url;
@@ -81,5 +82,60 @@ impl PublicKey {
     fn coordinates(&self) -> [String; 2] {
         // 32 bytes always have a text.
         [&self.x, &self.y].map(|bytes| base64url::encode(bytes).unwrap_or_default())
+    }
+}
+
+/// The scalar of a P-256 key is zero or not below the order of the curve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidScalar;
+
+impl fmt::Display for InvalidScalar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the scalar is zero or not below the order of the curve")
+    }
+}
+
+impl core::error::Error for InvalidScalar {}
+
+/// A P-256 key that this crate signs with, for a host that keeps its key in memory.
+///
+/// Signing is deterministic by RFC 6979, so a repeated message gives the same signature.
+/// The scalar is overwritten when the key is dropped.
+pub struct P256ProofKey {
+    signing: SigningKey,
+    public: PublicKey,
+}
+
+/// Shows the public key alone.
+impl fmt::Debug for P256ProofKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("P256ProofKey")
+            .field("public", &self.public)
+            .finish_non_exhaustive()
+    }
+}
+
+impl P256ProofKey {
+    /// The key whose private part is the big-endian integer `scalar`.
+    ///
+    /// # Errors
+    /// [`InvalidScalar`] if `scalar` is zero or not below the order of the curve.
+    pub fn from_scalar(scalar: &[u8; 32]) -> Result<Self, InvalidScalar> {
+        let signing = SigningKey::from_bytes(scalar).map_err(|_key_error| InvalidScalar)?;
+        let (x, y) = signing.verifying_key().coordinates();
+        Ok(Self {
+            signing,
+            public: PublicKey { x, y },
+        })
+    }
+}
+
+impl ProofKey for P256ProofKey {
+    fn public_key(&self) -> PublicKey {
+        self.public
+    }
+
+    fn sign(&self, message: &[u8]) -> Result<[u8; 64], SignError> {
+        Ok(self.signing.sign(message).to_bytes())
     }
 }

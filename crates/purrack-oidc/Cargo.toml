@@ -16,6 +16,7 @@ readme = "README.md"
 purrack-exchange = { path = "../purrack-exchange" }
 purrdf-lex.workspace = true
 thin-rust-base64.workspace = true
+thin-rust-ecdsa.workspace = true
 thin-rust-sha2.workspace = true
 
 [lints]
