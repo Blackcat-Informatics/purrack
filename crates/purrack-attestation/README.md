@@ -82,8 +82,10 @@ nothing.
 - [`IssuerCertificate::check_role`] reads the statements in the certificate about its role. The
   certificate for PID has the type `id-etsi-qct-pid`. That for a qualified or public-sector
   attestation is a qualified certificate under the law of the Union, for a signature or a seal.
-  That for a public-sector attestation also names the public body, its source and its law, which
-  [`IssuerCertificate::public_body`] gives. A non-qualified attestation needs no role.
+  That for a public-sector attestation also states the authentic source, the law that makes the
+  body responsible for it, and the country of that law. [`IssuerCertificate::public_body`] gives
+  the three, and [`IssuerCertificate::name`] the name of the body. A non-qualified attestation
+  needs no role.
 - [`IssuerCertificate::is_valid_at`] compares the period of the certificate with a time.
 - The certificate must have the form that `thin-rust-x509` reads. That is version 3 in DER, with
   a key and a signature of ECDSA.

@@ -32,8 +32,8 @@ pub enum IssuerCertificateError {
     /// The key usage is absent, or does not permit this kind of attestation.
     KeyUsage,
     /// The certificate does not state the role that the kind of attestation needs. The name is
-    /// that of the statement in ETSI EN 319 412-5 or TS 119 412-6 that is absent, or that has
-    /// another value or form.
+    /// that of a statement in ETSI EN 319 412-5 or TS 119 412-6. `QcCClegislation` is there and
+    /// must not be. Any other is absent, stands twice, or has another value or form.
     Role(&'static str),
     /// Neither the certificate nor this claim states the fact.
     Missing(&'static str),
@@ -196,43 +196,58 @@ impl<'a> IssuerCertificate<'a> {
     /// The certificate of a provider of person identification data has the type
     /// `id-etsi-qct-pid` of ETSI TS 119 412-6. That of a qualified or public-sector attestation
     /// is a qualified one of the Union for a signature or a seal, by ETSI EN 319 412-5, clauses
-    /// 4.2.1, 4.2.3 and 4.2.4. That of a public-sector attestation also has a [`PublicBody`]. A
-    /// non-qualified attestation needs no role.
+    /// 4.2.1, 4.2.3 and 4.2.4. A qualified certificate that states no type is one for a
+    /// signature. That of a public-sector attestation also has a [`PublicBody`]. A non-qualified
+    /// attestation needs no role.
     ///
     /// This is what the certificate claims. The caller checks the claim with the trusted list.
     ///
     /// # Errors
     /// [`IssuerCertificateError::Role`].
     pub fn check_role(&self, kind: Kind) -> Result<(), IssuerCertificateError> {
-        let has = |identifier| self.statement(identifier).is_some();
-        let mut types = self.statements().filter_map(|one| one.types());
-        let refused = match kind {
-            Kind::NonQualified => None,
-            Kind::Pid => {
-                let is_pid = types.any(|types| types.iter().flatten().any(|t| t == QC_TYPE_PID));
-                (!is_pid).then_some("QcType")
-            }
+        let refused = |name| Err(IssuerCertificateError::Role(name));
+        match kind {
+            Kind::NonQualified => Ok(()),
+            Kind::Pid if self.qc_type()? == Some(QC_TYPE_PID) => Ok(()),
+            Kind::Pid => refused("QcType"),
             Kind::Qualified | Kind::PublicSector => {
-                let mut types = types.flat_map(|types| types.iter().flatten());
-                if !has(QC_COMPLIANCE) {
-                    Some("QcCompliance")
-                } else if has(QC_LEGISLATION) {
-                    // The certificate is qualified under the law of another country.
-                    Some("QcCClegislation")
-                } else if !types.all(|one| one == QC_TYPE_SIGNATURE || one == QC_TYPE_SEAL) {
-                    Some("QcType")
+                let is_foreign = |one: QcStatement<'_>| one.identifier() == QC_LEGISLATION;
+                if self.statement(QC_COMPLIANCE).is_none() {
+                    refused("QcCompliance")
+                } else if self.statements().any(is_foreign) {
+                    refused("QcCClegislation")
+                } else if !matches!(
+                    self.qc_type()?,
+                    None | Some(QC_TYPE_SIGNATURE | QC_TYPE_SEAL)
+                ) {
+                    refused("QcType")
                 } else if kind == Kind::PublicSector && self.public_body().is_none() {
-                    Some("QcPSB")
+                    refused("QcPSB")
                 } else {
-                    None
+                    Ok(())
                 }
             }
-        };
-        refused.map_or(Ok(()), |name| Err(IssuerCertificateError::Role(name)))
+        }
     }
 
-    /// The public body that the certificate names, by ETSI TS 119 412-6, clause 8.3. `None` if
-    /// it names none, or if the statement does not have its form or has an empty field.
+    /// The type that the certificate states, if it states one. The statement stands once and has
+    /// one type, by ETSI EN 319 412-5, clauses 4.1 and 4.2.3.
+    fn qc_type(&self) -> Result<Option<&'a [u8]>, IssuerCertificateError> {
+        let mut types = self.statements().filter_map(|one| one.types());
+        let Some(first) = types.next() else {
+            return Ok(None);
+        };
+        let mut found = first.iter().flatten();
+        match (found.next(), found.next(), types.next()) {
+            (Some(one), None, None) => Ok(Some(one)),
+            _ => Err(IssuerCertificateError::Role("QcType")),
+        }
+    }
+
+    /// The source and the law of the public body that the certificate is for, by ETSI TS 119
+    /// 412-6, clause 8.3. `None` if the certificate does not state them, states them twice, or
+    /// has them in another form or with an empty field. The country is checked for its form of
+    /// two capital letters. [`IssuerCertificate::name`] gives the name of the body.
     #[must_use]
     pub fn public_body(&self) -> Option<PublicBody<'a>> {
         let mut rest = self.statement(QC_PUBLIC_BODY)?.info()?;
@@ -257,8 +272,12 @@ impl<'a> IssuerCertificate<'a> {
         statements.into_iter().flat_map(|all| all.iter().flatten())
     }
 
+    /// The statement with this identifier, if it stands once.
     fn statement(&self, identifier: &[u8]) -> Option<QcStatement<'a>> {
-        self.statements().find(|one| one.identifier() == identifier)
+        let named = |one: &QcStatement<'_>| one.identifier() == identifier;
+        let mut found = self.statements().filter(named);
+        let first = found.next()?;
+        found.next().is_none().then_some(first)
     }
 
     /// Check that a qualified or public-sector attestation states the name and the country of
@@ -292,7 +311,8 @@ impl<'a> IssuerCertificate<'a> {
     }
 }
 
-/// The public body that keeps an authentic source, as its certificate states it.
+/// What a certificate states about the public body that it is for: the source that the body
+/// keeps, and the law that makes it responsible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PublicBody<'a> {
     /// The two letters of the country whose law applies, or `EU` for the law of the Union.

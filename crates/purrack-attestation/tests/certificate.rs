@@ -206,6 +206,77 @@ AgNIADBFAiEAixVQGKs4Acj3oOmzcyYOVL1pCR2L8uh5bLX4lPKBxzwCIEvYi5AeL884mPBQASE0yynq
 hSdoepkiRJSQ\
 ";
 
+/// subject=C=DE,CN=Signature
+const SIGNATURE: &str = "\
+MIIBvjCCAWSgAwIBAgIUWEUZ6pqlECz7RmoP4ikxgopYGC0wCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAhMQswCQYDVQQGEwJERTESMBAGA1UEAwwJU2lnbmF0dXJlMFkwEwYHKoZIzj0CAQYIKoZI\
+zj0DAQcDQgAEf83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEXH8UTNG72bfocs3+257rn0s2ldbqkLJK2K\
+RiMohYjlraNbMFkwGAYDVR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBkAwLQYIKwYBBQUHAQME\
+ITAfMAgGBgQAjkYBATATBgYEAI5GAQYwCQYHBACORgEGATAKBggqhkjOPQQDAgNIADBFAiB93mMLW/kmwhWsHAbm\
+5/ZvKN0nT0iVarBXTUmpA56u1gIhAIqU0dIMuacJlf34B2G8+B9Av4GVMi4siauSBnIrRtMh\
+";
+
+/// subject=C=DE,CN=No Type
+const NO_TYPE: &str = "\
+MIIBszCCAVmgAwIBAgIULMgVnP9AzzX1UKK4DjP2zE7VsbkwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAfMQswCQYDVQQGEwJERTEQMA4GA1UEAwwHTm8gVHlwZTBZMBMGByqGSM49AgEGCCqGSM49\
+AwEHA0IABH/Nzidw9sRdQYPL7m/bS3tYBzM1e+nvE7rPbjx70VRFx/FEzRu9m36HLN/tue659LNpXW6pCyStikYj\
+KIWI5a2jUjBQMBgGA1UdEQQRMA+CDXByb3ZpZGVyLnRlc3QwDgYDVR0PAQH/BAQDAgZAMCQGCCsGAQUFBwEDBBgw\
+FjAIBgYEAI5GAQEwCgYGBACORgEGMAAwCgYIKoZIzj0EAwIDSAAwRQIhAPOQFWjkmUnKOIw2l7sYETrIYx8Ggc/0\
+36m2eBOIFWDZAiBDrMu6BdEORDCFi5QcI6B9zgRs+JPklrlOuFEmWCpOXg==\
+";
+
+/// subject=C=DE,CN=Two Types
+const TWO_TYPES: &str = "\
+MIIBxzCCAW2gAwIBAgIUYRcj0Gkd6TzODIlvdIAy09E+UtswCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAhMQswCQYDVQQGEwJERTESMBAGA1UEAwwJVHdvIFR5cGVzMFkwEwYHKoZIzj0CAQYIKoZI\
+zj0DAQcDQgAEf83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEXH8UTNG72bfocs3+257rn0s2ldbqkLJK2K\
+RiMohYjlraNkMGIwGAYDVR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBkAwNgYIKwYBBQUHAQME\
+KjAoMAgGBgQAjkYBATAcBgYEAI5GAQYwEgYHBACORgEGAQYHBACORgEGAjAKBggqhkjOPQQDAgNIADBFAiBvwqSQ\
+bqumRFhvUBRP/FkcCMMqzYzCFmVJjW7IQcNXDwIhANeQ05Gd0GrVmH4Yvhw3rVXcB2OURxp91aIzle6R6J1w\
+";
+
+/// subject=C=DE,CN=Two Roles
+const TWO_ROLES: &str = "\
+MIIBvTCCAWOgAwIBAgIUHW/NaofrEi/2mhsGX8SZ3dgcjwwwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAhMQswCQYDVQQGEwJERTESMBAGA1UEAwwJVHdvIFJvbGVzMFkwEwYHKoZIzj0CAQYIKoZI\
+zj0DAQcDQgAEf83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEXH8UTNG72bfocs3+257rn0s2ldbqkLJK2K\
+RiMohYjlraNaMFgwGAYDVR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBkAwLAYIKwYBBQUHAQME\
+IDAeMBwGBgQAjkYBBjASBgcEAIvsTgEBBgcEAIvsTgECMAoGCCqGSM49BAMCA0gAMEUCIEk3HN5ILZd0rlrVg9Bu\
+ckj1Z2fqOqRLV0xNp/3MyKNOAiEAotegv8iOQ6Uizat4vS3oI6ITT9+Bl4mzHySeSopmxo8=\
+";
+
+/// subject=C=FR,CN=Two Bodies
+const TWO_BODIES: &str = "\
+MIICETCCAbagAwIBAgIUQyaHqnzpgsoh75C6RxBpTtqNGXwwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAiMQswCQYDVQQGEwJGUjETMBEGA1UEAwwKVHdvIEJvZGllczBZMBMGByqGSM49AgEGCCqG\
+SM49AwEHA0IABH/Nzidw9sRdQYPL7m/bS3tYBzM1e+nvE7rPbjx70VRFx/FEzRu9m36HLN/tue659LNpXW6pCySt\
+ikYjKIWI5a2jgaswgagwGAYDVR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBkAwfAYIKwYBBQUH\
+AQMEcDBuMAgGBgQAjkYBATAwBgcEAIvsTgEDMCUTAkZSDAtPVT1SZWdpc3RlcgwSaHR0cHM6Ly9sYXcudGVzdC8x\
+MDAGBwQAi+xOAQMwJRMCRlIMC09VPVJlZ2lzdGVyDBJodHRwczovL2xhdy50ZXN0LzEwCgYIKoZIzj0EAwIDSQAw\
+RgIhAORboKDf9PBOSSWmiRtx/aGkhNOrluhxdG0PQA7pjyY8AiEAige+u357QTFZpxH27N6MLkL1ZUVy5dT5sDs2\
+O00G9ig=\
+";
+
+/// subject=C=FR,CN=Long Law
+const LONG_LAW: &str = "\
+MIICbjCCAhWgAwIBAgIUG//jJL5B6Tc6moTjGZ9Ux4OU3icwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAgMQswCQYDVQQGEwJGUjERMA8GA1UEAwwITG9uZyBMYXcwWTATBgcqhkjOPQIBBggqhkjO\
+PQMBBwNCAAR/zc4ncPbEXUGDy+5v20t7WAczNXvp7xO6z248e9FURcfxRM0bvZt+hyzf7bnuufSzaV1uqQskrYpG\
+IyiFiOWto4IBCzCCAQcwGAYDVR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBkAwgdoGCCsGAQUF\
+BwEDBIHNMIHKMAgGBgQAjkYBATCBvQYHBACL7E4BAzCBsRMCRVUMC09VPVJlZ2lzdGVyDIGdaHR0cHM6Ly9sYXcu\
+dGVzdC9hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh\
+YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh\
+YWFhYWFhYWFhYWFhYTAKBggqhkjOPQQDAgNHADBEAiBEB3pFoRTjkPvwDUpEKImFZHxEBw639wIlYzpwYjBClgIg\
+CWqUOmw6QJDIjal5+9hJh/vm8XH0jRDLH3I68ODaBGo=\
+";
+
 /// The private key of appendix A.3 of RFC 7515.
 const D: [u8; 32] = [
     142, 155, 16, 158, 113, 144, 152, 191, 152, 4, 135, 223, 31, 93, 119, 233, 203, 41, 96, 110,
@@ -214,6 +285,7 @@ const D: [u8; 32] = [
 
 const TYPE: Option<&str> = Some("QcType");
 const COMPLIANCE: Option<&str> = Some("QcCompliance");
+const BODIES: Option<&str> = Some("QcPSB");
 const LAW: Option<&str> = Some("QcCClegislation");
 
 struct Host;
@@ -438,16 +510,22 @@ fn the_statements_of_a_certificate_decide_which_kinds_its_subject_signs() {
             WALLET,
             [TYPE, COMPLIANCE, COMPLIANCE],
         ),
-        ("a qualified seal", QUALIFIED, [TYPE, None, Some("QcPSB")]),
+        ("a qualified seal", QUALIFIED, [TYPE, None, BODIES]),
         ("a qualified website", WEBSITE, [TYPE, TYPE, TYPE]),
         ("another law", ELSEWHERE, [TYPE, LAW, LAW]),
         ("a public body", BODY, [TYPE, None, None]),
-        ("a body with no law", LAWLESS, [TYPE, None, Some("QcPSB")]),
+        ("a body with no law", LAWLESS, [TYPE, None, BODIES]),
         (
             "a body, not qualified",
             UNQUALIFIED_BODY,
             [TYPE, COMPLIANCE, COMPLIANCE],
         ),
+        ("a qualified signature", SIGNATURE, [TYPE, None, BODIES]),
+        ("an empty type", NO_TYPE, [TYPE, TYPE, TYPE]),
+        ("two qualified types", TWO_TYPES, [TYPE, TYPE, TYPE]),
+        ("PID and wallets", TWO_ROLES, [TYPE, COMPLIANCE, COMPLIANCE]),
+        ("two sources", TWO_BODIES, [TYPE, None, BODIES]),
+        ("a long law of the Union", LONG_LAW, [TYPE, None, None]),
         ("no statement", SEAL, [TYPE, COMPLIANCE, COMPLIANCE]),
     ] {
         let der = der(text);
@@ -462,7 +540,7 @@ fn the_statements_of_a_certificate_decide_which_kinds_its_subject_signs() {
 }
 
 #[test]
-fn a_certificate_names_the_public_body_and_its_law() {
+fn a_certificate_states_the_source_and_the_law_of_a_public_body() {
     let der = der(BODY);
     let certificate = IssuerCertificate::read(&header(BODY), &der).unwrap();
     let expected = PublicBody {
