@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
-//! The examples of RFC 9901, sections 5 and 6.3 and appendix A.5. The credentials and disclosures are
-//! unmodified portions of that RFC, Copyright (c) 2025 IETF Trust and the persons identified
-//! as the document authors. All rights reserved. Their line breaks are not part of them.
+//! The examples of RFC 9901, sections 5 and 6.3 and appendix A.5. The credentials, the
+//! disclosures and the key of the issuer are unmodified portions of that RFC, Copyright (c)
+//! 2025 IETF Trust and the persons identified as the document authors. All rights reserved.
+//! Their line breaks are not part of them.
 
 #![expect(clippy::unwrap_used, reason = "a failed step fails its test")]
 

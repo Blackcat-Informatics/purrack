@@ -114,14 +114,19 @@ impl Es256PublicKey {
 /// the member `holder` of [`KeyBinding::Required`](crate::KeyBinding::Required).
 ///
 /// A claim `cnf` that names its key in another way gives `false`, and so does one with a
-/// member `jwe` or `jku` beside `jwk`: RFC 7800, section 3.1, permits one of them.
+/// second `jwk`, or with a member `jwe` or `jku` beside it: RFC 7800, section 3.1, permits
+/// one key.
 #[must_use]
 pub fn es256_holder(proof: &Jws<'_>, cnf: &Value) -> bool {
-    if cnf.get("jwe").is_some() || cnf.get("jku").is_some() {
+    let Some(cnf) = cnf.as_object() else {
         return false;
-    }
+    };
+    let keys: usize = ["jwk", "jwe", "jku"]
+        .map(|name| cnf.count(name))
+        .iter()
+        .sum();
     let key = cnf.get("jwk").map(Es256PublicKey::from_jwk);
-    key.is_some_and(|key| key.is_ok_and(|key| key.has_signed(proof)))
+    keys == 1 && key.is_some_and(|key| key.is_ok_and(|key| key.has_signed(proof)))
 }
 
 /// A signing key for ES256, for a host that keeps its key in memory.

@@ -145,8 +145,17 @@ fn a_claim_that_names_no_single_json_web_key_has_no_holder() {
     let proof = Jws::read(proof, &["ES256"]).unwrap();
     let named = Object::new().with("jwk", key(2).public_key().to_jwk());
     assert!(es256_holder(&proof, &Value::Object(named.clone())));
-    let two = named.with("jku", "https://keys.test/");
-    assert!(!es256_holder(&proof, &Value::Object(two)));
+    let same = key(2).public_key().to_jwk();
+    let second: [(&str, Value); 3] = [
+        ("jwk", same.into()),
+        ("jwe", "a".into()),
+        ("jku", "a".into()),
+    ];
+    for (name, value) in second {
+        let mut two = named.clone();
+        two.push(name, value);
+        assert!(!es256_holder(&proof, &Value::Object(two)), "{name}");
+    }
     assert!(!es256_holder(&proof, &value(r#"{"kid":"key-2"}"#)));
 }
 

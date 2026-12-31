@@ -126,7 +126,7 @@ RDF without disclosing the records behind it.
   state the sources that it covers.
 - One archive has one active writer. A stale copy must not become a second one.
 - The protocol engines build for WebAssembly. The host supplies the network,
-  storage, clock, entropy and signer.
+  storage, clock, entropy and keys.
 
 The GitHub issues of this repository hold the acceptance criteria and the state
 of each item.
