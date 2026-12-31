@@ -105,17 +105,54 @@ fn the_same_message_gives_the_same_signature() {
 
 #[test]
 fn a_scalar_outside_the_curve_is_refused() {
-    for scalar in [[0; 32], [0xff; 32]] {
+    for scalar in [[0; 32], [0xff; 32], ORDER] {
         assert_eq!(
             P256ProofKey::from_scalar(&scalar).err(),
             Some(InvalidScalar)
         );
     }
+    // The largest scalar below the order is the last one that is accepted.
+    let mut below = ORDER;
+    below[31] -= 1;
+    assert!(P256ProofKey::from_scalar(&below).is_ok());
+}
+
+/// The order of the group of P-256, big-endian (SEC 2).
+const ORDER: [u8; 32] = [
+    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
+];
+
+/// The signing input and the signature of appendix A.3 of RFC 7515, which is published as
+/// ES256 with a high `s`. The verifier must accept it as JWS does.
+#[test]
+fn the_published_es256_signature_of_rfc_7515_verifies() {
+    let signing_input = concat!(
+        "eyJhbGciOiJFUzI1NiJ9.",
+        "eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ"
+    );
+    let signature = bytes(
+        "DtEhU3ljbEg8L38VWAfUAqOyKAM6-Xx-F4GawxaepmXFCgfTjDxw5djxLa8ISlSApmWQxfKTUJqPP3-Kg6NU1Q",
+    );
+    let public = P256ProofKey::from_scalar(&scalar()).unwrap().public_key();
+    let verifier = VerifyingKey::from_bytes(&compressed(&public.x, &public.y)).unwrap();
+    let signature: [u8; 64] = signature.try_into().unwrap();
+    let signature = Signature::from_bytes(&signature);
+    assert!(
+        verifier
+            .verify_any_s(signing_input.as_bytes(), &signature)
+            .is_ok()
+    );
 }
 
 #[test]
 fn the_private_scalar_does_not_appear_in_debug_output() {
-    let key = P256ProofKey::from_scalar(&scalar()).unwrap();
+    let scalar = scalar();
+    let key = P256ProofKey::from_scalar(&scalar).unwrap();
     let shown = format!("{key:?}");
-    assert!(!shown.contains(D), "{shown}");
+    // A byte array prints as decimal numbers, so the test checks that form and hex.
+    let decimal = scalar.map(|byte| byte.to_string()).join(", ");
+    let hex = scalar.map(|byte| format!("{byte:02x}")).concat();
+    assert!(!shown.contains(&decimal), "{shown}");
+    assert!(!shown.contains(&hex), "{shown}");
 }

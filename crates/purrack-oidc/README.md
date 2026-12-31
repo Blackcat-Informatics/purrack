@@ -5,7 +5,8 @@
 
 The steps of a [Solid-OIDC](https://solidproject.org/TR/2022/oidc-20220328) login, the
 `DPoP` proofs of its requests and the checks of the ID token that it gives. The crate
-opens no connection and holds no key. The caller sends each request.
+opens no connection. The caller sends each request. The private key is the caller's: it
+implements [`ProofKey`], or passes a [`P256ProofKey`] that keeps the scalar it was given.
 
 - [`client_id_document`] writes the Client ID Document of Solid-OIDC, section 5.1, from the
   [`ClientIdentity`] that the host supplies. The host serves it at its client identifier.
@@ -46,5 +47,5 @@ opens no connection and holds no key. The caller sends each request.
 | Transport | [`is_https_url`] is the one rule for a request that carries a secret, a code or a token. The crate and `purrack-solid` call it for the issuer, the endpoints, the redirect URL, the client identifier, the token request and each origin of a session. Reads of resources are not under it |
 | Errors | No error and no `Debug` text repeats a token, a secret, a code or a nonce. A refusal keeps the error code of the provider |
 
-Not in this crate: the profile that lists an issuer, the transport of the requests and the
-signing of a proof.
+Not in this crate: the profile that lists an issuer and the transport of the requests. The
+signature of a proof is made by the caller's [`ProofKey`], or by [`P256ProofKey`] for a key in memory.

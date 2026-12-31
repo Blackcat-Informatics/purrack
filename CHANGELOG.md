@@ -41,7 +41,7 @@
   the host. It opens no connection.
 - Add `purrack-oidc`: the steps of a Solid-OIDC login, for a person and for an
   agent, the Client ID Document of an application, DPoP proofs with `ES256`,
-  signed by a key that the caller holds or by a P-256 key that the crate holds
+  signed by a key that the caller holds or by a P-256 key that the host holds
   in memory, and the claim checks of an ID token. It
   opens no connection.
 - Add `purrack-acl`: Solid access control documents in WAC and ACP, the search

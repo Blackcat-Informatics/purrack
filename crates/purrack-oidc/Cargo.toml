@@ -3,7 +3,7 @@
 
 [package]
 name = "purrack-oidc"
-description = "DPoP proofs and the ID token checks of Solid-OIDC, with the key held by the caller"
+description = "DPoP proofs and the ID token checks of Solid-OIDC, with the key held by the caller or in memory"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

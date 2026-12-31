@@ -9,8 +9,9 @@ use thin_rust_sha2::Sha256;
 
 use crate::base64url;
 
-/// The key that signs proofs. The caller holds it, for example in a secure
-/// device, and this crate never sees its private part.
+/// The key that signs proofs. A caller whose key is in a secure device implements this
+/// trait, so the crate never sees its private part. [`P256ProofKey`] implements it for a
+/// key that the host holds in memory.
 pub trait ProofKey {
     /// The public part of the key.
     fn public_key(&self) -> PublicKey;
@@ -100,7 +101,9 @@ impl core::error::Error for InvalidScalar {}
 /// A P-256 key that this crate signs with, for a host that keeps its key in memory.
 ///
 /// Signing is deterministic by RFC 6979, so a repeated message gives the same signature.
-/// The scalar is overwritten when the key is dropped.
+/// Dropping the key overwrites its scalar in the storage that the library holds. Copies
+/// made while the key is moved or used, and the array that the caller passed, are not
+/// cleared. The limits of `thin-rust-ecdsa` apply.
 pub struct P256ProofKey {
     signing: SigningKey,
     public: PublicKey,
