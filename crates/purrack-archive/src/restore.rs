@@ -2,23 +2,41 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
 use core::cmp::Reverse;
+use std::collections::BTreeMap;
 
 use purrack_acl::acp::AcrDocument;
 use purrack_acl::wac::AclDocument;
 use purrack_exchange::{Clock, Fetch};
-use purrack_solid::{AccessDocument, AccessWriteError, Client, ReadError, Written};
+use purrack_solid::{AccessDocument, AccessWriteError, Client, ReadError, Written, canonical_url};
 use purrack_write::{Outcome, RequestError, WriteRequest, create, create_container};
-use purrdf_rdf::{RdfDiagnostic, RdfQuad, RdfTerm};
+use purrdf_lex::percent;
+use purrdf_rdf::{RdfDiagnostic, RdfLiteral, RdfQuad, RdfTerm};
 
 use crate::error::ArchiveError;
 use crate::export::check_container;
 use crate::graph::to_turtle;
-use crate::observation::{Content, Kind, Observation};
+use crate::observation::{Auxiliary, Content, Kind, Observation};
 use crate::read::Archive;
 
 const TURTLE: &str = "text/turtle";
 const ACP: &str = "http://www.w3.org/ns/solid/acp#";
 const ACL: &str = "acl";
+const DESCRIPTION: &str = "describedby";
+
+/// The endings that servers give the names of access control documents.
+const ACCESS_NAMES: [&str; 2] = [".acl", ".acr"];
+
+/// What a restore does with the access control documents and descriptions of the resources that
+/// the server has already.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Existing {
+    /// Write none of them. The restore changes no rule for a resource that it did not create.
+    Leave,
+    /// Write each one that the server does not have. This can change who may read what is in
+    /// the target, and the archive decides how. It is for an archive that the caller trusts, to
+    /// restore into a container that was made for it, or to go on after a restore that stopped.
+    Complete,
+}
 
 /// What became of one resource.
 #[derive(Debug)]
@@ -47,8 +65,18 @@ pub enum RestoreOutcome {
     /// The archive says that it could not be read, so it holds no content.
     Unreadable,
     /// The server names no place, or more than one, for an auxiliary resource, or it has no
-    /// resource that this one belongs to.
+    /// resource that this one belongs to, or the relation between the two is neither `acl` nor
+    /// `describedby`.
     NoPlace,
+    /// The URL does not lie below the root of the archive, or it does not lie below the new root
+    /// in the way that a server reads it. Nothing was sent.
+    Outside,
+    /// The resource has a name that servers give an access control document, and the archive does
+    /// not say that it is one. A write could change who has access. Nothing was sent.
+    AccessName,
+    /// This restore did not create the resource that this one belongs to, and [`Existing::Leave`]
+    /// was asked for. Nothing was sent.
+    NotCreated,
     /// The access control document is not one graph in the archive.
     NotAccess,
     /// The place of an auxiliary resource could not be read. Nothing was written.
@@ -69,29 +97,39 @@ pub enum RestoreOutcome {
 ///
 /// Containers come first, then the other resources, then the resources that describe them, and
 /// the access control documents last, the one of the root after all others. Each write creates:
-/// what the server has already stays as it is. Until its access control document is written, a
+/// what the server has already stays as it is. `existing` says if a resource that the server has
+/// may get an access control document or a description. Until its access control document is written, a
 /// resource has the rules that it inherits on the server, also if the write of the document
 /// fails.
 ///
 /// If `root` is not the root of the archive, each IRI in a graph that lies below the old root is
-/// changed to the new one, so that an access control document names the new resources. The same
+/// changed to the new one, those of datatypes included, so that an access control document names the new resources. The same
 /// holds for the names that a document gives by its own URL, if the server puts it at another
 /// one. The bytes of a resource that is no graph stay as they are.
+///
+/// An archive can come from anywhere, and its URLs are not trusted. Nothing is sent for a resource
+/// outside the root of the archive, and no request goes outside the new root but to a place that
+/// the server names for an auxiliary resource.
 ///
 /// A graph is written as Turtle. The statements about a container are not written.
 ///
 /// # Errors
-/// [`ArchiveError::NotContainer`] if `root` names no container. What happens to a resource is
+/// [`ArchiveError::NotContainer`] if `root` is not the URL of a container over HTTP. What happens to a resource is
 /// in its outcome and is no error.
 pub fn restore<F: Fetch, C: Clock>(
     client: &Client<F, C>,
     archive: &Archive,
     root: &str,
+    existing: Existing,
 ) -> Result<Vec<Restored>, ArchiveError> {
     check_container(root)?;
-    let places = Places {
+    let mut places = Places {
         old: archive.root(),
-        new: root,
+        new: canonical_url(root).ok_or_else(|| ArchiveError::NotContainer {
+            url: root.to_owned(),
+        })?,
+        existing,
+        created: BTreeMap::new(),
     };
     let mut live: Vec<_> = archive.observations().filter(|o| o.is_live()).collect();
     live.sort_by_key(|observation| rank(observation));
@@ -103,6 +141,10 @@ pub fn restore<F: Fetch, C: Clock>(
                 Ok(done) | Err(done) => done,
             }
         };
+        if let (Some(target), RestoreOutcome::Written) = (&target, &outcome) {
+            let created = (observation.resource.as_str(), target.clone());
+            places.created.extend([created]);
+        }
         Restored {
             resource: observation.resource.clone(),
             target,
@@ -112,9 +154,16 @@ pub fn restore<F: Fetch, C: Clock>(
     Ok(restored.collect())
 }
 
+/// The place of a resource that the server puts where it wants. A description that a container also
+/// lists is written as a member, since nothing depends on the server knowing it as a description.
+fn placed(observation: &Observation) -> Option<&Auxiliary> {
+    let auxiliary = observation.auxiliary.as_ref();
+    auxiliary.filter(|auxiliary| auxiliary.relation == ACL || observation.parent.is_none())
+}
+
 /// The order of the writes. The sort is stable, so equal ranks stay in the order of the URLs.
 fn rank(observation: &Observation) -> (u8, Reverse<usize>, bool) {
-    match &observation.auxiliary {
+    match placed(observation) {
         None if observation.kind == Kind::Container => (0, Reverse(0), false),
         None => (1, Reverse(0), false),
         Some(auxiliary) if auxiliary.relation != ACL => (2, Reverse(0), false),
@@ -136,8 +185,12 @@ fn one<F: Fetch, C: Clock>(
     places: &Places<'_>,
     observation: &Observation,
 ) -> Result<Done, Done> {
-    let Some(auxiliary) = &observation.auxiliary else {
-        let target = places.moved(&observation.resource);
+    let Some(auxiliary) = placed(observation) else {
+        let target = places.below(&observation.resource);
+        let target = target.ok_or((None, RestoreOutcome::Outside))?;
+        if is_access_name(&target) {
+            return Err((Some(target), RestoreOutcome::AccessName));
+        }
         let request = if observation.kind == Kind::Container {
             create_container(&target).map_err(RestoreOutcome::Request)
         } else {
@@ -145,9 +198,20 @@ fn one<F: Fetch, C: Clock>(
         };
         return Ok(send(client, target, request));
     };
-    let subject = places.moved(&auxiliary.subject);
+    let below = places.below(&auxiliary.subject);
+    let below = below.ok_or((None, RestoreOutcome::Outside))?;
+    let subject = match places.created.get(auxiliary.subject.as_str()) {
+        Some(created) => created.clone(),
+        None if places.existing == Existing::Leave => {
+            return Err((None, RestoreOutcome::NotCreated));
+        }
+        None => below,
+    };
     let unknown = |error| (None, RestoreOutcome::Unknown(Box::new(error)));
     if auxiliary.relation != ACL {
+        if auxiliary.relation != DESCRIPTION {
+            return Err((None, RestoreOutcome::NoPlace));
+        }
         let resource = match client.get(&subject) {
             Ok(resource) => resource,
             // The resource that this one describes was not written.
@@ -162,6 +226,9 @@ fn one<F: Fetch, C: Clock>(
         let (Some(target), true) = (found.pop(), found.is_empty()) else {
             return Err((None, RestoreOutcome::NoPlace));
         };
+        if is_access_name(&target) {
+            return Err((Some(target), RestoreOutcome::AccessName));
+        }
         let request = creation(places, observation, &target);
         return Ok(send(client, target, request));
     }
@@ -242,13 +309,40 @@ fn is_policy(quad: &RdfQuad) -> bool {
     object || quad.predicate.starts_with(ACP)
 }
 
-/// The old and the new root.
+/// The path of `url` as a server can read it: escaped letters, dots and slashes as such.
+fn as_read(url: &str) -> String {
+    let url = percent::normalize(url);
+    url.replace("%2F", "/").replace("%5C", "/")
+}
+
+fn is_access_name(url: &str) -> bool {
+    let name = as_read(url).to_ascii_lowercase();
+    let name = name.trim_end_matches('/');
+    ACCESS_NAMES.iter().any(|ending| name.ends_with(ending))
+}
+
+/// Where the resources of the archive go.
 struct Places<'a> {
     old: &'a str,
-    new: &'a str,
+    /// In the spelling of the client.
+    new: String,
+    existing: Existing,
+    /// The URLs that this restore created, by the URL in the archive.
+    created: BTreeMap<&'a str, String>,
 }
 
 impl Places<'_> {
+    /// The URL for the resource `url` of the archive, or `None` if it does not lie below both roots.
+    fn below(&self, url: &str) -> Option<String> {
+        let target = format!("{}{}", self.new, url.strip_prefix(self.old)?);
+        let has_dots = as_read(&target)
+            .split('/')
+            .any(|segment| matches!(segment, "." | ".."));
+        // The client sends its own spelling, so a URL with another one is not what it says.
+        let is_same = canonical_url(&target).as_ref() == Some(&target);
+        (is_same && !has_dots && !target.contains('?')).then_some(target)
+    }
+
     fn moved(&self, iri: &str) -> String {
         iri.strip_prefix(self.old)
             .map_or_else(|| iri.to_owned(), |rest| format!("{}{rest}", self.new))
@@ -264,6 +358,10 @@ impl Places<'_> {
         };
         let term = |term: &RdfTerm| match term {
             RdfTerm::Iri(iri) => RdfTerm::iri(moved(iri)),
+            RdfTerm::Literal(literal) => RdfTerm::literal(RdfLiteral {
+                datatype: literal.datatype.as_deref().map(moved),
+                ..literal.clone()
+            }),
             other => other.clone(),
         };
         let quads = quads.iter().map(|quad| {
@@ -271,5 +369,134 @@ impl Places<'_> {
             RdfQuad::new(term(&quad.subject), predicate, term(&quad.object))
         });
         quads.collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use purrack_exchange::{
+        Clock, Fetch, FetchError, Fetched, Fetching, Unavailable, UnixTime, Verb,
+    };
+    use purrack_solid::Client;
+
+    use super::{Existing, RestoreOutcome, restore};
+    use crate::fold::{ExportFacts, append};
+    use crate::observation::{Auxiliary, Content, Kind, Observation};
+    use crate::read::Archive;
+
+    const OLD: &str = "https://old.test/pod/";
+    const NEW: &str = "https://new.test/a/";
+
+    /// A server that creates whatever it is asked to, and keeps the URLs of the writes.
+    #[derive(Default)]
+    struct Willing(RefCell<Vec<String>>);
+
+    impl Fetch for Willing {
+        fn fetch(&self, request: Fetching<'_>) -> Result<Fetched, FetchError> {
+            if request.verb == Verb::Put {
+                self.0.borrow_mut().push(request.url.to_owned());
+            }
+            let place = format!("<{}.acl>; rel=\"acl\"", request.url);
+            Ok(Fetched {
+                status: if request.verb == Verb::Put { 201 } else { 200 },
+                headers: vec![("link".to_owned(), place)],
+                final_url: None,
+                body: Vec::new(),
+            })
+        }
+    }
+
+    struct Still;
+
+    impl Clock for Still {
+        fn now(&self) -> Result<UnixTime, Unavailable> {
+            Ok(UnixTime::from_micros(0))
+        }
+    }
+
+    /// An archive that passes each check of the profile and that no export makes: the root holds
+    /// bytes at each of `members`, and each of `auxiliaries` has a relation to its subject.
+    fn forged(members: &[&str], auxiliaries: &[(&str, &str)]) -> Archive {
+        let bytes = |url: &str| Observation {
+            media_type: Some(b"text/turtle".to_vec()),
+            content: Content::Bytes(b"<> <urn:x:p> 1 .".to_vec()),
+            ..Observation::new(url.to_owned(), Kind::NonRdf, 0)
+        };
+        let mut found = vec![Observation {
+            contains: members.iter().map(|url| (*url).to_owned()).collect(),
+            content: Content::Graph(Vec::new()),
+            ..Observation::new(OLD.to_owned(), Kind::Container, 0)
+        }];
+        found.extend(members.iter().map(|url| Observation {
+            parent: Some(OLD.to_owned()),
+            ..bytes(url)
+        }));
+        let names = auxiliaries.iter().enumerate();
+        found.extend(names.map(|(at, (subject, relation))| Observation {
+            auxiliary: Some(Auxiliary {
+                subject: (*subject).to_owned(),
+                relation: (*relation).to_owned(),
+            }),
+            ..bytes(&format!("urn:x:auxiliary:{at}"))
+        }));
+        let facts = ExportFacts {
+            export: "urn:x:forged",
+            agent: "urn:x:agent",
+            root: OLD,
+            exported_at: 0,
+            complete: true,
+        };
+        let mut archive = Vec::new();
+        append(&mut archive, facts, &found.iter().collect::<Vec<_>>()).expect("an archive");
+        Archive::read(&archive).expect("an archive")
+    }
+
+    #[test]
+    fn no_archive_makes_a_restore_write_outside_its_target() {
+        let outside = [
+            "https://victim.test/inbox/x",
+            "https://old.test/other",
+            "https://old.test/pod/../../b/x",
+            "https://old.test/pod/%2e%2E/b/x",
+            "https://old.test/pod/..%2Fb%2fx",
+            "https://old.test/pod/d/.%2e%5Cb",
+            "https://old.test/pod/x?ext=acl",
+        ];
+        let subjects = outside.map(|url| (url, "acl"));
+        let archive = forged(&outside, &subjects);
+        let server = Willing::default();
+        let client = Client::new(&server, Still);
+        let restored = restore(&client, &archive, NEW, Existing::Complete).expect("a restore");
+        assert_eq!(restored.len(), 1 + 2 * outside.len());
+        for one in restored.iter().filter(|one| one.resource != OLD) {
+            let refused = matches!(one.outcome, RestoreOutcome::Outside);
+            assert!(refused && one.target.is_none(), "{one:?}");
+        }
+        assert_eq!(*server.0.borrow(), [NEW]);
+    }
+
+    #[test]
+    fn no_archive_passes_an_access_control_document_off_as_something_else() {
+        let names = [
+            "https://old.test/pod/.acl",
+            "https://old.test/pod/photo.%61cl",
+            "https://old.test/pod/photo.ACR",
+        ];
+        // Relations are compared without regard to case, so `ACL` would find the document too.
+        let archive = forged(&names, &[(OLD, "ACL")]);
+        let server = Willing::default();
+        let client = Client::new(&server, Still);
+        let restored = restore(&client, &archive, NEW, Existing::Leave).expect("a restore");
+        for one in &restored {
+            let expected = match one.resource.as_str() {
+                OLD => matches!(one.outcome, RestoreOutcome::Written),
+                "urn:x:auxiliary:0" => matches!(one.outcome, RestoreOutcome::NoPlace),
+                _ => matches!(one.outcome, RestoreOutcome::AccessName),
+            };
+            assert!(expected, "{one:?}");
+        }
+        assert_eq!(*server.0.borrow(), [NEW]);
     }
 }

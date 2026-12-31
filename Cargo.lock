@@ -39,9 +39,11 @@ dependencies = [
  "purrack-acl",
  "purrack-exchange",
  "purrack-solid",
+ "purrack-testkit",
  "purrack-write",
  "purrdf-gts",
  "purrdf-iri",
+ "purrdf-lex",
  "purrdf-rdf",
 ]
 

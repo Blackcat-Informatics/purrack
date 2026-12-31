@@ -4,8 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use purrack_exchange::{Clock, Fetch, FetchError};
-use purrack_solid::{Client, Container, ReadError, Resource};
+use purrack_solid::{Client, Container, ReadError, Resource, canonical_url};
 use purrdf_iri::parse;
+use purrdf_rdf::{RdfQuad, RdfTerm};
 
 use crate::date::http_date;
 use crate::error::ArchiveError;
@@ -16,6 +17,10 @@ use crate::read::Archive;
 
 /// The link relations whose targets belong to the resource that names them.
 const AUXILIARY: [&str; 2] = ["acl", "describedby"];
+/// The link relations of a listing that a server gives in pages.
+const PAGES: [&str; 2] = ["next", "prev"];
+const CONTAINS: &str = "http://www.w3.org/ns/ldp#contains";
+const PARTIAL_CONTENT: u16 = 206;
 const NOT_FOUND: u16 = 404;
 
 /// What the caller decides about an export.
@@ -34,7 +39,8 @@ pub struct ExportOptions<'a> {
 pub struct Exported {
     /// Whether the archive got a new export. It gets none if no resource changed.
     pub appended: bool,
-    /// Whether each listed resource was read, and each statement about what belongs to one.
+    /// Whether each listed resource was read, and each statement about what a container holds
+    /// and about what belongs to a resource.
     pub complete: bool,
     /// The number of resources with a new observation, those that are gone included.
     pub changed: usize,
@@ -55,7 +61,8 @@ pub struct Exported {
 ///
 /// A resource that cannot be read is recorded as [`Kind::Unreadable`], and the export goes on.
 /// A resource is recorded as [`Kind::Absent`] only if what named it before was read now and no
-/// longer leads to it, or is gone too.
+/// longer leads to it, or is gone too. A listing that can be incomplete proves nothing about what
+/// it leaves out.
 ///
 /// # Errors
 /// [`ArchiveError`]. The archive is then as it was.
@@ -88,6 +95,7 @@ pub fn export<F: Fetch, C: Clock>(
         found: BTreeMap::new(),
         named: BTreeMap::new(),
         doubtful: BTreeSet::new(),
+        partial: BTreeSet::new(),
         outside: BTreeSet::new(),
         complete: true,
     };
@@ -168,6 +176,8 @@ struct Walk<'a, F, C, T> {
     named: BTreeMap<String, Vec<(&'static str, String)>>,
     /// The resources whose field `Link` can name more than was read.
     doubtful: BTreeSet<String>,
+    /// The containers that can hold more than was read.
+    partial: BTreeSet<String>,
     outside: BTreeSet<String>,
     complete: bool,
 }
@@ -208,8 +218,7 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
                 };
                 let time = now(self.clock)?;
                 match answer {
-                    Ok(resource) if resource.url() != url => {
-                        // The host followed a redirect, so this is another resource.
+                    Ok(resource) if !is_whole(&resource, &url) => {
                         let status = Some(u64::from(resource.status()));
                         self.unreadable(url, status, Some(&parent), None, time);
                     }
@@ -242,44 +251,43 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
     fn auxiliaries(&mut self) -> Result<(), ArchiveError> {
         for (subject, targets) in core::mem::take(&mut self.named) {
             for (relation, target) in targets {
-                if self.found.contains_key(&target) {
+                let auxiliary = Some(Auxiliary {
+                    subject: subject.clone(),
+                    relation: relation.to_owned(),
+                });
+                if let Some(found) = self.found.get_mut(&target) {
+                    // A server can also list an auxiliary resource as a member.
+                    if found.auxiliary.is_none()
+                        && found.kind != Kind::Container
+                        && target != subject
+                    {
+                        found.auxiliary = auxiliary;
+                    }
                     continue;
                 }
                 if !target.starts_with(&self.root) || target.ends_with('/') {
+                    // It can be a resource below the root in a spelling that the client does not know.
+                    self.doubtful.insert(subject.clone());
                     self.outside.insert(target);
                     continue;
                 }
                 self.count()?;
                 let answer = self.client.get(&target);
                 let time = now(self.clock)?;
-                // The client asks for its own spelling of the URL, which is the one to compare.
-                let url = match &answer {
-                    Ok(resource) => resource.url(),
-                    Err(ReadError::Status(resource)) => resource.url(),
-                    Err(ReadError::Exchange { url, .. }) => url,
-                    Err(_) => &target,
-                };
-                let url = url.to_owned();
-                if self.found.contains_key(&url) {
-                    continue;
-                }
-                if !url.starts_with(&self.root) {
-                    self.outside.insert(url);
-                    continue;
-                }
-                let auxiliary = Some(Auxiliary {
-                    subject: subject.clone(),
-                    relation: relation.to_owned(),
-                });
                 match answer {
-                    Ok(resource) => {
+                    Ok(resource) if is_whole(&resource, &target) => {
                         let mut observation = observed(&resource, time);
                         observation.auxiliary = auxiliary;
-                        self.found.insert(url, observation);
+                        self.found.insert(target, observation);
+                    }
+                    Ok(resource) => {
+                        let status = Some(u64::from(resource.status()));
+                        self.unreadable(target, status, None, auxiliary, time);
                     }
                     // A server names the place of a document that nobody wrote yet.
-                    Err(ReadError::Status(resource)) if resource.status() == NOT_FOUND => {}
-                    Err(error) => self.unreadable(url, status(&error), None, auxiliary, time),
+                    Err(ReadError::Status(resource))
+                        if resource.status() == NOT_FOUND && resource.url() == target => {}
+                    Err(error) => self.unreadable(target, status(&error), None, auxiliary, time),
                 }
             }
         }
@@ -296,7 +304,12 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
         self.links(resource);
         let content = statements(resource).map_or(Content::None, Content::Graph);
         // Statements that the archive cannot hold are left out, and the export says so.
-        self.complete &= listing.misplaced.is_empty() && matches!(content, Content::Graph(_));
+        let is_whole = matches!(&content, Content::Graph(quads)
+            if listing.misplaced.is_empty() && is_whole_listing(resource, quads));
+        if !is_whole {
+            self.complete = false;
+            self.partial.insert(resource.url().to_owned());
+        }
         self.outside.extend(listing.misplaced);
         let members = listing.members.into_iter().map(|member| member.url);
         let url = resource.url().to_owned();
@@ -332,7 +345,10 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
         let mut targets = Vec::new();
         for relation in AUXILIARY {
             match resource.related(relation) {
-                Ok(urls) => targets.extend(urls.into_iter().map(|url| (relation, url))),
+                Ok(urls) => targets.extend(urls.into_iter().map(|url| {
+                    // The spelling of the client, in which each other URL here is.
+                    (relation, canonical_url(&url).unwrap_or(url))
+                })),
                 Err(_) => certain = false,
             }
         }
@@ -354,16 +370,21 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
         loop {
             let before = open.len();
             open.retain(|observation| {
-                let (named_by, is_auxiliary) = match (&observation.auxiliary, &observation.parent) {
-                    (Some(auxiliary), _) => (&auxiliary.subject, true),
-                    (None, Some(parent)) => (parent, false),
-                    (None, None) => return true,
+                let Observation {
+                    auxiliary, parent, ..
+                } = observation;
+                if auxiliary.is_none() && parent.is_none() {
+                    return true;
+                }
+                // Whatever led to the resource must be known to do so no longer.
+                let is_past = |by: &String, doubtful: &BTreeSet<String>| {
+                    let by_now = self.found.get(by);
+                    let was_read = by_now.is_some_and(|by| by.kind != Kind::Unreadable);
+                    gone.contains(by) || (was_read && !doubtful.contains(by))
                 };
-                let was_read = self.found.get(named_by).is_some_and(|by| {
-                    by.kind != Kind::Unreadable
-                        && !(is_auxiliary && self.doubtful.contains(named_by))
-                });
-                let is_gone = was_read || gone.contains(named_by);
+                let subject = auxiliary.as_ref().map(|auxiliary| &auxiliary.subject);
+                let is_gone = subject.is_none_or(|by| is_past(by, &self.doubtful))
+                    && parent.as_ref().is_none_or(|by| is_past(by, &self.partial));
                 if is_gone {
                     gone.insert(observation.resource.clone());
                 }
@@ -378,6 +399,30 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
 
 fn listing(resource: &Resource) -> Result<Container, ReadError> {
     Ok(Container::read(&*resource.dataset()?, resource.url()))
+}
+
+/// Whether an answer is the whole of the resource `url`. The host can follow a redirect, and then
+/// the answer is another resource.
+fn is_whole(resource: &Resource, url: &str) -> bool {
+    resource.url() == url && resource.status() != PARTIAL_CONTENT
+}
+
+/// Whether a listing states all that the container holds. It does not if the server gives it in
+/// pages, or if it says what a container of a name holds that the client does not know.
+fn is_whole_listing(resource: &Resource, quads: &[RdfQuad]) -> bool {
+    let has_pages = PAGES.iter().any(|relation| {
+        let pages = resource.related(relation);
+        pages.map_or(true, |pages| !pages.is_empty())
+    });
+    // A server can also state the members of a container in this one.
+    let is_known = |subject: &RdfTerm| {
+        matches!(subject, RdfTerm::Iri(iri)
+            if canonical_url(iri).is_some_and(|iri| iri.starts_with(resource.url())))
+    };
+    let mut contains = quads.iter().filter(|quad| quad.predicate == CONTAINS);
+    !has_pages
+        && resource.status() != PARTIAL_CONTENT
+        && contains.all(|quad| is_known(&quad.subject) && matches!(quad.object, RdfTerm::Iri(_)))
 }
 
 /// The status of the answer behind an error, if one came.

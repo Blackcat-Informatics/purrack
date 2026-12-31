@@ -556,7 +556,8 @@ pub(crate) fn http_url(url: &str) -> Result<Iri, ReadError> {
 /// scheme and host, no default port, escaped dots read as dots, dot segments
 /// removed, a root path for an origin, and no fragment. `None` if the text is
 /// not an absolute URL of HTTP or HTTPS, or has userinfo.
-pub(crate) fn canonical(url: &str) -> Option<String> {
+#[must_use]
+pub fn canonical(url: &str) -> Option<String> {
     let iri = parse_uri(url).ok()?;
     let scheme = iri.scheme()?.to_ascii_lowercase();
     if scheme != "http" && scheme != "https" {

@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
+/// The last second of the year 9999.
+const LAST: i64 = 253_402_300_799;
+
 /// The seconds since the Unix epoch of an HTTP date in the form that RFC 9110 section 5.6.7
 /// requires a sender to write, such as `Sun, 06 Nov 1994 08:49:37 GMT`. `None` for any other
 /// text, including the two obsolete forms.
@@ -53,7 +56,9 @@ pub(crate) fn http_date(text: &str) -> Option<i64> {
     let year = if month <= 2 { year - 1 } else { year };
     let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
     let days = 365 * year + year / 4 - year / 100 + year / 400 + day_of_year - 719_468;
-    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
+    let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second;
+    // The archive writes no time after the year 9999, which its leap second would be.
+    (seconds <= LAST).then_some(seconds)
 }
 
 #[cfg(test)]
@@ -68,6 +73,7 @@ mod tests {
             ("Thu, 01 Jan 1970 00:00:00 GMT", 0),
             ("Tue, 29 Feb 2000 23:59:59 GMT", 951_868_799),
             ("Thu, 31 Dec 2026 12:00:00 GMT", 1_798_718_400),
+            ("Fri, 31 Dec 9999 23:59:59 GMT", 253_402_300_799),
         ] {
             assert_eq!(http_date(text), Some(seconds), "{text}");
         }
@@ -78,6 +84,7 @@ mod tests {
             "Sun, 06 Nov 1994 24:00:00 GMT",
             "Sun, 06 Nov 1994 08:49:37 CET",
             "Sun, +6 Nov 1994 08:49:37 GMT",
+            "Fri, 31 Dec 9999 23:59:60 GMT",
             "",
         ] {
             assert_eq!(http_date(text), None, "{text}");

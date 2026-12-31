@@ -19,7 +19,11 @@ purrack-solid = { path = "../purrack-solid" }
 purrack-write = { path = "../purrack-write" }
 purrdf-gts.workspace = true
 purrdf-iri.workspace = true
+purrdf-lex.workspace = true
 purrdf-rdf.workspace = true
+
+[dev-dependencies]
+purrack-testkit = { path = "../purrack-testkit" }
 
 [lints]
 workspace = true

@@ -16,4 +16,4 @@ pub use error::ArchiveError;
 pub use export::{ExportOptions, Exported, export};
 pub use observation::{Auxiliary, Content, Kind, Observation};
 pub use read::Archive;
-pub use restore::{RestoreOutcome, Restored, restore};
+pub use restore::{Existing, RestoreOutcome, Restored, restore};

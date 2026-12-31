@@ -9,8 +9,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use purrack_archive::{
-    Archive, ArchiveError, Content, ExportOptions, Exported, Kind, RestoreOutcome, Restored,
-    export, restore,
+    Archive, ArchiveError, Content, Existing, ExportOptions, Exported, Kind, RestoreOutcome,
+    Restored, export, restore,
 };
 use purrack_exchange::{Clock, Fetch, FetchError, Fetched, Fetching, Unavailable, UnixTime, Verb};
 use purrack_solid::Client;
@@ -40,6 +40,12 @@ struct Pod {
     forbidden: RefCell<BTreeSet<String>>,
     /// A line of the field `Link` that each resource gets besides its own.
     link: Cell<Option<&'static str>>,
+    /// Whether a listing also has the auxiliary resources.
+    lists_all: Cell<bool>,
+    /// How the server writes the start of its URLs in links and listings.
+    spelling: Cell<&'static str>,
+    /// Resources that the host is led away from, to a page of another server.
+    moved: RefCell<BTreeSet<String>>,
 }
 
 impl Pod {
@@ -51,6 +57,9 @@ impl Pod {
             resources: RefCell::default(),
             forbidden: RefCell::default(),
             link: Cell::new(None),
+            lists_all: Cell::new(false),
+            spelling: Cell::new(root),
+            moved: RefCell::default(),
         }
     }
 
@@ -119,15 +128,23 @@ impl Pod {
         url.ends_with(self.access) || url.ends_with(self.description)
     }
 
+    fn spelled(&self, url: &str) -> String {
+        url.replacen(self.root, self.spelling.get(), 1)
+    }
+
     fn listing(&self, url: &str) -> Vec<u8> {
         let resources = self.resources.borrow();
         let members = resources.keys().filter(|member| {
             member.strip_prefix(url).is_some_and(|name| {
                 let name = name.strip_suffix('/').unwrap_or(name);
-                !name.is_empty() && !name.contains('/') && !self.is_auxiliary(member)
+                let is_listed = self.lists_all.get() || !self.is_auxiliary(member);
+                !name.is_empty() && !name.contains('/') && is_listed
             })
         });
-        let line = |member| format!("<{url}> <http://www.w3.org/ns/ldp#contains> <{member}> .\n");
+        let line = |member: &String| {
+            let (url, member) = (self.spelled(url), self.spelled(member));
+            format!("<{url}> <http://www.w3.org/ns/ldp#contains> <{member}> .\n")
+        };
         members.map(line).collect::<String>().into_bytes()
     }
 
@@ -135,11 +152,11 @@ impl Pod {
         let mut headers = Vec::new();
         let mut field = |name: &str, value: String| headers.push((name.to_owned(), value));
         if !self.is_auxiliary(url) {
-            field("link", format!("<{url}{}>; rel=\"acl\"", self.access));
-            field(
-                "link",
-                format!("<{url}{}>; rel=\"describedby\"", self.description),
-            );
+            let names = [("acl", self.access), ("describedby", self.description)];
+            for (relation, ending) in names {
+                let place = self.spelled(&format!("{url}{ending}"));
+                field("link", format!("<{place}>; rel=\"{relation}\""));
+            }
         }
         if url == self.root {
             let class = "http://www.w3.org/ns/pim/space#Storage";
@@ -168,7 +185,11 @@ impl Pod {
         Fetched {
             status,
             headers,
-            final_url: None,
+            final_url: self
+                .moved
+                .borrow()
+                .contains(url)
+                .then(|| "https://login.test/".to_owned()),
             body,
         }
     }
@@ -284,9 +305,16 @@ fn a_restored_pod_has_the_same_graphs_and_bytes_at_the_old_root_and_at_a_new_one
     assert_eq!(note.parent.as_deref(), Some(OLD));
 
     // The new server gives its auxiliary resources names of another form.
-    for (root, access, description) in [(OLD, ".acl", ".meta"), (NEW, ",access", ",about")] {
+    // The caller can write the new root in another spelling than the client does.
+    let spelled = "https://NEW.test:443/";
+    for (asked, root, access, description) in [
+        (OLD, OLD, ".acl", ".meta"),
+        (NEW, NEW, ",access", ",about"),
+        (spelled, NEW, ".acl", ".meta"),
+    ] {
         let target = Pod::empty(root, access, description);
-        let restored = restore(&target.client(), &archive, root).expect("a restore");
+        let client = target.client();
+        let restored = restore(&client, &archive, asked, Existing::Leave).expect("a restore");
         assert_eq!(restored.len(), 12);
         for one in &restored {
             let written = matches!(one.outcome, RestoreOutcome::Written);
@@ -313,10 +341,14 @@ fn a_restore_leaves_what_exists_and_reports_what_the_server_refuses() {
     target.put("https://new.test/note", TURTLE, b"<a> <b> <c> .".to_vec());
     target.put("https://new.test/.acl", TURTLE, Vec::new());
     target.forbid("files/one");
-    let restored = restore(&target.client(), &archive, NEW).expect("a restore");
+    let restored = restore(&target.client(), &archive, NEW, Existing::Leave).expect("a restore");
     let outcome = |name: &str| outcome(&restored, &format!("{OLD}{name}"));
-    for name in ["", "note", ".acl"] {
+    for name in ["", "note"] {
         assert!(matches!(outcome(name), RestoreOutcome::Exists), "{name}");
+    }
+    for name in [".acl", "note.meta"] {
+        let kept = matches!(outcome(name), RestoreOutcome::NotCreated);
+        assert!(kept, "{name}");
     }
     let refused = outcome("files/one");
     assert!(matches!(
@@ -329,6 +361,98 @@ fn a_restore_leaves_what_exists_and_reports_what_the_server_refuses() {
     let (_, note) = resources.get("https://new.test/note").expect("the note");
     assert_eq!(note, b"<a> <b> <c> .");
     assert!(!resources.contains_key("https://new.test/files/two"));
+}
+
+#[test]
+fn a_restore_changes_the_rules_of_an_existing_container_only_if_it_is_asked_to() {
+    let archive = Pod::filled(OLD, ".acl", ".meta").archive();
+    let target = Pod::empty(NEW, ".acl", ".meta");
+    for name in ["", "files/"] {
+        target.put(&format!("{NEW}{name}"), "", Vec::new());
+    }
+    let tax = "https://new.test/files/tax";
+    target.put(tax, "text/plain", b"private".to_vec());
+    let rules = |target: &Pod| {
+        let resources = target.resources.borrow();
+        let rules = ["", "files/"].map(|name| format!("{NEW}{name}.acl"));
+        rules.map(|url| resources.contains_key(&url))
+    };
+    let client = target.client();
+    let restored = restore(&client, &archive, NEW, Existing::Leave).expect("a restore");
+    for name in [".acl", "files/.acl"] {
+        let outcome = outcome(&restored, &format!("{OLD}{name}"));
+        assert!(matches!(outcome, RestoreOutcome::NotCreated), "{outcome:?}");
+    }
+    assert_eq!(rules(&target), [false, false]);
+
+    // The second run finds all resources, and writes the two documents that are missing.
+    let restored = restore(&client, &archive, NEW, Existing::Complete).expect("a restore");
+    let written = restored
+        .iter()
+        .filter(|one| matches!(one.outcome, RestoreOutcome::Written));
+    let written: Vec<_> = written.map(|one| one.resource.as_str()).collect();
+    let documents = [".acl", "files/.acl"].map(|name| format!("{OLD}{name}"));
+    assert_eq!(written, [documents[1].as_str(), documents[0].as_str()]);
+    assert_eq!(rules(&target), [true, true]);
+}
+
+#[test]
+fn a_listed_access_control_document_is_restored_as_one() {
+    let source = Pod::filled(OLD, ".acl", ".meta");
+    source.lists_all.set(true);
+    let archive = source.archive();
+    let url = "https://old.test/pod/files/.acl";
+    let document = archive.observation(url).expect("the document");
+    assert_eq!(
+        document.parent.as_deref(),
+        Some("https://old.test/pod/files/")
+    );
+    assert_eq!(
+        document.auxiliary.as_ref().map(|a| a.relation.as_str()),
+        Some("acl")
+    );
+
+    let target = Pod::empty(NEW, ",access", ".meta");
+    let restored = restore(&target.client(), &archive, NEW, Existing::Leave).expect("a restore");
+    assert!(matches!(outcome(&restored, url), RestoreOutcome::Written));
+    let resources = target.resources.borrow();
+    assert!(resources.contains_key("https://new.test/files/,access"));
+    assert!(!resources.contains_key("https://new.test/files/.acl"));
+}
+
+#[test]
+fn no_spelling_of_a_url_and_no_partial_listing_makes_a_resource_count_as_gone() {
+    let pod = Pod::filled(OLD, ".acl", ".meta");
+    let mut bytes = Vec::new();
+    let _ = pod.export(&mut bytes, "urn:x:first").expect("an export");
+    let gone = |bytes: &[u8]| {
+        let archive = Archive::read(bytes).expect("an archive");
+        let gone = archive.observations().filter(|o| !o.is_live());
+        gone.map(|o| o.resource.clone()).collect::<Vec<_>>()
+    };
+    // The client reads the first as its own URLs. It does not know the others as those.
+    for (spelling, complete) in [
+        ("https://OLD.test:443/pod/", true),
+        ("https://old.test/%70od/", false),
+        ("http://old.test/pod/", false),
+    ] {
+        let mut bytes = bytes.clone();
+        pod.spelling.set(spelling);
+        let found = pod.export(&mut bytes, "urn:x:second").expect("an export");
+        assert_eq!(found.complete, complete, "{spelling}");
+        assert!(gone(&bytes).is_empty(), "{spelling}");
+    }
+    pod.spelling.set(OLD);
+
+    // The listing is the first of its pages, and the host is led away from the description.
+    pod.remove("blank");
+    pod.link.set(Some("<?page=2>; rel=\"next\""));
+    let meta = "https://old.test/pod/note.meta";
+    pod.moved.borrow_mut().insert(meta.to_owned());
+    let found = pod.export(&mut bytes, "urn:x:second").expect("an export");
+    assert!(!found.complete);
+    assert_eq!(found.unreadable, [meta]);
+    assert_eq!(gone(&bytes), Vec::<String>::new());
 }
 
 #[test]
@@ -384,7 +508,7 @@ fn a_later_export_records_changes_and_gives_a_tombstone_to_what_is_gone() {
     assert!(matches!(&blank.content, Content::Bytes(bytes) if bytes == b"new"));
 
     let target = Pod::empty(NEW, ".acl", ".meta");
-    let restored = restore(&target.client(), &archive, NEW).expect("a restore");
+    let restored = restore(&target.client(), &archive, NEW, Existing::Leave).expect("a restore");
     assert_eq!(restored.len(), 5);
 
     // A resource that comes back is live again.
@@ -487,7 +611,7 @@ fn a_policy_document_for_the_root_is_restored_as_a_policy() {
     source.put(url, TURTLE, policy.as_bytes().to_vec());
     let archive = source.archive();
     let target = Pod::empty(OLD, ".acr", ".meta");
-    let restored = restore(&target.client(), &archive, OLD).expect("a restore");
+    let restored = restore(&target.client(), &archive, OLD, Existing::Leave).expect("a restore");
     // As WAC, the document would be refused, since it gives nobody the control of the root.
     assert!(matches!(outcome(&restored, url), RestoreOutcome::Written));
     assert_eq!(contents(&target.archive()), contents(&archive));

@@ -13,7 +13,8 @@ use purrdf_gts::v2::{self, ContainerWriteError, FoldError, ProfileViolation};
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ArchiveError {
-    /// The URL of the root does not end in a slash, so it names no container.
+    /// The URL of the root names no container: it does not end in a slash, or it is not one of
+    /// HTTP.
     NotContainer {
         /// The URL.
         url: String,
@@ -59,7 +60,7 @@ pub enum ArchiveError {
 impl fmt::Display for ArchiveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotContainer { url } => write!(f, "<{url}> does not end in a slash"),
+            Self::NotContainer { url } => write!(f, "<{url}> is not the URL of a container"),
             Self::Root(error) => write!(f, "the root container was not read: {error}"),
             Self::Name { value } => write!(f, "{value:?} is not an absolute IRI"),
             Self::Limit { limit } => {
