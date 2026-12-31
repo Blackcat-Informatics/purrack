@@ -284,8 +284,11 @@ impl<F: Fetch, C: Clock> Client<F, C> {
 
     /// Find the access control document of a resource, to write it with
     /// [`Client::write_access`]. The requests are those of [`Client::access_control`] for the
-    /// URL without its query. A query names the same document as its path, and a server states
-    /// that a resource is the root of a storage only for the URL of the storage itself.
+    /// URL without its query, since a server states that a resource is the root of a storage
+    /// only for the URL of the storage itself. The client assumes that the document of a path
+    /// controls every query on it, for which WAC states no rule. If a server gives a query its
+    /// own document, this finds the document of the path. [`AccessTarget::resource`] names the
+    /// resource that a write changes.
     ///
     /// The result is `None` if the resource answers 404 or names no document, since no
     /// document can then be written. If the document that it names answers 404, the result
