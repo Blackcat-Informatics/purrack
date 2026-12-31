@@ -1,0 +1,38 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "messages": ["{\"@context\":[\"https://www.w3.org/ns/activitystreams\",\"https://www.w3.org/ns/solid/notification/v1\"],\"id\":\"urn:1798737219173:https://pod.test/notes/b\",\"type\":\"Create\",\"object\":\"https://pod.test/notes/b\",\"state\":\"\\\"1798737219162-text/plain\\\"\",\"published\":\"2026-12-31T17:13:39.173Z\"}"],
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "target": "https://pod.test/.notifications/WebSocketChannel2023/",
+        "headers": [
+          ["accept", "application/ld+json"],
+          ["content-type", "application/ld+json"]
+        ],
+        "body": "{\"@context\":[\"https://www.w3.org/ns/solid/notifications-context/v1\"],\"type\":\"WebSocketChannel2023\",\"topic\":[\"https://pod.test/notes/b\"]}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          ["Vary", "Accept,Authorization,Origin"],
+          ["X-Powered-By", "Community Solid Server"],
+          ["Accept-Ranges", "bytes"],
+          ["Access-Control-Allow-Origin", "*"],
+          ["Access-Control-Allow-Credentials", "true"],
+          ["Access-Control-Expose-Headers", "Accept-Patch,Accept-Post,Accept-Put,Allow,Content-Range,ETag,Last-Modified,Link,Location,Updates-Via,WAC-Allow,Www-Authenticate"],
+          ["Content-Type", "application/ld+json"],
+          ["Link", "<https://pod.test/.notifications/StreamingHTTPChannel2023/b0>; rel=\"http://www.w3.org/ns/solid/terms#updatesViaStreamingHttp2023\""],
+          ["Date", "Thu, 31 Dec 2026 17:13:39 GMT"],
+          ["Connection", "keep-alive"],
+          ["Keep-Alive", "timeout=65"],
+          ["Transfer-Encoding", "chunked"]
+        ],
+        "body": "{\"@context\":[\"https://www.w3.org/ns/solid/notification/v1\"],\"id\":\"https://pod.test/.notifications/WebSocketChannel2023/5aca2f7d-33cb-4568-80a1-d5dd0fd0c881\",\"type\":\"http://www.w3.org/ns/solid/notifications#WebSocketChannel2023\",\"topic\":\"https://pod.test/notes/b\",\"receiveFrom\":\"wss://pod.test/.notifications/WebSocketChannel2023/5aca2f7d-33cb-4568-80a1-d5dd0fd0c881\",\"endAt\":\"2027-01-14T17:13:39.106Z\"}"
+      }
+    }
+  ]
+}
