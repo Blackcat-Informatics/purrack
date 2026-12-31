@@ -379,7 +379,7 @@ fn decode_digest(text: &str) -> Option<[u8; 32]> {
 }
 
 /// The text is base64 with padding, and not base64url.
-fn decode_certificate(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn decode_certificate(text: &str) -> Option<Vec<u8>> {
     let text = text.as_bytes();
     let mut der = vec![0; decoded_len(text, Whitespace::Refuse).ok()?];
     decode_to_slice(text, Whitespace::Refuse, &mut der).ok()?;

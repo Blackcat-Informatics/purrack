@@ -60,6 +60,10 @@ container if the container may still hold the resource and an earlier observatio
 member, or if nothing else leads to it.
 A resource that was read by one of the two names keeps the other one while that may still name it.
 
+The rule for a replaced access control document comes before the others: a malformed field `Link` of
+the resource does not keep the old one in its place. A resource can have several descriptions, so
+an old description that is kept stays one next to a new one.
+
 The archive holds one subject for each resource. If several named it, and the one in the archive no
 longer does, the export does not know that another one did.
 
@@ -67,7 +71,9 @@ The caller gives the name of the export and the IRI of the agent. The same answe
 times give the same bytes. A failed export leaves the archive as it was.
 
 The export follows no pages of a listing and sends no conditional request, so each export reads
-each resource again. A listing has the size limit of the client, and `Client::with_max_body` sets
+each resource again. It compares graphs with a search of limited size. If a graph has so many blank
+nodes alike that the search ends without an answer, the graph counts as changed, and each export
+records it again. A listing has the size limit of the client, and `Client::with_max_body` sets
 the limit of any other resource.
 
 ## Read
@@ -128,6 +134,9 @@ Each write needs what comes before it:
    root is the last write. If an archive states several documents for one resource, the first by its
    URL is written, and the others are reported as `Exists`, or as `Unknown` if the first one takes
    the access away.
+
+If an archive states several descriptions of one resource, they can go to the same place on the
+server. The first one written stays, and the others are reported as `Exists`.
 
 Descriptions that describe each other have no first one. With `Existing::Leave` they are reported
 as not created, and with `Existing::Complete` those that a container has as members are written.
