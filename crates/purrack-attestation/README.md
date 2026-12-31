@@ -111,6 +111,7 @@ and it leaves these rules to the caller:
   signed with another, so its `x5c` rule is not applied.
 
 It also does not check the content of `evidence`, whether every attribute is about the subject, or
-the duration of a short-lived attestation. It does not read a status list, the mdoc encoding of PID
+the duration of a short-lived attestation. It does not read a status list, which
+`purrack-status` does. It also does not read the mdoc encoding of PID
 or a mobile driving licence. Type metadata is checked by
 [`TypeMetadata`](purrack_sdjwt::TypeMetadata).

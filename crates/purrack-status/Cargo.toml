@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+# SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+[package]
+name = "purrack-status"
+description = "Token Status Lists: the status of a credential, read from a signed list with its freshness and range"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[dependencies]
+purrack-exchange = { path = "../purrack-exchange" }
+purrack-sdjwt = { path = "../purrack-sdjwt" }
+purrdf-iri.workspace = true
+purrdf-lex.workspace = true
+thin-rust-base64.workspace = true
+thin-rust-deflate.workspace = true
+
+[lints]
+workspace = true

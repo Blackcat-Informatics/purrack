@@ -30,8 +30,12 @@ impl fmt::Debug for Jws<'_> {
 }
 
 impl<'a> Jws<'a> {
-    /// Read `text` and check its algorithm.
-    pub(crate) fn read(text: &'a str, algorithms: &[&str]) -> Result<Self, SdJwtError> {
+    /// Read the compact form in `text`, and check that its algorithm is one of `algorithms`.
+    /// `none` is refused even if it is there. The signature is not checked.
+    ///
+    /// # Errors
+    /// [`SdJwtError::Form`], [`SdJwtError::Algorithm`] or [`SdJwtError::Critical`].
+    pub fn read(text: &'a str, algorithms: &[&str]) -> Result<Self, SdJwtError> {
         let form = SdJwtError::Form;
         let (message, signature) = text.rsplit_once('.').ok_or(form)?;
         let (header, claims) = message.split_once('.').ok_or(form)?;
