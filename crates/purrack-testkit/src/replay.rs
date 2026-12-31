@@ -6,7 +6,9 @@
 use core::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use purrack_exchange::{FetchError, Fetched, Fetching, Unavailable, Verb};
 use purrdf_lex::json::{self, Limits, Object, Value};
+use purrdf_sparql_eval::HttpMethod;
 use purrdf_sparql_eval::{
     HttpExchange, HttpExchangeRequest, HttpFailure, HttpOutcome, HttpResponse, HttpStatus,
     TrippedGovernor,
@@ -317,6 +319,55 @@ fn proof_problem(proof: &str) -> Option<&'static str> {
     holds
         .is_err()
         .then_some("has a signature that does not hold")
+}
+
+/// The recorded answers as the bounded client of a host gives them.
+///
+/// The answer is that of [`HttpExchange`]. A body over `max_body` is refused as too large. The
+/// time limit is not applied, since a recorded answer comes at once.
+impl purrack_exchange::Fetch for &Replay {
+    fn fetch(&self, request: Fetching<'_>) -> Result<Fetched, FetchError> {
+        let method = match request.verb {
+            Verb::Get => HttpMethod::Get,
+            Verb::Post => HttpMethod::Post,
+        };
+        let outcome = HttpExchange::exchange(
+            self,
+            HttpExchangeRequest {
+                method,
+                target: request.url,
+                fixed_headers: request.headers,
+                profile_headers: &[],
+                body: request.body,
+                timeout: request.timeout,
+                stop: None,
+            },
+        );
+        let Ok(HttpOutcome::Response(response)) = outcome else {
+            return Err(FetchError::Unavailable(Unavailable {
+                what: "recorded answer",
+            }));
+        };
+        let status = response.status.code();
+        if response.body.len() > request.max_body {
+            let head = Fetched {
+                status,
+                headers: response.headers,
+                final_url: response.final_url,
+                body: Vec::new(),
+            };
+            return Err(FetchError::TooLarge {
+                limit: request.max_body,
+                response: Box::new(head),
+            });
+        }
+        Ok(Fetched {
+            status,
+            headers: response.headers,
+            final_url: response.final_url,
+            body: response.body,
+        })
+    }
 }
 
 fn read_exchange(item: &Value) -> Result<Exchange, String> {

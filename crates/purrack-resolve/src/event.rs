@@ -4,9 +4,8 @@
 //! What an event of the network changes about an account.
 
 use purrack_atproto::Object;
-use purrack_exchange::TxtLookup;
+use purrack_exchange::{Clock, Fetch, TxtLookup};
 use purrack_identity::{Account, AccountStatus, Confirmation};
-use purrdf_sparql_eval::HttpExchange;
 
 use crate::error::ResolveError;
 use crate::resolver::Resolver;
@@ -24,7 +23,7 @@ pub enum EventOutcome {
     Identity(Result<Confirmation, ResolveError>),
 }
 
-impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
+impl<F: Fetch, T: TxtLookup, C: Clock> Resolver<F, T, C> {
     /// Apply one event of `com.atproto.sync.subscribeRepos` to `account`. `kind` is the type
     /// in the header of the event, and `event` its body. `now` is the time in milliseconds
     /// since the Unix epoch, from the clock that the account uses.
@@ -49,9 +48,12 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
                 None => EventOutcome::Ignored,
             },
             "#identity" if event.text("did") == Some(did.as_str()) => {
-                EventOutcome::Identity(match self.identity(did) {
-                    Ok(identity) => {
-                        let confirmation = self.confirm(&identity);
+                let found = self
+                    .budget()
+                    .and_then(|budget| Ok((self.identity_within(did, budget)?, budget)));
+                EventOutcome::Identity(match found {
+                    Ok((identity, budget)) => {
+                        let confirmation = self.confirm_within(&identity, Some(budget));
                         if !account.refresh(identity, now) {
                             // The clock went back, so the last document must not stand.
                             account.refute(now);
