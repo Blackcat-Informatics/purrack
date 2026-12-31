@@ -31,7 +31,7 @@ European Digital Identity Wallet, over the credentials of
 | [ETSI EN 319 412-5 V2.6.1](https://www.etsi.org/deliver/etsi_en/319400_319499/31941205/02.06.01_60/en_31941205v020601p.pdf), clause 4.2, with clauses 4.5 and 8.3 of TS 119 412-6 | The statements of a certificate about the role of its subject |
 | [ETSI EN 319 412-1 V1.6.1](https://www.etsi.org/deliver/etsi_en/319400_319499/31941201/01.06.01_60/en_31941201v010601p.pdf), clause 5.1.4 | The structure of `iss_reg_id` |
 | [PID Rulebook 1.7](https://github.com/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog/blob/288d7b5d0cf6688a844bf596935fd2ae359fc9ba/rulebooks/pid/pid-rulebook.md), chapters 2 and 4 | The claims `address.house_number`, `trust_anchor` and `attestation_legal_category` |
-| [ETSI TS 119 602 V1.1.1](https://www.etsi.org/deliver/etsi_ts/119600_119699/119602/01.01.01_60/ts_119602v010101p.pdf), clauses 6 and annex D | The list of the providers of PID and its profile |
+| [ETSI TS 119 602 V1.1.1](https://www.etsi.org/deliver/etsi_ts/119600_119699/119602/01.01.01_60/ts_119602v010101p.pdf), clause 6 and annex D | The list of the providers of PID and its profile |
 | [ETSI TS 119 182-1 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119100_119199/11918201/01.02.01_60/ts_11918201v010201p.pdf), clauses 5 and 6.3 | The header of the signature of that list |
 | [Errata of the Commission](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications) to these texts, as published on 17 December 2026 | How its conformance tests read them. See [Errata](#errata) |
 
@@ -138,11 +138,14 @@ of the certificate that the caller trusts to sign it, the present time and the h
 number that the caller accepted before. It accepts the list only with these checks, and each
 refusal is a [`TrustedListError`] of its own:
 
-- The signature is ES256. Its header has `iat` and names the trusted certificate.
+- The signature is ES256. Its header has `iat` and names the trusted certificate, and it has
+  none of the header parameters that the crate refuses.
 - The certificate is valid. Its country is `EU` and its organisation is a name of the scheme
   operator.
 - The scheme has the values of the profile. `NextUpdate` is ahead, and at most six calendar
-  months after the date of issue.
+  months after the date of issue. A date of issue in the future is not refused.
+- The scheme has no `SchemeExtensions`. The crate reads none and cannot tell a critical one,
+  which a reader must not pass over.
 - The sequence number is not below the one that the caller gives. The caller keeps
   [`TrustedList::sequence_number`] for the next read.
 - Each service is one for issuance or revocation of PID, and states no status.

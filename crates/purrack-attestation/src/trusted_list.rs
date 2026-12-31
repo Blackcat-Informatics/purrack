@@ -65,6 +65,8 @@ pub enum TrustedListError {
     SignerPeriod,
     /// This member is absent, has another form, or has a value that the profile does not allow.
     Field(&'static str),
+    /// The scheme has extensions. The crate reads none, and cannot tell a critical one.
+    SchemeExtension,
     /// The time of the next update is not after the time that the caller gives.
     Expired,
     /// The sequence number is below the one that the caller accepted before.
@@ -97,6 +99,7 @@ impl fmt::Display for TrustedListError {
             }
             Self::SignerPeriod => f.write_str("the trusted certificate is not valid now"),
             Self::Field(name) => write!(f, "the list has no acceptable `{name}`"),
+            Self::SchemeExtension => f.write_str("the scheme has an extension"),
             Self::Expired => f.write_str("the list is past its next update"),
             Self::Sequence { stated, least } => {
                 write!(f, "the sequence number {stated} is below {least}")
@@ -153,14 +156,21 @@ impl TrustedList {
     ///
     /// The list is accepted only if all of this holds:
     ///
-    /// - The algorithm is ES256. The header has `iat`, no `sigT`, no `x5t` and no `crit`.
+    /// - The algorithm is ES256. The header has `iat`, and no `sigT`, `sigD`, `b64`, `x5t` or
+    ///   `crit`.
     /// - The header names `signer_der`, and its key signed the list.
     /// - The certificate is valid at `now`. Its country is `EU` and its organisation is a name
     ///   of the scheme operator, by TS 119 602, clause 6.8.0.
     /// - The scheme has the values of table D.1. A pointer to the list is one whose qualifier
     ///   has the type of this list, since the crate does not know the address of the list.
+    ///   `SchemeInformationURI` has at least two entries, for the information about the list and
+    ///   for its earlier instances. The crate does not compare them.
+    /// - The scheme has no `SchemeExtensions`. TS 119 602, clause 6.3.17, asks to refuse a list
+    ///   with a critical extension that is not known, and the JSON form does not say how an
+    ///   extension states that it is critical.
     /// - `NextUpdate` is after `now`, not before `ListIssueDateTime`, and at most six calendar
-    ///   months after it. A closed list, with no next update, is refused.
+    ///   months after it. A closed list, with no next update, is refused. A date of issue after
+    ///   `now` is not refused, and neither is such an `iat`.
     /// - `LoTESequenceNumber` is at least 1 and not below `last_accepted`.
     /// - Each service states a type of table D.3 and no status. A service without a type is
     ///   refused, since its certificates could be for either purpose.
@@ -186,6 +196,9 @@ impl TrustedList {
             .ok_or(TrustedListError::Field("ListAndSchemeInformation"))?;
         check_signer(&signer, scheme, now)?;
         check_scheme(scheme)?;
+        if scheme.contains_key("SchemeExtensions") {
+            return Err(TrustedListError::SchemeExtension);
+        }
         let next_update = check_times(scheme, now)?;
         let sequence_number = check_sequence(scheme, last_accepted)?;
         Ok(Self {
@@ -231,7 +244,8 @@ fn check_signature<'a>(
     if header.get("iat").and_then(Value::as_u64).is_none() {
         return Err(TrustedListError::SigningTime);
     }
-    for name in ["sigT", "x5t"] {
+    // `sigD` and `b64` need `crit`, which the reader refuses, so they stand alone here.
+    for name in ["sigT", "sigD", "b64", "x5t"] {
         if header.contains_key(name) {
             return Err(TrustedListError::Header(name));
         }

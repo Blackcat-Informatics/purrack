@@ -217,6 +217,8 @@ fn a_header_without_its_signing_time_or_with_a_refused_parameter_is_refused() {
         (r#""iat":"now","at""#, TrustedListError::SigningTime),
         (r#""sigT":"x","iat""#, TrustedListError::Header("sigT")),
         (r#""x5t":"x","iat""#, TrustedListError::Header("x5t")),
+        (r#""sigD":{},"iat""#, TrustedListError::Header("sigD")),
+        (r#""b64":false,"iat""#, TrustedListError::Header("b64")),
     ] {
         let header = header(COMMISSION).replace(r#""iat""#, new);
         assert_eq!(read_with_header(&header).unwrap_err(), error, "{new}");
@@ -306,12 +308,22 @@ fn each_scheme_field_of_the_pid_profile_is_checked() {
         (pointer, "[{}]", "PointersToOtherLoTE"),
         ("2026-09-01T00:00:00Z", "2026-09-01", "ListIssueDateTime"),
         (next, "2027-03-01T00:00:00+00:00", "NextUpdate"),
+        // Before the date of issue.
+        (next, "2026-08-31T23:59:59Z", "NextUpdate"),
+        (r#""SchemeOperatorName""#, r#""Name""#, "SchemeOperatorName"),
         (r#""2027-03-01T00:00:00Z""#, "null", "NextUpdate"),
         (r#"Number": 7"#, r#"Number": 0"#, "LoTESequenceNumber"),
     ] {
         let refused = refusal(&changed(old, new));
         assert_eq!(refused, TrustedListError::Field(name), "{new}");
     }
+}
+
+#[test]
+fn a_list_with_a_scheme_extension_is_refused() {
+    let extension = r#""SchemeExtensions": [{"critical": true}], "SchemeTerritory""#;
+    let refused = refusal(&changed(r#""SchemeTerritory""#, extension));
+    assert_eq!(refused, TrustedListError::SchemeExtension);
 }
 
 #[test]
@@ -376,6 +388,11 @@ fn a_provider_without_its_name_services_or_certificates_is_refused() {
     let services = r#""TrustedEntityServices""#;
     let information = r#""ServiceInformation""#;
     for (old, new, name) in [
+        (
+            r#""TrustedEntitiesList": ["#,
+            r#""TrustedEntitiesList": 1, "Other": ["#,
+            "TrustedEntitiesList",
+        ),
         (r#""TEName""#, r#""Name""#, "TEName"),
         (services, r#""Services""#, "TrustedEntityServices"),
         (information, r#""Information""#, "ServiceInformation"),
