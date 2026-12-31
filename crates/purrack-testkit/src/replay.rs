@@ -348,13 +348,21 @@ impl purrack_exchange::Fetch for &Replay {
                 what: "recorded answer",
             }));
         };
+        let status = response.status.code();
         if response.body.len() > request.max_body {
+            let head = Fetched {
+                status,
+                headers: response.headers,
+                final_url: response.final_url,
+                body: Vec::new(),
+            };
             return Err(FetchError::TooLarge {
                 limit: request.max_body,
+                response: Box::new(head),
             });
         }
         Ok(Fetched {
-            status: response.status.code(),
+            status,
             headers: response.headers,
             final_url: response.final_url,
             body: response.body,

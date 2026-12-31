@@ -6,7 +6,7 @@
 use core::time::Duration;
 
 use purrack_atproto::{Did, Handle};
-use purrack_exchange::{Clock, Fetch, Fetched, Fetching, TxtLookup, Verb};
+use purrack_exchange::{Clock, Fetch, FetchError, Fetched, Fetching, TxtLookup, Verb};
 use purrack_identity::{
     Account, Answer, Confirmation, Discovery, DocumentError, Endpoint, History, Identity, Lookup,
     Method, MethodError, Network, PlcError, PlcProblem, VerifySignature,
@@ -79,8 +79,9 @@ impl<F: Fetch, T: TxtLookup, C: Clock> Resolver<F, T, C> {
     }
 
     /// Set the time that one call may take in all, across its requests. A request gets no more
-    /// time than the call has left, and after the deadline no request is sent. The deadline is
-    /// a time of the host's clock, so a clock that runs back moves it.
+    /// time than the call has left, and after the deadline no request is sent. An answer that
+    /// arrives after the deadline is still used. The deadline is a time of the host's clock, so
+    /// a clock that runs back moves it.
     #[must_use]
     pub const fn with_deadline(mut self, lookup: Duration) -> Self {
         self.lookup = lookup;
@@ -179,7 +180,7 @@ impl<F: Fetch, T: TxtLookup, C: Clock> Resolver<F, T, C> {
     /// # Errors
     /// [`PublishError`] if the directory refuses, or if its answer is not known.
     pub fn publish(&self, next: &History) -> Result<(), PublishError> {
-        let budget = self.budget().map_err(PublishError::Unknown)?;
+        let budget = self.budget().map_err(PublishError::NotSent)?;
         self.publish_within(next, budget)
     }
 
@@ -203,14 +204,18 @@ impl<F: Fetch, T: TxtLookup, C: Clock> Resolver<F, T, C> {
         }
         let url = Method::Plc.document_url(next.did(), &self.directory);
         let body = operation.signed.to_json();
-        let sent = self.send(
-            Verb::Post,
-            &url,
-            &headers,
-            body.as_bytes(),
-            SMALL_BODY,
-            budget,
-        );
+        // The time is fixed before the request, so a request that cannot start is not sent.
+        let timeout = self.remaining(budget).map_err(PublishError::NotSent)?;
+        let sent = self
+            .dispatch(
+                Verb::Post,
+                &url,
+                &headers,
+                body.as_bytes(),
+                SMALL_BODY,
+                timeout,
+            )
+            .map_err(ResolveError::Fetch);
         let unknown = |error| Err(PublishError::Unknown(error));
         match sent {
             // Another address answered, so nobody knows what the directory got.
@@ -253,9 +258,10 @@ impl<F: Fetch, T: TxtLookup, C: Clock> Resolver<F, T, C> {
     /// [`HandleError`] if the handle names no one account, or if the account does not name
     /// it back.
     pub fn account_of(&self, handle: &Handle) -> Result<Identity, HandleError> {
-        let budget = self.budget().map_err(|_error| HandleError::Unresolved)?;
+        // Without a clock the discovery holds no answer, and a reserved handle is still refused.
+        let budget = self.budget().ok();
         let discovery = self
-            .discover_within(handle, Some(budget))
+            .discover_within(handle, budget)
             .ok_or(HandleError::Reserved)?;
         let did = match discovery.answer() {
             Answer::Did(did) => did.clone(),
@@ -263,6 +269,8 @@ impl<F: Fetch, T: TxtLookup, C: Clock> Resolver<F, T, C> {
             Answer::Ambiguous => return Err(HandleError::Ambiguous),
             Answer::Unavailable => return Err(HandleError::Unresolved),
         };
+        // An answer of a DID needs a clock, so the budget is there.
+        let budget = budget.ok_or(HandleError::Unresolved)?;
         match self.identity_within(&did, budget) {
             Ok(identity) => match identity.confirm(&discovery, self.network) {
                 Confirmation::Confirmed(_) => Ok(identity),
@@ -455,20 +463,41 @@ impl<F: Fetch, T: TxtLookup, C: Clock> Resolver<F, T, C> {
         budget: Budget,
     ) -> Result<Fetched, ResolveError> {
         let timeout = self.remaining(budget)?;
-        self.fetch
-            .fetch(Fetching {
-                verb,
-                url: target,
-                headers,
-                body,
-                timeout,
-                max_body,
-            })
+        self.dispatch(verb, target, headers, body, max_body, timeout)
             .map_err(ResolveError::Fetch)
+    }
+
+    /// Make one request with `timeout`. An answer over `max_body` is read as its status when
+    /// that status is not a success, since the engine then needs no body of it.
+    fn dispatch(
+        &self,
+        verb: Verb,
+        target: &str,
+        headers: &[(&'static str, &str)],
+        body: &[u8],
+        max_body: usize,
+        timeout: Duration,
+    ) -> Result<Fetched, FetchError> {
+        let request = Fetching {
+            verb,
+            url: target,
+            headers,
+            body,
+            timeout,
+            max_body,
+        };
+        match self.fetch.fetch(request) {
+            Err(FetchError::TooLarge { response, .. })
+                if !(200..=299).contains(&response.status) =>
+            {
+                Ok(*response)
+            }
+            other => other,
+        }
     }
 }
 
-/// Whether the host must follow `status` to another address.
+/// Whether `status` is a redirect, which the engine follows itself to an admitted address.
 const fn is_redirect(status: u16) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
 }

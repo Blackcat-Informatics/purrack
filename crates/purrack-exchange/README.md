@@ -31,7 +31,7 @@ assert_eq!(tag.to_string(), r#""v1""#);
 | --- | --- |
 | Clock | The host gives the time in microseconds since the Unix epoch. It may repeat and run back |
 | Entropy | The host fills a buffer with random bytes, or reports that it cannot |
-| HTTP requests | The host makes each request of `Fetch` within the time limit and the body limit that the engine sets. It stops reading a body that is over its limit and returns `FetchError::TooLarge`, never a shortened body. The time runs from the call to the last byte. It follows no redirect |
+| HTTP requests | The host makes each request of `Fetch` within the time limit and the body limit that the engine sets. It stops reading a body that is over its limit and returns `FetchError::TooLarge`, with the status and headers it read, never a shortened body. The time runs from the call to the last byte. It follows no redirect |
 | TXT records | The host asks DNS and limits the time and the size of the answer. A name without records gives an empty list. No answer is an error, also on a host without DNS |
 | Field lines | A function reads one line. A malformed line is refused whole, with the place of the fault. The other lines are not affected. A host that joins the lines with commas, as `fetch` does, loses that separation |
 | Text | The host decodes the bytes of a value as UTF-8, or maps each byte to one character. Both give the same structure. An entity tag goes back in the encoding in which it came |

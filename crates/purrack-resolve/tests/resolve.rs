@@ -22,6 +22,7 @@ use purrack_testkit::Replay;
 const NETWORK: Network = Network::Development;
 const CAT: &str = "did:web:cat.test";
 const DOG: &str = "did:plc:ewvi7nxzyoun6zhxrhs64oiz";
+const MAX_SMALL: usize = 4 * 1024;
 const DOG_URL: &str = "https://plc.test/did:plc:ewvi7nxzyoun6zhxrhs64oiz";
 const CAT_URL: &str = "https://cat.test/.well-known/did.json";
 const HANDLE_URL: &str = "https://tom.test/.well-known/atproto-did";
@@ -297,10 +298,61 @@ fn a_body_over_its_limit_is_refused_as_too_large() {
         resolver.identity(&did(DOG))
     });
     let limit = purrack_identity::MAX_DOCUMENT_BYTES;
-    assert_eq!(
-        answer.err(),
-        Some(ResolveError::Fetch(FetchError::TooLarge { limit }))
+    assert!(
+        matches!(
+            answer,
+            Err(ResolveError::Fetch(FetchError::TooLarge { limit: seen, .. })) if seen == limit
+        ),
+        "a success over the limit is refused"
     );
+}
+
+/// An answer that is not a success gives its status whatever its length, so that the server
+/// still says that the DID or the handle has no record.
+#[test]
+fn an_error_page_of_any_length_keeps_its_status() {
+    let long = "x".repeat(MAX_SMALL + 1);
+    for code in [404, 410] {
+        let answer = with(NO_DNS, &[status(DOG_URL, code, &long)], |resolver| {
+            resolver.identity(&did(DOG))
+        });
+        assert!(
+            answer.is_err_and(|error| error.is_absence()),
+            "status {code} gives no document"
+        );
+    }
+    let answer = with(NO_DNS, &[status(HANDLE_URL, 404, &long)], |resolver| {
+        resolver.discover(&tom()).map(|discovery| discovery.https)
+    });
+    assert_eq!(answer, Some(Answer::Absent));
+}
+
+/// A redirect is followed whatever the length of its body.
+#[test]
+fn a_redirect_with_a_long_body_is_still_followed() {
+    const ONE: &str = "https://web.test/hop1";
+    let long = "x".repeat(MAX_SMALL + 1);
+    let to_one = exchange(
+        HANDLE_URL,
+        &format!(
+            r#""response":{{"status":302,"headers":[["Location","{ONE}"]],"body":{}}}"#,
+            quoted(&long)
+        ),
+    );
+    let answer = with(NO_DNS, &[to_one, status(ONE, 200, CAT)], |resolver| {
+        resolver.discover(&tom()).map(|discovery| discovery.https)
+    });
+    assert_eq!(answer, Some(Answer::Did(did(CAT))));
+}
+
+/// A handle answer over its limit gives no DID, even when its first part is one.
+#[test]
+fn a_handle_answer_over_its_limit_is_not_read() {
+    let padded = format!("{CAT}{}", " ".repeat(MAX_SMALL));
+    let answer = with(NO_DNS, &[status(HANDLE_URL, 200, &padded)], |resolver| {
+        resolver.discover(&tom()).map(|discovery| discovery.https)
+    });
+    assert_eq!(answer, Some(Answer::Unavailable));
 }
 
 #[test]

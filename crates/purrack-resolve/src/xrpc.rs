@@ -68,6 +68,9 @@ impl From<ResolveError> for XrpcError {
             ResolveError::Method(_) => Self::invalid("the method does not serve such a DID"),
             ResolveError::NotFound => Self::of(400, "DidNotFound", "there is no such DID"),
             ResolveError::Gone => Self::of(400, "DidDeactivated", "the DID ended"),
+            ResolveError::Clock(_) => {
+                Self::of(500, "InternalServerError", "the server has no clock")
+            }
             _ => Self::upstream("the server of the DID gave no valid answer"),
         }
     }
@@ -79,6 +82,9 @@ impl From<PublishError> for XrpcError {
             PublishError::Refused(_) => Self::invalid("the directory refused the operation"),
             PublishError::Unknown(_) => {
                 Self::upstream("it is not known whether the directory took the operation")
+            }
+            PublishError::NotSent(_) => {
+                Self::upstream("the operation was not sent to the directory")
             }
         }
     }

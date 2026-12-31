@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
-//! The HTTP request that a protocol engine gives to its host, with the two bounds of a lookup.
+//! The HTTP request that a protocol engine gives to its host, with the time and body limits of
+//! one request.
 
 use core::fmt;
 use core::time::Duration;
@@ -62,6 +63,10 @@ pub enum FetchError {
     TooLarge {
         /// The limit that was exceeded.
         limit: usize,
+        /// The status, the headers and the address that answered, with an empty body. An
+        /// engine that needs no body of an answer that is not a success can read the status
+        /// from it.
+        response: Box<Fetched>,
     },
 }
 
@@ -70,7 +75,7 @@ impl fmt::Display for FetchError {
         match self {
             Self::Unavailable(error) => error.fmt(f),
             Self::Timeout => f.write_str("the request took longer than its time limit"),
-            Self::TooLarge { limit } => {
+            Self::TooLarge { limit, .. } => {
                 write!(f, "the body is longer than the limit of {limit} bytes")
             }
         }
@@ -85,8 +90,8 @@ impl core::error::Error for FetchError {}
 /// not check them again, so the tests of the host must show that it keeps them.
 ///
 /// - **Body length.** The host stops reading once the body is longer than
-///   [`Fetching::max_body`], and returns [`FetchError::TooLarge`]. It never returns a body that
-///   is cut short and reports success.
+///   [`Fetching::max_body`], and returns [`FetchError::TooLarge`] with the status and headers
+///   that it read. It never returns a body that is cut short and reports success.
 /// - **Time.** The host gives up after [`Fetching::timeout`], counted from the call to the last
 ///   byte of the body, and returns [`FetchError::Timeout`]. The time to find the server and to
 ///   connect counts too.
@@ -94,6 +99,9 @@ impl core::error::Error for FetchError {}
 ///   `Location` header, so that the engine checks each address that it visits.
 pub trait Fetch {
     /// Make the request and read the whole answer, within both bounds.
+    ///
+    /// The engine calls this only while the time of its call is not spent, so a
+    /// [`FetchError::Timeout`] always comes from a request that was sent.
     ///
     /// # Errors
     /// [`FetchError`] for an answer that is not complete, or one that is over its limit.

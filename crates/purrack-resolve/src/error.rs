@@ -68,9 +68,12 @@ impl core::error::Error for ResolveError {}
 pub enum PublishError {
     /// The directory refused the operation with this status. Nothing changed.
     Refused(u16),
-    /// The directory may have taken the operation. Read the
+    /// The request was sent, and the directory may have taken the operation. Read the
     /// [history](crate::Resolver::history) before another try.
     Unknown(ResolveError),
+    /// The request was never sent, because the time of the call had run out or the host told
+    /// no time. The directory has not changed.
+    NotSent(ResolveError),
 }
 
 impl fmt::Display for PublishError {
@@ -83,6 +86,7 @@ impl fmt::Display for PublishError {
                 )
             }
             Self::Unknown(error) => write!(f, "the operation is not confirmed: {error}"),
+            Self::NotSent(error) => write!(f, "the operation was not sent: {error}"),
         }
     }
 }

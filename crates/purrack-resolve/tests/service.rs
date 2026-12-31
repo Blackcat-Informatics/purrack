@@ -365,7 +365,9 @@ fn nothing_is_sent_after_the_deadline_of_a_call() {
     at_deadline(log(&history), &|resolver| {
         let sent =
             resolver.submit_plc_operation(&account, operation.clone(), START + HOUR, &verify);
-        assert_eq!(sent.map_err(|error| error.status), Err(502));
+        let error = sent.expect_err("the operation is not sent");
+        assert_eq!(error.status, 502);
+        assert_eq!(error.message, "the operation was not sent to the directory");
     });
     let key = SigningKey(public(SERVER));
     let identity = Identity::describe(did.clone(), &handle("tom.test"), key, None, endpoint(HERE));
