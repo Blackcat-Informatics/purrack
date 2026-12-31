@@ -33,6 +33,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "purrack-atoauth"
+version = "0.1.0"
+dependencies = [
+ "purrack-atproto",
+ "purrack-identity",
+ "purrdf-iri",
+ "purrdf-lex",
+ "thin-rust-base64",
+ "thin-rust-sha2",
+]
+
+[[package]]
 name = "purrack-atproto"
 version = "0.1.0"
 dependencies = [
