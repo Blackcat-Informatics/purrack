@@ -287,6 +287,11 @@ fn a_claim_in_another_form_is_refused_on_both_sides() {
         // A shared secret, and no key.
         ("cnf", r#"{"jwk":{"kty":"oct"}}"#, "cnf"),
         ("cnf", r#"{"jwk":{"kty":"x","k":"AA"}}"#, "cnf"),
+        (
+            "cnf",
+            r#"{"jwk":{"kty":"RSA","n":"AA","e":"AQAB","p":"AA"}}"#,
+            "cnf",
+        ),
         ("cnf", r#"{"jwk":{}}"#, "cnf"),
         ("status", "1", "status"),
         ("iat", r#""now""#, "iat"),
@@ -471,6 +476,14 @@ fn a_disputed_rule_refuses_nothing_unless_the_caller_asks_for_it() {
 #[test]
 fn a_claim_of_no_common_attribute_needs_a_domestic_type() {
     let common = r#"["urn:eudi:pid:1"]"#;
+    // An entry of `aka_vcts` does not make the common type a domestic one.
+    let mut foreign = person("tax_class", Some("4"));
+    foreign.push(
+        "aka_vcts".to_owned(),
+        json::read(r#"["urn:test:x"]"#).unwrap(),
+    );
+    let error = Err(AttestationError::Domestic);
+    assert_eq!(check_issuance(Kind::Pid, &issuance(foreign)), error);
     for (name, value) in [
         ("tax_class", "4"),
         ("category", r#""resident""#),
@@ -490,7 +503,7 @@ fn a_claim_of_no_common_attribute_needs_a_domestic_type() {
         assert_eq!(check_issuance(Kind::Pid, &own), Ok(()), "{name}");
     }
     let technical = r#"{"iat":1789000000,"jti":"j","sub":"s","evidence":[],"oneTime":null,
-        "status":{}}"#;
+        "status":{"status_list":{"idx":0,"uri":"https://provider.test/status"}}}"#;
     let mut claims = object(PERSON);
     for (name, value) in object(technical).iter() {
         claims.push(name.to_owned(), value.clone());
@@ -633,6 +646,42 @@ fn no_claim_repeats_what_a_qualified_certificate_says() {
             assert_eq!(check_issuance(kind, &one), expected, "{kind:?}");
         }
     }
+}
+
+#[test]
+fn a_holder_cannot_hide_the_choice_of_use_or_of_status() {
+    let qualified = r#","sub":"s","category":"urn:etsi:esi:eaa:eu:qualified""#;
+    let status = r#","status":{"status_list":{"idx":0,"uri":"https://ages.test/1"}}"#;
+    for (name, more) in [("oneTime", status), ("shortLived", "")] {
+        let claims = age(&format!(r#"{qualified}{more},"{name}":null"#));
+        let mut one = issuance(claims);
+        let pointer: &'static str = Box::leak(format!("/{name}").into_boxed_str());
+        one.hideable = Box::leak(vec![pointer].into_boxed_slice());
+        let error = Err(AttestationError::Hideable(name));
+        assert_eq!(check_issuance(Kind::Qualified, &one), error);
+    }
+}
+
+#[test]
+fn a_status_names_its_list_or_nothing_is_said() {
+    let qualified = r#","sub":"s","category":"urn:etsi:esi:eaa:eu:qualified""#;
+    let check = |status: &str| {
+        check_issuance(
+            Kind::Qualified,
+            &issuance(age(&format!("{qualified},{status}"))),
+        )
+    };
+    assert_eq!(
+        check(r#""status":{"status_list":{"idx":0,"uri":"https://ages.test/1"}}"#),
+        Ok(())
+    );
+    let form = Err(AttestationError::Form("status"));
+    assert_eq!(check(r#""status":{}"#), form);
+    assert_eq!(check(r#""status":{"status_list":{"idx":0,"uri":1}}"#), form);
+    assert_eq!(
+        check(r#""status":{"status_list":{"uri":"https://ages.test/1"}}"#),
+        form
+    );
 }
 
 #[test]

@@ -354,7 +354,8 @@ pub(crate) fn check_complete(claims: &Object, hideable: &[&str]) -> Result<(), A
     if !types.contains(&PID_TYPE) {
         return Err(AttestationError::Missing("aka_vcts"));
     }
-    if types == [PID_TYPE] && !is_common(claims) {
+    // The common type is `vct`, and an `aka_vcts` entry does not make the credential domestic.
+    if claims.get("vct").and_then(Value::as_str) == Some(PID_TYPE) && !is_common(claims) {
         return Err(AttestationError::Domestic);
     }
     let has_place = ["country", "region", "locality"]
@@ -413,7 +414,7 @@ fn is_common(claims: &Object) -> bool {
 
 /// Refuse what the Rulebook adds to the common type, because the law asks for a domestic type.
 pub(crate) fn check_published_text(claims: &Object) -> Result<(), AttestationError> {
-    if types_of(claims).map_err(AttestationError::Type)? != [PID_TYPE] {
+    if claims.get("vct").and_then(Value::as_str) != Some(PID_TYPE) {
         return Ok(());
     }
     for name in RULEBOOK {

@@ -35,7 +35,8 @@ European Digital Identity Wallet, over the credentials of
 - `nbf` and `exp` are mandatory. `aud` is not allowed.
 - `oneTime` and `shortLived` have the value null. No attestation has both `status` and
   `shortLived`. A qualified or public-sector one has one of them.
-- The holder cannot hide a claim of [`NEVER_HIDEABLE`](purrack_sdjwt::NEVER_HIDEABLE).
+- The holder cannot hide a claim of [`NEVER_HIDEABLE`](purrack_sdjwt::NEVER_HIDEABLE), nor `oneTime`
+  or `shortLived`, which state the issuer's choice of use.
 - `cnf` holds the public key of the holder as a JWK, with no private or shared key. An attestation without `cnf` is not bound
   to a key.
 - The header of a qualified or public-sector attestation has `x5u` and `x5t#S256`. The crate
@@ -103,6 +104,9 @@ and it leaves these rules to the caller:
 - A qualified or public-sector attestation states the name, the country and the registration
   number of its issuer in the certificate or in claims.
 - `iss_reg_id` has the structure of ETSI EN 319 412-1.
+- `status` is checked for its `status_list` only. Another mechanism is not checked.
+- A non-qualified attestation signed with a qualified certificate cannot be told apart from one
+  signed with another, so its `x5c` rule is not applied.
 
 It also does not check the content of `evidence`, whether every attribute is about the subject, or
 the duration of a short-lived attestation. It does not read a status list, the mdoc encoding of PID

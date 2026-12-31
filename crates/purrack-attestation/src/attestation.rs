@@ -203,7 +203,8 @@ fn check_complete(
     hideable: &[&str],
 ) -> Result<(), AttestationError> {
     check(kind, typ, header, claims)?;
-    for name in NEVER_HIDEABLE {
+    // The choice of use and of status is the issuer's, so the holder cannot hide it either.
+    for name in NEVER_HIDEABLE.into_iter().chain(["oneTime", "shortLived"]) {
         let is_in = |pointer: &str| {
             let rest = pointer.strip_prefix('/')?.strip_prefix(name)?;
             Some(rest.is_empty() || rest.starts_with('/'))
@@ -262,7 +263,16 @@ fn check(
     check_form(claims, "cnf", |value| {
         value.get("jwk").is_some_and(is_public_key)
     })?;
-    check_form(claims, "status", |value| value.as_object().is_some())?;
+    check_form(claims, "status", |value| {
+        let Some(status) = value.as_object().filter(|status| !status.is_empty()) else {
+            return false;
+        };
+        // Other mechanisms are not checked here, see the Limits of the README.
+        status.get("status_list").is_none_or(|list| {
+            list.get("idx").is_some_and(|idx| idx.as_u64().is_some())
+                && list.get("uri").is_some_and(is_text)
+        })
+    })?;
     refuse(claims, "aud")?;
     if claims.contains_key("shortLived") {
         refuse(claims, "status")?;
@@ -330,7 +340,7 @@ fn is_time(value: &Value) -> bool {
 /// Whether `key` is a JWK that shows no secret: neither a private key nor a symmetric one.
 fn is_public_key(key: &Value) -> bool {
     let kind = key.get("kty").and_then(Value::as_str);
-    let has_secret = ["d", "k", "priv"]
+    let has_secret = ["d", "k", "priv", "p", "q"]
         .iter()
         .any(|name| key.get(name).is_some());
     kind.is_some_and(|kind| kind != "oct") && !has_secret
