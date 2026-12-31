@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 
+use purrack_exchange::{Clock, Unavailable, UnixTime};
 use purrack_notify::{
     Connection, Connector, DecodeError, Features, Kind, SubscriptionRequest, Unconnected,
 };
@@ -13,11 +14,20 @@ use purrack_testkit::Replay;
 
 const CHANNEL: &str = "WebSocketChannel2023";
 
+/// A clock that stands still.
+struct Still;
+
+impl Clock for Still {
+    fn now(&self) -> Result<UnixTime, Unavailable> {
+        Ok(UnixTime::from_micros(0))
+    }
+}
+
 /// Run `test` over a file, and check that it sent exactly the recorded requests.
 #[expect(clippy::expect_used, reason = "a broken file must stop the test")]
-fn with(file: &str, test: impl FnOnce(Client<&Replay>)) {
+fn with(file: &str, test: impl FnOnce(Client<&Replay, Still>)) {
     let replay = Replay::from_json(file).expect("a file of exchanges");
-    test(Client::new(&replay));
+    test(Client::new(&replay, Still));
     assert_eq!(replay.finish(), Ok(()));
 }
 
@@ -122,7 +132,7 @@ fn a_target_that_is_no_notification_description_is_passed_over_and_a_malformed_l
             .expect_err("a channel type that the service does not offer");
         assert!(matches!(
             refusal,
-            ReadError::Status(ref response) if response.status().code() == 422
+            ReadError::Status(ref response) if response.status() == 422
         ));
     });
 }
@@ -198,7 +208,7 @@ fn a_recording_of_community_solid_server_runs_from_discovery_to_its_messages() {
         let refusal = client.subscribe(SERVICE, &hook).expect_err("a refusal");
         assert!(matches!(
             refusal,
-            ReadError::Status(ref response) if response.status().code() == 422
+            ReadError::Status(ref response) if response.status() == 422
         ));
     });
 }

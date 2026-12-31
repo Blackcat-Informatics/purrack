@@ -55,7 +55,7 @@ fn draws_after(count: u8) -> Host {
 #[test]
 fn a_login_ends_in_an_authenticated_read_and_the_token_stays_with_its_origin() {
     let replay = Replay::from_json(include_str!("pod/login-code.json")).expect("exchanges");
-    let client = Client::new(&replay);
+    let client = Client::new(&replay, Host::default());
     let profile = client
         .profile("https://pod.test/card#me")
         .expect("a profile");
@@ -92,14 +92,14 @@ fn a_login_ends_in_an_authenticated_read_and_the_token_stays_with_its_origin() {
     let session = session
         .allow("https://POD.test:443/any")
         .expect("an origin");
-    let client = Client::new(session);
+    let client = Client::new(session, Host::default());
     // The server refuses the first proof for its nonce, and gives a new one with the answer.
     let note = client.get(&format!("{NOTE}?v=1")).expect("the note");
     assert_eq!(note.body(), b"private");
     // A refusal for another reason is not tried again.
     assert!(matches!(
         client.get(NOTE),
-        Err(ReadError::Status(response)) if response.status().code() == 403
+        Err(ReadError::Status(response)) if response.status() == 403
     ));
     // The recorded request to another origin has no token.
     let other = client.get("https://other.test/").expect("another server");
@@ -111,7 +111,7 @@ fn a_login_ends_in_an_authenticated_read_and_the_token_stays_with_its_origin() {
 #[test]
 fn an_agent_logs_in_with_its_secret_and_reads() {
     let replay = Replay::from_json(include_str!("pod/login-agent.json")).expect("exchanges");
-    let client = Client::new(&replay);
+    let client = Client::new(&replay, Host::default());
     let profile = client.profile("https://pod.test/agent#me");
     let issuer = profile.expect("a profile").oidc_issuers.remove(0);
     let provider = client.provider(&issuer).expect("a provider");
@@ -126,7 +126,9 @@ fn an_agent_logs_in_with_its_secret_and_reads() {
     let session = Session::new(&replay, &tokens, key(), draws_after(1));
     let session = session.allow(NOTE).expect("an origin");
     assert!(!format!("{session:?}").contains("a2"));
-    let note = Client::new(session).get(NOTE).expect("the note");
+    let note = Client::new(session, Host::default())
+        .get(NOTE)
+        .expect("the note");
     assert_eq!(note.body(), b"private");
     assert_eq!(replay.finish(), Ok(()));
 }
@@ -140,7 +142,7 @@ fn a_token_is_refused_if_the_profile_lists_another_issuer() {
     );
     assert_ne!(file, other);
     let replay = Replay::from_json(&other).expect("exchanges");
-    let client = Client::new(&replay);
+    let client = Client::new(&replay, Host::default());
     let provider = client.provider("https://login.test/").expect("a provider");
     let application = Application {
         id: "https://app.test/id",
@@ -171,7 +173,7 @@ fn a_token_is_refused_if_the_profile_lists_another_issuer() {
 #[test]
 fn a_token_from_another_address_is_refused() {
     let replay = Replay::from_json(include_str!("pod/login-redirect.json")).expect("exchanges");
-    let client = Client::new(&replay);
+    let client = Client::new(&replay, Host::default());
     let provider = client.provider("https://login.test/").expect("a provider");
     let application = Application {
         id: "agent",
@@ -188,7 +190,7 @@ fn a_token_from_another_address_is_refused() {
 #[test]
 fn an_issuer_with_a_password_is_not_shown_in_an_error() {
     let replay = Replay::from_json(r#"{"exchanges": []}"#).expect("exchanges");
-    let client = Client::new(&replay);
+    let client = Client::new(&replay, Host::default());
     let refused = client.provider("https://user:hunter2@login.test/");
     let shown = format!("{refused:?}");
     // The fault is the userinfo and not the scheme, so the error does not name HTTPS.
@@ -206,7 +208,7 @@ fn a_nonce_that_a_proof_cannot_carry_is_not_kept_for_later_requests() {
     let tokens = Tokens::read(true, r#"{"access_token":"a2","token_type":"DPoP"}"#);
     let session = Session::new(&replay, &tokens.expect("a token"), key(), draws_after(1));
     let session = session.allow(NOTE).expect("an origin");
-    let client = Client::new(session);
+    let client = Client::new(session, Host::default());
     assert_eq!(client.get(NOTE).expect("the first").body(), b"first");
     assert_eq!(client.get(NOTE).expect("the second").body(), b"second");
     drop(client);
@@ -217,7 +219,7 @@ fn a_nonce_that_a_proof_cannot_carry_is_not_kept_for_later_requests() {
 fn metadata_from_another_address_is_refused() {
     let file = include_str!("pod/login-metadata-redirect.json");
     let replay = Replay::from_json(file).expect("exchanges");
-    let refused = Client::new(&replay).provider("https://login.test/");
+    let refused = Client::new(&replay, Host::default()).provider("https://login.test/");
     assert!(matches!(
         refused,
         Err(LoginError::Flow(FlowError::Redirected))
@@ -243,7 +245,7 @@ fn the_authorization_server_is_found_on_the_second_line_of_the_field() {
         ]}
     }]}"#;
     let replay = Replay::from_json(file).expect("exchanges");
-    let refused = Client::new(&replay).get("https://pod.test/a");
+    let refused = Client::new(&replay, Host::default()).get("https://pod.test/a");
     let Err(ReadError::Status(response)) = refused else {
         panic!("no refusal by status");
     };
@@ -255,7 +257,7 @@ fn the_authorization_server_is_found_on_the_second_line_of_the_field() {
 #[test]
 fn a_provider_over_plain_http_is_refused_before_a_request_is_sent() {
     let replay = Replay::from_json(r#"{"exchanges": []}"#).expect("exchanges");
-    let client = Client::new(&replay);
+    let client = Client::new(&replay, Host::default());
     let refused = client.provider("http://login.test/");
     assert!(matches!(
         refused,

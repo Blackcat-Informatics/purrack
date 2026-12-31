@@ -20,7 +20,6 @@ purrack-oidc = { path = "../purrack-oidc" }
 purrdf-iri.workspace = true
 purrdf-lex.workspace = true
 purrdf-rdf.workspace = true
-purrdf-sparql-eval.workspace = true
 purrdf-xsd.workspace = true
 
 [dev-dependencies]
