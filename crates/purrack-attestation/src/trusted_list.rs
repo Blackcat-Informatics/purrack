@@ -232,6 +232,7 @@ impl TrustedList {
     ///
     /// A listed certificate of an authority does not match a certificate that it issued. A
     /// provider revokes a certificate by having it removed, so only a newer list shows that.
+    /// The name is for people. Two providers can have the same one, so do not compare names.
     ///
     /// # Errors
     /// [`TrustedListError::Expired`] once `now` reaches [`TrustedList::next_update`]. A list
@@ -253,8 +254,8 @@ impl TrustedList {
     ///
     /// This is the certificate part of the check of a status list, which `purrack-status`
     /// reads. The caller also checks that `signer` is valid at `now` and that its key signed
-    /// the status list. A provider that signs both with one certificate lists it for both
-    /// services.
+    /// the status list, and asks again at each use of a status list that is kept. A provider
+    /// that signs both with one certificate lists it for both services.
     ///
     /// # Errors
     /// [`TrustedListError::Expired`], as [`TrustedList::provider`].

@@ -16,7 +16,7 @@ use purrack_attestation::{
 };
 use purrack_exchange::UnixTime;
 use purrack_sdjwt::{Es256SigningKey, Jws, SdJwtError, SigningKey};
-use purrack_status::{Freshness, Reference, Status, StatusListToken, Trust};
+use purrack_status::{Freshness, Reference, Status, StatusError, StatusListToken, Trust};
 use purrdf_lex::json::{self, Value};
 use thin_rust_base64::{
     Whitespace, decode_to_slice, decoded_len, encode_url_to_slice, encoded_url_len,
@@ -242,6 +242,8 @@ fn a_provider_states_the_status_of_its_own_credentials() {
     let other = der(COMMISSION);
     assert_eq!(list.may_state_status(&issuer, &other, NOW), Ok(false));
     assert_eq!(list.may_state_status(&signer, &signer, NOW), Ok(false));
+    // A certificate for issuance alone does not state a status.
+    assert_eq!(list.may_state_status(&issuer, &issuer, NOW), Ok(false));
 
     let trusted = |token: &Jws<'_>| {
         let header = token.protected_header();
@@ -256,9 +258,11 @@ fn a_provider_states_the_status_of_its_own_credentials() {
                 certificate.is_valid_at(NOW) && key.is_some_and(|key| key.has_signed(token))
             })
     };
+    // Both providers have the same name, so the digest of the certificate names the issuer.
+    let name = url(&Sha256::digest(&issuer));
     let trust = Trust {
         algorithms: &["ES256"],
-        credential_issuer: "Identity",
+        credential_issuer: &name,
         issuer: &trusted,
         max_list_bytes: 1 << 10,
     };
@@ -274,12 +278,13 @@ fn a_provider_states_the_status_of_its_own_credentials() {
             r#"{{"status":{{"status_list":{{"idx":{index},"uri":"https://status.test/1"}}}}}}"#
         );
         let claims = json::read(&claims).unwrap();
-        let reference = Reference::of(claims.as_object().unwrap(), "Identity").unwrap();
+        let reference = Reference::of(claims.as_object().unwrap(), &name).unwrap();
         let read = token.status(&reference.unwrap(), &freshness);
         assert_eq!(read, Ok(status));
     }
     // The key is that of the signer above, but no provider of this credential lists it.
-    assert!(StatusListToken::read(&status_list(COMMISSION), &trust).is_err());
+    let refused = StatusListToken::read(&status_list(COMMISSION), &trust).unwrap_err();
+    assert_eq!(refused, StatusError::Signature);
 }
 
 #[test]

@@ -158,17 +158,22 @@ nothing.
 
 ## Revocation
 
-- **A credential.** Its claim `status` names a status list, which
-  [`purrack-status`](../purrack-status/README.md) reads. In the check that this crate asks of the
-  caller, accept the signer of the list only if [`TrustedList::may_state_status`] holds for the
+- **A credential.** Its claim `status` can name a status list, which
+  [`purrack-status`](../purrack-status/README.md) reads. In the check `Trust::issuer` of that
+  crate, accept the signer of the list only if [`TrustedList::may_state_status`] holds for the
   certificate of the issuer of the credential and that of the signer, the certificate of the
   signer is valid, and its key signed the list.
+  - Check the first two again at each use of a status list that is kept, with the newest trusted
+    list. `purrack-status` asks for the signer only when it reads the list.
+  - The name that links a status list to a credential, `Trust::credential_issuer`, is one that no
+    two issuers share, such as the SHA-256 digest of the certificate of the issuer. The name that
+    [`TrustedList::provider`] gives is not unique.
+  - A credential can have no claim `status`, or another mechanism in it. Neither says that the
+    credential is valid. The caller decides if it accepts such a credential.
 - **A certificate.** A provider of PID that is no longer one, or a certificate that it gave up,
-  is removed from the list. Read the newer list with the sequence number that was accepted
-  before, so that an older one is not accepted again.
-
-Neither a CRL nor OCSP is checked, for the certificate that signs the list or for a listed one,
-because `thin-rust-x509` 0.1.0 does not decode distribution points.
+  is removed from the list. A list that is kept still has it until `NextUpdate`, which can be six
+  months, so fetch the list more often. Read the newer list with the sequence number that was
+  accepted before, so that an older one is not accepted again.
 
 ## Limits
 
