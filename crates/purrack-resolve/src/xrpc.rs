@@ -6,13 +6,12 @@
 use core::fmt;
 
 use purrack_atproto::{AtIdentifier, Data, Did, Handle, Object as Fields};
-use purrack_exchange::TxtLookup;
+use purrack_exchange::{Clock, Fetch, TxtLookup};
 use purrack_identity::{
     Answer, Draft, DraftError, Endpoint, History, KemKey, Method, RotationKey, SecretKey,
     SigningKey, VerifySignature,
 };
 use purrdf_lex::json::{self, Object, Value};
-use purrdf_sparql_eval::HttpExchange;
 
 use crate::error::{PublishError, ResolveError};
 use crate::resolver::Resolver;
@@ -199,7 +198,7 @@ impl LocalAccount {
 ///
 /// This crate knows no session. For a method about a [`LocalAccount`] the caller has already
 /// checked that the request comes from that account.
-impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
+impl<F: Fetch, T: TxtLookup, C: Clock> Resolver<F, T, C> {
     /// Answer `resolveHandle`. The document of the DID is not asked.
     ///
     /// # Errors
@@ -219,7 +218,8 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
     /// that ended.
     pub fn resolve_did(&self, did: &str) -> Result<Value, XrpcError> {
         let did = Did::new(did).map_err(|_error| XrpcError::invalid("this is no DID"))?;
-        let (_, document) = self.document(&did)?;
+        let budget = self.budget()?;
+        let (_, document) = self.document(&did, budget)?;
         Ok(Value::Object(Object::new().with("didDoc", document)))
     }
 
@@ -231,21 +231,25 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
     /// As for [`resolve_handle`](Self::resolve_handle) and [`resolve_did`](Self::resolve_did).
     pub fn resolve_identity(&self, identifier: &str) -> Result<Value, XrpcError> {
         let identifier = identifier.parse::<AtIdentifier>();
+        // One deadline covers the handle, the document and the confirmation of this answer.
+        let budget = self.budget()?;
         let (did, discovery) = match identifier {
             Ok(AtIdentifier::Did(did)) => (did, None),
             Ok(AtIdentifier::Handle(handle)) => {
-                let discovery = self.discover(&handle).ok_or(NO_HANDLE)?;
+                let discovery = self
+                    .discover_within(&handle, Some(budget))
+                    .ok_or(NO_HANDLE)?;
                 (did_of(discovery.answer())?.clone(), Some(discovery))
             }
             Err(_) => return Err(XrpcError::invalid("this is no DID and no handle")),
         };
-        let (identity, document) = self.document(&did)?;
+        let (identity, document) = self.document(&did, budget)?;
         // The document can claim another handle than the one that was asked for.
         let confirmation = match discovery {
             Some(discovery) if identity.claimed_handle() == Some(&discovery.handle) => {
                 identity.confirm(&discovery, self.network())
             }
-            _ => self.confirm(&identity),
+            _ => self.confirm_within(&identity, Some(budget)),
         };
         Ok(Value::Object(
             Object::new()
@@ -273,7 +277,8 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
         now: i64,
         verify: VerifySignature<'_>,
     ) -> Result<Value, XrpcError> {
-        let history = self.history(&account.did, verify)?;
+        let budget = self.budget()?;
+        let history = self.history_within(&account.did, verify, budget)?;
         let mut draft = draft(&history)?;
         draft.replace(input)?;
         let operation = account.sign(&draft, key)?;
@@ -297,10 +302,11 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
         now: i64,
         verify: VerifySignature<'_>,
     ) -> Result<History, XrpcError> {
-        let history = self.history(&account.did, verify)?;
+        let budget = self.budget()?;
+        let history = self.history_within(&account.did, verify, budget)?;
         let next = self.append(history, operation, now, verify)?;
         account.check(&next)?;
-        self.publish(&next)?;
+        self.publish_within(&next, budget)?;
         Ok(next)
     }
 
@@ -324,8 +330,9 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
         verify: VerifySignature<'_>,
     ) -> Result<(), XrpcError> {
         let handle = Handle::new(handle).map_err(|_error| INVALID_HANDLE)?;
+        let budget = self.budget()?;
         let discovery = self
-            .discover(&handle)
+            .discover_within(&handle, Some(budget))
             .ok_or(XrpcError::invalid("the network does not admit the handle"))?;
         if *did_of(discovery.answer())? != account.did {
             return Err(XrpcError::invalid("the handle names another account"));
@@ -334,7 +341,7 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
         if method != Method::Plc {
             return Ok(());
         }
-        let history = self.history(&account.did, verify)?;
+        let history = self.history_within(&account.did, verify, budget)?;
         let mut draft = draft(&history)?;
         draft.set_handle(&handle);
         let next = self.append(history, account.sign(&draft, key)?, now, verify)?;
@@ -343,7 +350,7 @@ impl<E: HttpExchange, T: TxtLookup> Resolver<E, T> {
             ..account.clone()
         };
         renamed.check(&next)?;
-        Ok(self.publish(&next)?)
+        Ok(self.publish_within(&next, budget)?)
     }
 
     /// `history` with `operation`, if the operation holds.

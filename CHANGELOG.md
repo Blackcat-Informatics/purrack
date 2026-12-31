@@ -33,8 +33,10 @@
   of the documents of `did:plc` and `did:web`, through the host. It checks each
   redirect against the network and keeps "no answer" apart from "no account". It
   reads operation logs, sends new operations to the directory, applies identity
-  events and answers eight methods of `com.atproto.identity`.
-- Add `purrack-exchange`: the clock, entropy and TXT interfaces of a host, and the
+  events and answers eight methods of `com.atproto.identity`. Each call has one
+  deadline for all its requests, and each request a limit for its body.
+- Add `purrack-exchange`: the clock, entropy, TXT and HTTP request interfaces of a
+  host, with a time limit and a body limit for each HTTP request, and the
   header fields `Link`, `WWW-Authenticate`, `ETag`, `Allow`, `Accept-Patch`,
   `Accept-Post` and `Accept-Put`.
 - Add `purrack-notify`: the descriptions, subscriptions, channels and messages of

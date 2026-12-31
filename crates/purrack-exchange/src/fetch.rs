@@ -1,0 +1,107 @@
+// SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+// SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+//! The HTTP request that a protocol engine gives to its host, with the two bounds of a lookup.
+
+use core::fmt;
+use core::time::Duration;
+
+use crate::host::Unavailable;
+
+/// The method of a [`Fetching`] request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verb {
+    /// `GET`.
+    Get,
+    /// `POST`.
+    Post,
+}
+
+/// One request that the engine gives to the host.
+#[derive(Clone, Copy, Debug)]
+pub struct Fetching<'a> {
+    /// The method.
+    pub verb: Verb,
+    /// The absolute address of the server.
+    pub url: &'a str,
+    /// The headers, by lower-case name, in the order they are sent.
+    pub headers: &'a [(&'static str, &'a str)],
+    /// The body, which is empty for `GET`.
+    pub body: &'a [u8],
+    /// The most time that this one request may take, from the call to the last byte
+    /// of the answer.
+    pub timeout: Duration,
+    /// The most bytes of the response body that the engine accepts.
+    pub max_body: usize,
+}
+
+/// A response, as the host read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fetched {
+    /// The status code.
+    pub status: u16,
+    /// The headers, with the names in lower case.
+    pub headers: Vec<(String, String)>,
+    /// The address that answered, which is the requested one when the host followed no
+    /// redirect.
+    pub final_url: Option<String>,
+    /// The whole body, which holds at most [`Fetching::max_body`] bytes.
+    pub body: Vec<u8>,
+}
+
+/// Why the host gave no response.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FetchError {
+    /// The host could not make the request, or no answer came.
+    Unavailable(Unavailable),
+    /// The request took longer than its timeout.
+    Timeout,
+    /// The body is longer than [`Fetching::max_body`]. The host stopped reading at that size,
+    /// so the engine never holds more than the limit.
+    TooLarge {
+        /// The limit that was exceeded.
+        limit: usize,
+    },
+}
+
+impl fmt::Display for FetchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unavailable(error) => error.fmt(f),
+            Self::Timeout => f.write_str("the request took longer than its time limit"),
+            Self::TooLarge { limit } => {
+                write!(f, "the body is longer than the limit of {limit} bytes")
+            }
+        }
+    }
+}
+
+impl core::error::Error for FetchError {}
+
+/// The HTTP client of the host.
+///
+/// A host that implements this trait keeps the rules below. An engine relies on them and does
+/// not check them again, so the tests of the host must show that it keeps them.
+///
+/// - **Body length.** The host stops reading once the body is longer than
+///   [`Fetching::max_body`], and returns [`FetchError::TooLarge`]. It never returns a body that
+///   is cut short and reports success.
+/// - **Time.** The host gives up after [`Fetching::timeout`], counted from the call to the last
+///   byte of the body, and returns [`FetchError::Timeout`]. The time to find the server and to
+///   connect counts too.
+/// - **Redirects.** The host follows no redirect. A `3xx` answer comes back as it is, with its
+///   `Location` header, so that the engine checks each address that it visits.
+pub trait Fetch {
+    /// Make the request and read the whole answer, within both bounds.
+    ///
+    /// # Errors
+    /// [`FetchError`] for an answer that is not complete, or one that is over its limit.
+    fn fetch(&self, request: Fetching<'_>) -> Result<Fetched, FetchError>;
+}
+
+impl<F: Fetch + ?Sized> Fetch for &F {
+    fn fetch(&self, request: Fetching<'_>) -> Result<Fetched, FetchError> {
+        (**self).fetch(request)
+    }
+}

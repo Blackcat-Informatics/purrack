@@ -6,10 +6,13 @@
 
 #![expect(clippy::expect_used, reason = "a failed step fails its test")]
 
+use std::cell::Cell;
 use std::time::Duration;
 
 use purrack_atproto::{Cid, Codec, Did, Handle, Limits, Object as Fields};
-use purrack_exchange::{TxtLookup, Unavailable};
+use purrack_exchange::{
+    Clock, Fetch, FetchError, Fetched, Fetching, TxtLookup, Unavailable, UnixTime,
+};
 use purrack_identity::{
     Account, AccountStatus, Confirmation, Draft, Endpoint, History, Identity, KemKey, Network,
     PublicKey, Purpose, RotationKey, SecretKey, SignError, SigningKey, WriteRefusal,
@@ -27,6 +30,16 @@ const HOUR: i64 = 60 * 60 * 1000;
 const HERE: &str = "https://here.test";
 
 struct Dns;
+
+/// A clock that always reads the same time.
+#[derive(Clone, Copy, Debug)]
+struct Still;
+
+impl Clock for Still {
+    fn now(&self) -> Result<UnixTime, Unavailable> {
+        Ok(UnixTime::from_micros(1_000_000))
+    }
+}
 
 impl TxtLookup for Dns {
     fn txt(&self, _: &str, _: Duration) -> Result<Vec<String>, Unavailable> {
@@ -177,10 +190,10 @@ fn document(did: &Did, status: u16, body: &str) -> String {
 }
 
 /// Run `test` with exactly these exchanges.
-fn with<R>(exchanges: &[String], test: impl FnOnce(&Resolver<&Replay, Dns>) -> R) -> R {
+fn with<R>(exchanges: &[String], test: impl FnOnce(&Resolver<&Replay, Dns, Still>) -> R) -> R {
     let file = format!(r#"{{"exchanges":[{}]}}"#, exchanges.join(","));
     let replay = Replay::from_json(&file).expect("exchanges");
-    let resolver = Resolver::new(&replay, Dns, NETWORK, endpoint("https://plc.test"));
+    let resolver = Resolver::new(&replay, Dns, Still, NETWORK, endpoint("https://plc.test"));
     let result = test(&resolver);
     drop(resolver);
     assert_eq!(replay.finish(), Ok(()));
@@ -310,6 +323,61 @@ fn an_account_takes_a_handle_that_names_it() {
         resolver.update_handle(&web, "new.test", &ROTATION, START, &verify)
     });
     assert_eq!(checked, Ok(()));
+}
+
+/// A host whose clock moves on 40 seconds with each request.
+#[derive(Clone, Copy)]
+struct Slow<'a>(&'a Replay, &'a Cell<u64>);
+
+impl Fetch for Slow<'_> {
+    fn fetch(&self, request: Fetching<'_>) -> Result<Fetched, FetchError> {
+        self.1.set(self.1.get() + 40_000_000);
+        (&self.0).fetch(request)
+    }
+}
+
+impl Clock for Slow<'_> {
+    fn now(&self) -> Result<UnixTime, Unavailable> {
+        Ok(UnixTime::from_micros(self.1.get()))
+    }
+}
+
+/// The log and the new operation of one call share its deadline, and so do the document and the
+/// handle of one event.
+#[test]
+fn nothing_is_sent_after_the_deadline_of_a_call() {
+    let history = begin();
+    let account = local(&history);
+    let did = history.did();
+    let next = changed(&history, &ROTATION, |_| {});
+    let operation = next.operations().last().expect("an operation");
+    let operation = operation.signed.clone();
+    let at_deadline = |exchange: String, test: &dyn Fn(&Resolver<Slow<'_>, Dns, Slow<'_>>)| {
+        let file = format!(r#"{{"exchanges":[{exchange}]}}"#);
+        let replay = Replay::from_json(&file).expect("exchanges");
+        let now = Cell::new(0);
+        let host = Slow(&replay, &now);
+        let resolver = Resolver::new(host, Dns, host, NETWORK, endpoint("https://plc.test"));
+        test(&resolver.with_deadline(Duration::from_secs(40)));
+        // A second request would be one that the file lacks.
+        replay.finish().expect("one request");
+    };
+    at_deadline(log(&history), &|resolver| {
+        let sent =
+            resolver.submit_plc_operation(&account, operation.clone(), START + HOUR, &verify);
+        assert_eq!(sent.map_err(|error| error.status), Err(502));
+    });
+    let key = SigningKey(public(SERVER));
+    let identity = Identity::describe(did.clone(), &handle("tom.test"), key, None, endpoint(HERE));
+    let event = fields(&format!(r#"{{"did":"{did}","seq":1}}"#));
+    at_deadline(document(did, 200, &identity.to_document()), &|resolver| {
+        let mut account = Account::new(identity.clone(), AccountStatus::ACTIVE, 0);
+        let outcome = resolver.apply_event(&mut account, "#identity", &event, 100);
+        assert_eq!(
+            outcome,
+            EventOutcome::Identity(Ok(Confirmation::Unresolved))
+        );
+    });
 }
 
 #[test]

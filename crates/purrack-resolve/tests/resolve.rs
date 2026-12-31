@@ -5,17 +5,19 @@
 
 #![expect(clippy::expect_used, reason = "a failed step fails its test")]
 
+use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 use purrack_atproto::{Did, Handle};
-use purrack_exchange::{TxtLookup, Unavailable};
+use purrack_exchange::{
+    Clock, Fetch, FetchError, Fetched, Fetching, TxtLookup, Unavailable, UnixTime,
+};
 use purrack_identity::{
     Account, AccountStatus, Answer, Confirmation, Endpoint, Identity, MethodError, Network,
     WriteRefusal,
 };
 use purrack_resolve::{HandleError, MAX_REDIRECTS, ResolveError, Resolver};
 use purrack_testkit::Replay;
-use purrdf_sparql_eval::{HttpExchange, HttpExchangeRequest, HttpFailure, HttpOutcome};
 
 const NETWORK: Network = Network::Development;
 const CAT: &str = "did:web:cat.test";
@@ -105,10 +107,14 @@ fn down(url: &str) -> String {
 }
 
 /// Run `test` with exactly these exchanges.
-fn with<R>(dns: Dns, exchanges: &[String], test: impl Fn(&Resolver<&Replay, Dns>) -> R) -> R {
+fn with<R>(
+    dns: Dns,
+    exchanges: &[String],
+    test: impl Fn(&Resolver<&Replay, Dns, Still>) -> R,
+) -> R {
     let file = format!(r#"{{"exchanges":[{}]}}"#, exchanges.join(","));
     let replay = Replay::from_json(&file).expect("exchanges");
-    let resolver = Resolver::new(&replay, dns, NETWORK, endpoint("https://plc.test"));
+    let resolver = Resolver::new(&replay, dns, Still, NETWORK, endpoint("https://plc.test"));
     let result = test(&resolver);
     drop(resolver);
     assert_eq!(replay.finish(), Ok(()));
@@ -238,11 +244,97 @@ struct Timed<'a>(&'a Replay);
 
 const LIMIT: Duration = Duration::from_millis(1234);
 
-impl HttpExchange for Timed<'_> {
-    fn exchange(&self, request: HttpExchangeRequest<'_>) -> Result<HttpOutcome, HttpFailure> {
+impl Fetch for Timed<'_> {
+    fn fetch(&self, request: Fetching<'_>) -> Result<Fetched, FetchError> {
         assert_eq!(request.timeout, LIMIT);
-        self.0.exchange(request)
+        (&self.0).fetch(request)
     }
+}
+
+/// A clock that always reads the same time. The lookups of most tests need no more.
+#[derive(Clone, Copy, Debug)]
+struct Still;
+
+impl Clock for Still {
+    fn now(&self) -> Result<UnixTime, Unavailable> {
+        Ok(UnixTime::from_micros(1_000_000))
+    }
+}
+
+/// A host whose clock moves on by 40 seconds at each request. It records the time limit of
+/// each request, and answers from the recorded exchanges.
+#[derive(Clone, Copy)]
+struct Slow<'a> {
+    replay: &'a Replay,
+    now: &'a Cell<u64>,
+    limits: &'a RefCell<Vec<Duration>>,
+}
+
+impl Fetch for Slow<'_> {
+    fn fetch(&self, request: Fetching<'_>) -> Result<Fetched, FetchError> {
+        self.limits.borrow_mut().push(request.timeout);
+        self.now.set(self.now.get() + 40_000_000);
+        (&self.replay).fetch(request)
+    }
+}
+
+impl Clock for Slow<'_> {
+    fn now(&self) -> Result<UnixTime, Unavailable> {
+        Ok(UnixTime::from_micros(self.now.get()))
+    }
+}
+
+impl TxtLookup for Slow<'_> {
+    fn txt(&self, _: &str, _: Duration) -> Result<Vec<String>, Unavailable> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn a_body_over_its_limit_is_refused_as_too_large() {
+    let long = "x".repeat(purrack_identity::MAX_DOCUMENT_BYTES + 1);
+    let answer = with(NO_DNS, &[status(DOG_URL, 200, &long)], |resolver| {
+        resolver.identity(&did(DOG))
+    });
+    let limit = purrack_identity::MAX_DOCUMENT_BYTES;
+    assert_eq!(
+        answer.err(),
+        Some(ResolveError::Fetch(FetchError::TooLarge { limit }))
+    );
+}
+
+#[test]
+fn a_lookup_has_one_deadline_across_its_redirects() {
+    const ONE: &str = "https://web.test/hop1";
+    const TWO: &str = "https://web.test/hop2";
+    let handle = Handle::new("tom.test").expect("a handle");
+    let exchanges = [
+        redirect(HANDLE_URL, ONE),
+        redirect(ONE, TWO),
+        status(TWO, 200, CAT),
+    ];
+    let file = format!(r#"{{"exchanges":[{}]}}"#, exchanges.join(","));
+    let replay = Replay::from_json(&file).expect("exchanges");
+    let now = Cell::new(0);
+    let limits = RefCell::new(Vec::new());
+    let host = Slow {
+        replay: &replay,
+        now: &now,
+        limits: &limits,
+    };
+    let resolver = Resolver::new(host, host, host, NETWORK, endpoint("https://plc.test"))
+        .with_deadline(Duration::from_secs(60));
+    let discovery = resolver.discover(&handle).expect("an admitted handle");
+    // The first request has the whole time limit of a request. The second has what the lookup
+    // has left, which is 20 seconds. The third would start after the deadline, so it is not
+    // sent.
+    assert_eq!(discovery.https, Answer::Unavailable);
+    assert_eq!(
+        *limits.borrow(),
+        [Duration::from_secs(30), Duration::from_secs(20)]
+    );
+    let unmet = replay.finish().expect_err("the last request was not sent");
+    assert_eq!(unmet.unused, [format!("GET {TWO}")]);
 }
 
 impl TxtLookup for Timed<'_> {
@@ -272,7 +364,8 @@ fn a_public_handle_resolves_at_the_default_port_within_the_time_limit() {
             let replay = Replay::from_json(&file).expect("exchanges");
             let directory = endpoint("https://plc.test");
             let (http, dns) = (Timed(&replay), Timed(&replay));
-            let resolver = Resolver::new(http, dns, Network::Public, directory).with_timeout(LIMIT);
+            let resolver =
+                Resolver::new(http, dns, Still, Network::Public, directory).with_timeout(LIMIT);
             let discovery = resolver.discover(&handle).expect("an admitted handle");
             assert_eq!(discovery.https, expected, "{target}");
             assert_eq!(replay.finish(), Ok(()));
@@ -361,10 +454,7 @@ fn a_stale_host_loses_the_right_to_write_and_an_outage_takes_nothing() {
         });
     }
     let (outage, write) = after(down(DOG_URL));
-    assert!(
-        matches!(outage, Err(ResolveError::Exchange(_))),
-        "{outage:?}"
-    );
+    assert!(matches!(outage, Err(ResolveError::Fetch(_))), "{outage:?}");
     assert_eq!(write, Ok(()));
 }
 

@@ -32,7 +32,7 @@ states what the work aims for.
 | Crate | Content |
 | --- | --- |
 | [`purrack-atproto`](crates/purrack-atproto/README.md) | The AT Protocol data model, its identifiers and Lexicon validation |
-| [`purrack-exchange`](crates/purrack-exchange/README.md) | The clock, the random source and the TXT lookup that a host supplies, and typed HTTP header fields |
+| [`purrack-exchange`](crates/purrack-exchange/README.md) | The clock, the random source, the TXT lookup and the bounded HTTP request that a host supplies, and typed HTTP header fields |
 | [`purrack-identity`](crates/purrack-identity/README.md) | AT Protocol accounts: DID documents, public keys, handles, the host that may write and `did:plc` operation logs |
 | [`purrack-resolve`](crates/purrack-resolve/README.md) | The lookups of AT Protocol handles, DID documents and operation logs through the network of the host, new operations, identity events and the answers to the identity methods of XRPC |
 | [`purrack-repo`](crates/purrack-repo/README.md) | AT Protocol repositories: the tree of records, signed commits, CAR files, slices, proofs and storage in GTS |

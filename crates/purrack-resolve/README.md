@@ -7,7 +7,7 @@ Looks up accounts of the [AT Protocol](https://atproto.com/specs/atp): which
 [DID](https://atproto.com/specs/did) a [handle](https://atproto.com/specs/handle)
 names, what the document of a DID says, and whether the two name each other. The
 rules are those of [`purrack-identity`](../purrack-identity/README.md). This crate
-sends the requests, through the HTTP exchange and the TXT lookup of the host.
+sends the requests, through the HTTP client, the TXT lookup and the clock of the host.
 
 It also reads the operation log of a `did:plc`, sends new operations to the directory,
 applies the events of the network to an account, and gives the answers of a server to the
@@ -17,10 +17,19 @@ XRPC methods of `com.atproto.identity`. It contains no server and no connection 
 use std::time::Duration;
 
 use purrack_atproto::Handle;
-use purrack_exchange::{TxtLookup, Unavailable};
+use purrack_exchange::{Clock, TxtLookup, Unavailable, UnixTime};
 use purrack_identity::{Endpoint, Network};
 use purrack_resolve::Resolver;
 use purrack_testkit::Replay;
+
+/// Stands in for the clock of a host, which reads the same time at each call.
+struct Still;
+
+impl Clock for Still {
+    fn now(&self) -> Result<UnixTime, Unavailable> {
+        Ok(UnixTime::from_micros(1_000_000))
+    }
+}
 
 /// Stands in for the name server of a host.
 struct Dns;
@@ -32,7 +41,7 @@ impl TxtLookup for Dns {
     }
 }
 
-// Stands in for the HTTP client of a host.
+// Stands in for the HTTP client of a host, which answers from the recorded exchanges.
 let http = Replay::from_json(r#"{"exchanges": [
     {"request": {"method": "GET", "target": "https://tom.cat.test/.well-known/atproto-did",
         "headers": [["accept", "text/plain"]]},
@@ -45,7 +54,7 @@ let http = Replay::from_json(r#"{"exchanges": [
 
 let network = Network::Development;
 let directory = Endpoint::parse("https://plc.test", network)?;
-let resolver = Resolver::new(&http, Dns, network, directory);
+let resolver = Resolver::new(&http, Dns, Still, network, directory);
 let identity = resolver.account_of(&Handle::new("tom.cat.test")?)?;
 assert_eq!(identity.did().as_str(), "did:web:cat.test");
 # Ok::<(), Box<dyn std::error::Error>>(())
@@ -63,6 +72,8 @@ assert_eq!(identity.did().as_str(), "did:web:cat.test");
 | Events | An `#identity` event makes the crate look up the document and the handle again. Nothing in the event itself is believed. Without an answer the account is stale |
 | Names | A handle, a DID or a redirect that names a host which the `Network` does not admit gets no request. That covers reserved domains, IP addresses and, on the public network, plain HTTP and, for a redirect, any port but 443 |
 | Redirects | A lookup of a handle over HTTPS follows at most `MAX_REDIRECTS` redirects. A DID document must come from its own address, so a redirect is an error. The type of an answer is not checked, and its content decides |
+| Body length | The host stops reading a response at the limit that the engine gives for each kind of answer, and refuses it as too large. A DID document is at most `MAX_DOCUMENT_BYTES`, a `did:plc` log at most `MAX_LOG_BYTES` and the answer to a lookup of a handle or to a new operation at most 4 KiB |
+| Time | Each request has the time limit of the resolver, 30 seconds by default, and the host enforces it. Each call of a method has one deadline in all, 60 seconds by default, which covers its requests and its redirects. A request gets no more time than the call has left, and after the deadline no request is sent. `with_timeout` and `with_deadline` set the two limits. The deadline follows the clock of the host, so a clock that runs back moves it |
 
 ## XRPC methods
 
@@ -84,10 +95,11 @@ The caller authenticates the account for each method that takes a `LocalAccount`
 The host has these duties, since only it sees the network:
 
 - Refuse a public name that has a private address.
-- Limit the size of each answer. The crate gets the whole body, and refuses a
-  document that is longer than `MAX_DOCUMENT_BYTES` of `purrack-identity`.
-- Return each redirect as the response that it is. If the host follows redirects
-  itself, only the last address is checked, and only after the request.
+- Keep the body limit and the time limit of each request, as `Fetch` of
+  [`purrack-exchange`](../purrack-exchange/README.md) states them, and the time limit
+  of each TXT lookup.
+- Return each redirect as the response that it is, as `Fetch` requires. If a host
+  follows one itself, only the last address is checked, and only after the request.
 
 The crate caches nothing. The caller decides how long an answer holds and when to
 ask again.

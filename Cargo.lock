@@ -107,7 +107,6 @@ dependencies = [
  "purrack-testkit",
  "purrdf-iri",
  "purrdf-lex",
- "purrdf-sparql-eval",
 ]
 
 [[package]]
@@ -154,6 +153,7 @@ dependencies = [
 name = "purrack-testkit"
 version = "0.1.0"
 dependencies = [
+ "purrack-exchange",
  "purrdf-core",
  "purrdf-lex",
  "purrdf-sparql-eval",
