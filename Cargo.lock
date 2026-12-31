@@ -76,6 +76,7 @@ version = "0.1.0"
 dependencies = [
  "purrack-exchange",
  "purrack-sdjwt",
+ "purrack-status",
  "purrdf-iri",
  "purrdf-lex",
  "purrdf-xsd",

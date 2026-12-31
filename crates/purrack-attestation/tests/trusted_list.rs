@@ -11,10 +11,13 @@
 #![expect(clippy::unwrap_used, reason = "a failed step fails its test")]
 
 use purrack_attestation::{
-    IssuerCertificateError, MAX_LIST_BYTES, ServiceType, TrustedList, TrustedListError,
+    IssuerCertificate, IssuerCertificateError, MAX_LIST_BYTES, ServiceType, TrustedList,
+    TrustedListError,
 };
 use purrack_exchange::UnixTime;
-use purrack_sdjwt::{Es256SigningKey, SdJwtError, SigningKey};
+use purrack_sdjwt::{Es256SigningKey, Jws, SdJwtError, SigningKey};
+use purrack_status::{Freshness, Reference, Status, StatusListToken, Trust};
+use purrdf_lex::json::{self, Value};
 use thin_rust_base64::{
     Whitespace, decode_to_slice, decoded_len, encode_url_to_slice, encoded_url_len,
 };
@@ -40,6 +43,17 @@ AAQqOLsKaXNo2IoWM+B3VJyqe2qchepIlXw034gnqqEnoW1+Z17O6T2FP+fyF30X5Nwfi93QxRy7i87H
 AYBGLwgXheJ99fmv9saO71aRowqQQuH08hOI09dhWb+jHDAaMBgGA1UdEQQRMA+CDXByb3ZpZGVyLnRlc3QwCgYI\
 KoZIzj0EAwIDSAAwRQIhAKEda1CeALnS6vzc/uL6KbKOx7WabLB5T/Lu4xgpo3pUAiA06SCUW1uJ6HX6mU127bdE\
 CLpR+O3geWvZwAan4Cswaw==\
+";
+
+/// subject=C=FR,CN=Zoé Exemple
+const PERSON: &str = "\
+MIIBkjCCATigAwIBAgIUTSNz2/3ERjYG6OQFt/mto5GS3NAwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAkMQswCQYDVQQGEwJGUjEVMBMGA1UEAwwMWm/DqSBFeGVtcGxlMFkwEwYHKoZIzj0CAQYI\
+KoZIzj0DAQcDQgAEf83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEXH8UTNG72bfocs3+257rn0s2ldbqkL\
+JK2KRiMohYjlraMsMCowGAYDVR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBsAwCgYIKoZIzj0E\
+AwIDSAAwRQIhANJZt5WXCJ4o31aZKtOIS0G/nPa49LNKslX09Qpj7p8VAiBqu89WwAL+yVZkleONd87L8jIcyjJ5\
+hgu9LZEfWpmmjw==\
 ";
 
 /// subject=C=EU,O=Synthetic Commission,CN=Lists
@@ -114,6 +128,26 @@ fn url(bytes: &[u8]) -> String {
     String::from_utf8(text).unwrap()
 }
 
+/// A provider with these services, each with its certificate.
+fn provider(services: &[(&str, &str)]) -> String {
+    let services: Vec<_> = services
+        .iter()
+        .map(|(kind, certificate)| {
+            format!(
+                r#"{{"ServiceInformation": {{
+                    "ServiceTypeIdentifier": "http://uri.etsi.org/19602/SvcType/PID/{kind}",
+                    "ServiceDigitalIdentity": {{"X509Certificates": [{{"val": "{certificate}"}}]}}
+                }}}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"TrustedEntityInformation": {{"TEName": [{{"lang": "en", "value": "Identity"}}]}},
+            "TrustedEntityServices": [{}]}}"#,
+        services.join(",")
+    )
+}
+
 /// A header that names the certificate `text` by its digest.
 fn header(text: &str) -> String {
     let digest = url(&Sha256::digest(&der(text)));
@@ -159,13 +193,16 @@ fn a_signed_list_names_its_providers() {
     let list = read(LIST).unwrap();
     assert_eq!(list.sequence_number(), 7);
     assert_eq!(list.next_update(), UnixTime::from_micros(NEXT));
-    let issuance = list.provider(&[1, 2, 3], ServiceType::Issuance);
-    assert_eq!(issuance, Some("Identity"));
-    let revocation = list.provider(&[4, 5, 6], ServiceType::Revocation);
-    assert_eq!(revocation, Some("Identity"));
+    let issuance = list.provider(&[1, 2, 3], ServiceType::Issuance, NOW);
+    assert_eq!(issuance, Ok(Some("Identity")));
+    let revocation = list.provider(&[4, 5, 6], ServiceType::Revocation, NOW);
+    assert_eq!(revocation, Ok(Some("Identity")));
     // A certificate for one service is not one for the other.
-    assert_eq!(list.provider(&[4, 5, 6], ServiceType::Issuance), None);
-    assert_eq!(list.provider(&[1, 2], ServiceType::Issuance), None);
+    assert_eq!(
+        list.provider(&[4, 5, 6], ServiceType::Issuance, NOW),
+        Ok(None)
+    );
+    assert_eq!(list.provider(&[1, 2], ServiceType::Issuance, NOW), Ok(None));
 
     // The header can name the certificate by `x5c`.
     let chain = format!(r#"{{"alg":"ES256","iat":1,"x5c":["{COMMISSION}"]}}"#);
@@ -174,7 +211,75 @@ fn a_signed_list_names_its_providers() {
     // A list with no provider has no list of them.
     let (head, _) = LIST.split_once(",\n  \"TrustedEntitiesList\"").unwrap();
     let empty = read(&format!("{head}}}}}")).unwrap();
-    assert_eq!(empty.provider(&[1, 2, 3], ServiceType::Issuance), None);
+    assert_eq!(
+        empty.provider(&[1, 2, 3], ServiceType::Issuance, NOW),
+        Ok(None)
+    );
+}
+
+/// The status list of a provider, signed by the key of the certificate `text`, which its header
+/// names. The index 1 is valid and the index 3 is not, as in RFC 10100, section 4.1.
+fn status_list(text: &str) -> String {
+    let header = format!(r#"{{"alg":"ES256","typ":"statuslist+jwt","x5c":["{text}"]}}"#);
+    let claims = r#"{"sub":"https://status.test/1","iat":1789999000,
+        "status_list":{"bits":1,"lst":"eNrbuRgAAhcBXQ"}}"#;
+    sign(&header, claims, &D)
+}
+
+#[test]
+fn a_provider_states_the_status_of_its_own_credentials() {
+    let (issuer, signer) = (der(PERSON), der(SEAL));
+    // One provider lists `PERSON` for issuance and `SEAL` for revocation, and another one
+    // lists `COMMISSION` for revocation alone.
+    let providers = format!(
+        r#""TrustedEntitiesList": [{}, {}]"#,
+        provider(&[("Issuance", PERSON), ("Revocation", SEAL)]),
+        provider(&[("Revocation", COMMISSION)]),
+    );
+    let (head, _) = LIST.split_once(r#""TrustedEntitiesList""#).unwrap();
+    let list = read(&format!("{head}{providers}}}}}")).unwrap();
+    assert_eq!(list.may_state_status(&issuer, &signer, NOW), Ok(true));
+    let other = der(COMMISSION);
+    assert_eq!(list.may_state_status(&issuer, &other, NOW), Ok(false));
+    assert_eq!(list.may_state_status(&signer, &signer, NOW), Ok(false));
+
+    let trusted = |token: &Jws<'_>| {
+        let header = token.protected_header();
+        let chain = header.get("x5c").and_then(Value::as_array);
+        let first = chain
+            .and_then(|chain| chain.first())
+            .and_then(Value::as_str);
+        let signer = der(first.unwrap());
+        list.may_state_status(&issuer, &signer, NOW) == Ok(true)
+            && IssuerCertificate::read(header, &signer).is_ok_and(|certificate| {
+                let key = certificate.key();
+                certificate.is_valid_at(NOW) && key.is_some_and(|key| key.has_signed(token))
+            })
+    };
+    let trust = Trust {
+        algorithms: &["ES256"],
+        credential_issuer: "Identity",
+        issuer: &trusted,
+        max_list_bytes: 1 << 10,
+    };
+    let freshness = Freshness {
+        now: NOW,
+        leeway: 0,
+        max_age: 86_400,
+        newest: None,
+    };
+    let token = StatusListToken::read(&status_list(SEAL), &trust).unwrap();
+    for (index, status) in [(1, Status::Valid), (3, Status::Invalid)] {
+        let claims = format!(
+            r#"{{"status":{{"status_list":{{"idx":{index},"uri":"https://status.test/1"}}}}}}"#
+        );
+        let claims = json::read(&claims).unwrap();
+        let reference = Reference::of(claims.as_object().unwrap(), "Identity").unwrap();
+        let read = token.status(&reference.unwrap(), &freshness);
+        assert_eq!(read, Ok(status));
+    }
+    // The key is that of the signer above, but no provider of this credential lists it.
+    assert!(StatusListToken::read(&status_list(COMMISSION), &trust).is_err());
 }
 
 #[test]
@@ -332,6 +437,17 @@ fn a_list_past_its_next_update_is_refused() {
     assert!(read_at(&text, UnixTime::from_micros(NEXT - 1), None).is_ok());
     let refused = read_at(&text, UnixTime::from_micros(NEXT), None).unwrap_err();
     assert_eq!(refused, TrustedListError::Expired);
+
+    // A list that is kept ends too.
+    let list = read(LIST).unwrap();
+    let (before, end) = (UnixTime::from_micros(NEXT - 1), UnixTime::from_micros(NEXT));
+    let issuance = ServiceType::Issuance;
+    let found = list.provider(&[1, 2, 3], issuance, before);
+    assert_eq!(found, Ok(Some("Identity")));
+    let kept = list.provider(&[1, 2, 3], issuance, end);
+    assert_eq!(kept, Err(TrustedListError::Expired));
+    let status = list.may_state_status(&[1, 2, 3], &[4, 5, 6], end);
+    assert_eq!(status, Err(TrustedListError::Expired));
 }
 
 #[test]

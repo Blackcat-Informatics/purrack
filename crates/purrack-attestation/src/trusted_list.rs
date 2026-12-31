@@ -128,10 +128,17 @@ struct Provider {
     services: Vec<(ServiceType, Vec<u8>)>,
 }
 
+impl Provider {
+    fn lists(&self, service: ServiceType, certificate: &[u8]) -> bool {
+        let mut services = self.services.iter();
+        services.any(|(kind, listed)| *kind == service && listed == certificate)
+    }
+}
+
 /// A list of providers of person identification data whose signature and scheme were checked.
 ///
-/// It answers for the time that [`TrustedList::read`] got and no earlier one, since the
-/// profile has no history. Once [`TrustedList::next_update`] passes, read a newer list.
+/// It answers for the present and no earlier time, since the profile has no history. Once
+/// [`TrustedList::next_update`] passes it answers nothing, and the caller reads a newer list.
 ///
 /// # Limits
 ///
@@ -220,17 +227,54 @@ impl TrustedList {
         self.next_update
     }
 
-    /// The name of the provider whose `service` lists exactly the DER bytes `certificate`.
+    /// The name of the provider whose `service` lists exactly the DER bytes `certificate`, or
+    /// `None` if no provider does.
     ///
-    /// A listed certificate of an authority does not match a certificate that it issued.
-    #[must_use]
-    pub fn provider(&self, certificate: &[u8], service: ServiceType) -> Option<&str> {
-        let is_listed = |provider: &&Provider| {
-            let mut services = provider.services.iter();
-            services.any(|(kind, listed)| *kind == service && listed == certificate)
-        };
-        let provider = self.providers.iter().find(is_listed)?;
-        Some(&provider.name)
+    /// A listed certificate of an authority does not match a certificate that it issued. A
+    /// provider revokes a certificate by having it removed, so only a newer list shows that.
+    ///
+    /// # Errors
+    /// [`TrustedListError::Expired`] once `now` reaches [`TrustedList::next_update`]. A list
+    /// that is kept answers nothing from then on.
+    pub fn provider(
+        &self,
+        certificate: &[u8],
+        service: ServiceType,
+        now: UnixTime,
+    ) -> Result<Option<&str>, TrustedListError> {
+        self.check_current(now)?;
+        let mut providers = self.providers.iter();
+        let provider = providers.find(|provider| provider.lists(service, certificate));
+        Ok(provider.map(|provider| provider.name.as_str()))
+    }
+
+    /// Whether the DER certificate `signer` states the status of what the DER certificate
+    /// `issuer` signed: one provider lists `issuer` for issuance and `signer` for revocation.
+    ///
+    /// This is the certificate part of the check of a status list, which `purrack-status`
+    /// reads. The caller also checks that `signer` is valid at `now` and that its key signed
+    /// the status list. A provider that signs both with one certificate lists it for both
+    /// services.
+    ///
+    /// # Errors
+    /// [`TrustedListError::Expired`], as [`TrustedList::provider`].
+    pub fn may_state_status(
+        &self,
+        issuer: &[u8],
+        signer: &[u8],
+        now: UnixTime,
+    ) -> Result<bool, TrustedListError> {
+        self.check_current(now)?;
+        Ok(self.providers.iter().any(|provider| {
+            provider.lists(ServiceType::Issuance, issuer)
+                && provider.lists(ServiceType::Revocation, signer)
+        }))
+    }
+
+    fn check_current(&self, now: UnixTime) -> Result<(), TrustedListError> {
+        (now < self.next_update)
+            .then_some(())
+            .ok_or(TrustedListError::Expired)
     }
 }
 
