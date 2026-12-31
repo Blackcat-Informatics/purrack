@@ -13,6 +13,7 @@ European Digital Identity Wallet, over the credentials of
 | Issuer | [`check_published_text`] | The attestation also keeps the rules that the Commission advises against |
 | Wallet | [`check_credential`] | The same check on a credential that the wallet accepted |
 | Everyone | [`IssuerCertificate::read`] | The certificate that the signed header names, with its key |
+| Everyone | [`IssuerCertificate::check_role`] | The certificate states the role that the kind of attestation needs |
 | Issuer, wallet | [`IssuerCertificate::check_issuer`] | The certificate or the claims state the name and the country of the issuer |
 | Verifier | [`Attestation::new`] | A verified credential as an attestation of one [`Kind`] |
 | Verifier | [`Attestation::pid`] | A [`Pid`] with a typed view of the claims that the holder shows |
@@ -25,6 +26,7 @@ European Digital Identity Wallet, over the credentials of
 | [Implementing Regulation (EU) 2024/2979](https://eur-lex.europa.eu/eli/reg_impl/2024/2979/2026-08-11), Annex II, consolidated on 11 August 2026 | The changes to the ETSI specification |
 | [ETSI TS 119 472-1 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119400_119499/11947201/01.02.01_60/ts_11947201v010201p.pdf), clause 5 | What each kind of attestation has as SD-JWT VC, with the meaning from clause 4 |
 | [ETSI TS 119 412-6 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119400_119499/11941206/01.02.01_60/ts_11941206v010201p.pdf), with [EN 319 412-2 V2.5.1](https://www.etsi.org/deliver/etsi_en/319400_319499/31941202/02.05.01_60/en_31941202v020501p.pdf) and [EN 319 412-3 V1.4.1](https://www.etsi.org/deliver/etsi_en/319400_319499/31941203/01.04.01_60/en_31941203v010401p.pdf) | The key usage and the subject of the certificate of an issuer |
+| [ETSI EN 319 412-5 V2.6.1](https://www.etsi.org/deliver/etsi_en/319400_319499/31941205/02.06.01_60/en_31941205v020601p.pdf), clause 4.2, with clauses 4.5 and 8.3 of TS 119 412-6 | The statements of a certificate about the role of its subject |
 | [ETSI EN 319 412-1 V1.6.1](https://www.etsi.org/deliver/etsi_en/319400_319499/31941201/01.06.01_60/en_31941201v010601p.pdf), clause 5.1.4 | The structure of `iss_reg_id` |
 | [PID Rulebook 1.7](https://github.com/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog/blob/288d7b5d0cf6688a844bf596935fd2ae359fc9ba/rulebooks/pid/pid-rulebook.md), chapters 2 and 4 | The claims `address.house_number`, `trust_anchor` and `attestation_legal_category` |
 | [Errata of the Commission](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications) to these texts, as published on 17 December 2026 | How its conformance tests read them. See [Errata](#errata) |
@@ -77,6 +79,11 @@ nothing.
 - [`IssuerCertificate::check_key_usage`] applies table 1 of ETSI EN 319 412-2. A qualified or
   public-sector attestation needs type A, B or F, and PID needs A, B, C or F. A non-qualified
   attestation needs any type that signs, which is all but E.
+- [`IssuerCertificate::check_role`] reads the statements in the certificate about its role. The
+  certificate for PID has the type `id-etsi-qct-pid`. That for a qualified or public-sector
+  attestation is a qualified certificate under the law of the Union, for a signature or a seal.
+  That for a public-sector attestation also names the public body, its source and its law, which
+  [`IssuerCertificate::public_body`] gives. A non-qualified attestation needs no role.
 - [`IssuerCertificate::is_valid_at`] compares the period of the certificate with a time.
 - The certificate must have the form that `thin-rust-x509` reads. That is version 3 in DER, with
   a key and a signature of ECDSA.
@@ -125,9 +132,9 @@ leaves these rules to the caller:
 
 - The certificate has a path to a trusted list, its signature holds, and nobody revoked it. The
   signature on the credential is a qualified one where the kind needs that.
-- The statements in the certificate about the role of its subject are not checked. They are the
-  type of a provider of PID and the law of a public body. `IssuerCertificate::certificate` gives
-  the certificate that holds them.
+- A role that a certificate states is the claim of whoever issued it, so
+  [`IssuerCertificate::check_role`] does not replace the trusted list. It does not ask if the key
+  is in a qualified device, which the statement `QcSSCD` claims.
 - A registration number is mandatory for a legal person that has one. The crate cannot tell such
   an issuer from another, so [`IssuerCertificate::registration`] gives the number and no check
   asks for it.
