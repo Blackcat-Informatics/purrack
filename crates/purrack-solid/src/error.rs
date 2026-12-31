@@ -45,13 +45,6 @@ pub enum ReadError {
     /// The host tells no time, so a call that has a deadline cannot measure it. No further
     /// request is sent.
     Clock(Unavailable),
-    /// The host gave an outcome without the status and header fields. A host that implements
-    /// [`Fetch`](purrack_exchange::Fetch) reports this as a [`FetchError`], so no method of
-    /// this crate returns this variant.
-    NoResponse {
-        /// The URL that was asked for.
-        url: String,
-    },
     /// The status is not a success. The response keeps its header fields, such as the
     /// `Location` of a redirect and the `WWW-Authenticate` of a refusal. Its body is empty if
     /// it was over the limit of the request.
@@ -158,9 +151,6 @@ impl fmt::Display for ReadError {
                 write!(f, "the host gave no response for <{url}>: {failure}")
             }
             Self::Clock(_) => f.write_str("the host cannot tell the time for a deadline"),
-            Self::NoResponse { url } => {
-                write!(f, "the host gave no status and header fields for <{url}>")
-            }
             Self::Status(response) => {
                 write!(
                     f,

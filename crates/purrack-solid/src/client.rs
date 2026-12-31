@@ -61,10 +61,14 @@ pub const MAX_WALK_REQUESTS: usize = 32;
 /// other request is a `POST` of a subscription, of a delivery to an inbox or for a token.
 ///
 /// Each request has a time limit and a body limit, which the host enforces as [`Fetch`]
-/// states. A success over its body limit is a [`ReadError::Exchange`] with
-/// [`FetchError::TooLarge`]. An answer over the limit that is not a success is read by its
-/// status and header fields, and its body is then empty. A call that can send several
-/// requests also has one deadline for all of them, see [`Client::with_deadline`].
+/// states. Where the body is needed, a success over its limit is a [`ReadError::Exchange`]
+/// with [`FetchError::TooLarge`]. Where only the status and the `Link` field are needed, such
+/// a success is taken with its header fields, and its body is not read. That holds for each
+/// request of [`Client::storage_of`], and for the request for the resource itself in
+/// [`Client::access_control`], [`Client::wac_effective`] and
+/// [`Client::notification_descriptions`]. An answer over the limit that is not a success is
+/// read by its status and header fields, and its body is then empty. A call that can send
+/// several requests also has one deadline for all of them, see [`Client::with_deadline`].
 ///
 /// The client adds no credentials. Over a [`Session`](crate::Session), its requests have them.
 #[derive(Clone, Debug)]
@@ -471,9 +475,11 @@ impl<F: Fetch, C: Clock> Client<F, C> {
                 *response
             }
             Err(mut failure) => {
-                // The error is shown with `Debug`, and a header field can hold a secret.
+                // The error is shown with `Debug`, and a header field or a body can hold a
+                // secret. A host leaves the body empty, and this does not depend on it.
                 if let FetchError::TooLarge { response, .. } = &mut failure {
                     response.headers.clear();
+                    response.body.clear();
                 }
                 return Err(ReadError::Exchange {
                     url: target.to_owned(),

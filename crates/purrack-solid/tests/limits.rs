@@ -6,6 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
+use purrack_acl::wac::DiscoveryError;
 use purrack_exchange::{
     Clock, Entropy, Fetch, FetchError, Fetched, Fetching, Unavailable, UnixTime,
 };
@@ -322,10 +323,122 @@ fn a_call_gives_each_request_the_time_it_has_left_and_stops_at_its_deadline() {
     ));
     assert_eq!(timeouts(), [seconds(5), seconds(4)]);
 
-    // Each call has a deadline of its own, and a walk for the rules shares one.
+    // The next call has a deadline of its own. It ends at the document of the first resource,
+    // which is too long.
     let error = client.wac_effective(NOTE, "https://pod.test/");
     assert!(error.is_err());
     assert_eq!(timeouts(), [seconds(5), seconds(4)]);
+}
+
+/// A status, header fields and a body.
+type Answer = (u16, Vec<(&'static str, &'static str)>, &'static str);
+
+/// Takes four seconds for each request, and answers as `answer` says for its URL and its
+/// number, which counts from zero.
+struct Steps<'a> {
+    time: &'a Time,
+    answer: fn(&str, usize) -> Answer,
+    timeouts: RefCell<Vec<Duration>>,
+}
+
+impl Fetch for &Steps<'_> {
+    fn fetch(&self, request: Fetching<'_>) -> Result<Fetched, FetchError> {
+        let number = self.timeouts.borrow().len();
+        self.timeouts.borrow_mut().push(request.timeout);
+        self.time.0.set(self.time.0.get() + 4_000_000);
+        let (status, headers, body) = (self.answer)(request.url, number);
+        let headers = headers.into_iter();
+        Ok(Fetched {
+            status,
+            headers: headers
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect(),
+            final_url: None,
+            body: body.into(),
+        })
+    }
+}
+
+/// INVARIANT: the steps of a walk for the rules share one deadline.
+#[test]
+fn a_walk_for_the_rules_has_one_deadline_across_its_steps() {
+    let seconds = Duration::from_secs;
+    let time = Time::default();
+    // Each resource names a document, and no document exists.
+    let host = Steps {
+        time: &time,
+        answer: |url, _| match url {
+            "https://pod.test/acl" => (404, Vec::new(), ""),
+            _ => (200, vec![("link", "</acl>; rel=\"acl\"")], ""),
+        },
+        timeouts: RefCell::default(),
+    };
+    let client = Client::new(&host, &time);
+    let client = client.with_timeout(seconds(5)).with_deadline(seconds(14));
+    let error = client.wac_effective("https://pod.test/a/b/c", "https://pod.test/");
+    assert!(matches!(
+        error,
+        Err(DiscoveryError::Fetch(ReadError::Exchange { url, failure: FetchError::Timeout }))
+            if url == "https://pod.test/a/"
+    ));
+    assert_eq!(host.timeouts.take(), [5, 5, 5, 2].map(seconds));
+}
+
+/// INVARIANT: the second attempt for a token gets the time that the first one left.
+#[test]
+fn both_attempts_for_a_token_share_one_deadline() {
+    let seconds = Duration::from_secs;
+    let time = Time::default();
+    let host = Steps {
+        time: &time,
+        answer: |_, number| {
+            if number == 0 {
+                let headers = vec![("dpop-nonce", "n1")];
+                return (400, headers, r#"{"error":"use_dpop_nonce"}"#);
+            }
+            let token = r#"{"access_token":"a2","token_type":"DPoP"}"#;
+            (200, Vec::new(), token)
+        },
+        timeouts: RefCell::default(),
+    };
+    let client = Client::new(&host, &time);
+    let client = client.with_timeout(seconds(5)).with_deadline(seconds(7));
+    let provider = Provider::read(METADATA, "https://login.test/").expect("a provider");
+    let grant = Grant::agent(&provider).expect("a grant");
+    let application = Application {
+        id: "agent",
+        secret: Some("s1"),
+    };
+    client
+        .tokens(&provider, application, &grant, &key(), &&time)
+        .expect("the tokens");
+    assert_eq!(host.timeouts.take(), [5, 3].map(seconds));
+}
+
+/// INVARIANT: the descriptions of a resource share the deadline of the call.
+#[test]
+fn the_descriptions_of_a_resource_share_one_deadline() {
+    let seconds = Duration::from_secs;
+    let time = Time::default();
+    // Each target is Turtle, so it is passed over and the next one is read.
+    let host = Steps {
+        time: &time,
+        answer: |_, _| {
+            let links = "</d1>; rel=\"describedby\", </d2>; rel=\"describedby\"";
+            let headers = vec![("content-type", "text/turtle"), ("link", links)];
+            (200, headers, "")
+        },
+        timeouts: RefCell::default(),
+    };
+    let client = Client::new(&host, &time);
+    let client = client.with_timeout(seconds(5)).with_deadline(seconds(7));
+    let error = client.notification_descriptions(NOTE);
+    assert!(matches!(
+        error,
+        Err(ReadError::Exchange { url, failure: FetchError::Timeout })
+            if url == "https://pod.test/d2"
+    ));
+    assert_eq!(host.timeouts.take(), [5, 3].map(seconds));
 }
 
 /// INVARIANT: without a clock a call with a deadline fails before its first request.
