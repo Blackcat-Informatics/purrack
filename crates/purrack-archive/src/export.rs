@@ -371,42 +371,47 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
 
     /// The resources that the archive holds as live and that are gone.
     fn gone(&self, earlier: &Archive) -> BTreeSet<String> {
-        let live = earlier.observations().filter(|o| o.is_live());
-        let mut open: Vec<_> = live
-            .filter(|o| !self.found.contains_key(&o.resource))
+        let open: Vec<&Observation> = earlier
+            .observations()
+            .filter(|o| o.is_live() && !self.found.contains_key(&o.resource))
             .collect();
-        let mut gone = BTreeSet::new();
-        // What a gone container held is gone too, so each pass can find more.
+        // A resource that is not read now is kept only if something that names it may still hold
+        // it: a resource that could not be read, a listing or a link that may be incomplete, or
+        // a resource that is kept in turn. Resources that name each other without such a source
+        // are not kept, so a cycle of them does not stop an export.
+        let mut kept = BTreeSet::new();
         loop {
-            let before = open.len();
-            open.retain(|observation| {
-                let Observation {
-                    auxiliary, parent, ..
-                } = observation;
-                if auxiliary.is_none() && parent.is_none() {
-                    return true;
+            let before = kept.len();
+            for observation in &open {
+                let resource = &observation.resource;
+                if kept.contains(resource) || self.missing.contains(resource) {
+                    continue;
                 }
-                if self.missing.contains(&observation.resource) {
-                    gone.insert(observation.resource.clone());
-                    return false;
+                let names = named_by(observation);
+                if names.iter().any(|(by, is_auxiliary)| {
+                    self.uncertain(by, *is_auxiliary) || kept.contains(*by)
+                }) {
+                    kept.insert(resource.clone());
                 }
-                // Whatever led to the resource must be known to do so no longer.
-                let is_past = |by: &String, doubtful: &BTreeSet<String>| {
-                    let by_now = self.found.get(by);
-                    let was_read = by_now.is_some_and(|by| by.kind != Kind::Unreadable);
-                    gone.contains(by) || (was_read && !doubtful.contains(by))
-                };
-                let subject = auxiliary.as_ref().map(|auxiliary| &auxiliary.subject);
-                let is_gone = subject.is_none_or(|by| is_past(by, &self.doubtful))
-                    && parent.as_ref().is_none_or(|by| is_past(by, &self.partial));
-                if is_gone {
-                    gone.insert(observation.resource.clone());
-                }
-                !is_gone
-            });
-            if open.len() == before {
-                return gone;
             }
+            if kept.len() == before {
+                break;
+            }
+        }
+        open.iter()
+            .map(|observation| observation.resource.clone())
+            .filter(|resource| !kept.contains(resource))
+            .collect()
+    }
+
+    /// Whether what `by` says about the resource it names is in doubt: `by` was not read, or its
+    /// listing or its links may hold more than was read.
+    fn uncertain(&self, by: &str, is_auxiliary: bool) -> bool {
+        match self.found.get(by) {
+            Some(found) if found.kind == Kind::Unreadable => true,
+            Some(_) if is_auxiliary => self.doubtful.contains(by),
+            Some(_) => self.partial.contains(by),
+            None => false,
         }
     }
 
@@ -428,6 +433,17 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
         });
         detached.collect()
     }
+}
+
+/// The resources that name `observation`: its container, and the resource that it describes
+/// or that it is a link target of, with whether the name is an auxiliary link.
+fn named_by(observation: &Observation) -> Vec<(&str, bool)> {
+    let parent = observation.parent.as_deref().map(|by| (by, false));
+    let auxiliary = observation
+        .auxiliary
+        .as_ref()
+        .map(|auxiliary| (auxiliary.subject.as_str(), true));
+    parent.into_iter().chain(auxiliary).collect()
 }
 
 fn listing(resource: &Resource) -> Result<Container, ReadError> {

@@ -495,6 +495,64 @@ fn a_listed_description_of_an_existing_resource_is_written_only_if_it_is_asked_f
 }
 
 #[test]
+fn resources_that_describe_each_other_are_gone_with_their_folder() {
+    let pod = Pod::empty(OLD, ".acl", ".meta");
+    let (folder, a, b) = (format!("{OLD}d/"), format!("{OLD}d/a"), format!("{OLD}d/b"));
+    pod.put(OLD, "", Vec::new());
+    pod.put(&folder, "", Vec::new());
+    pod.put(&a, TURTLE, b"<> <urn:x:p> 1 .".to_vec());
+    pod.put(&b, TURTLE, b"<> <urn:x:p> 2 .".to_vec());
+    pod.links
+        .borrow_mut()
+        .insert(a.clone(), format!("<{b}>; rel=\"describedby\""));
+    pod.links
+        .borrow_mut()
+        .insert(b.clone(), format!("<{a}>; rel=\"describedby\""));
+    pod.lists_all.set(true);
+    let mut bytes = Vec::new();
+    let _ = pod.export(&mut bytes, "urn:x:first").expect("an export");
+
+    pod.remove("d/");
+    let found = pod.export(&mut bytes, "urn:x:second").expect("an export");
+    assert!(found.appended && found.complete);
+    let archive = Archive::read(&bytes).expect("an archive");
+    for url in [&folder, &a, &b] {
+        let kind = archive.observation(url).map(|o| o.kind);
+        assert_eq!(kind, Some(Kind::Absent), "{url}");
+    }
+}
+
+#[test]
+fn a_description_is_restored_after_the_resource_that_it_describes() {
+    let source = Pod::empty(OLD, ".acl", ".meta");
+    let (photo, ttl, catalog) = (
+        format!("{OLD}photo"),
+        format!("{OLD}photo.ttl"),
+        format!("{OLD}catalog"),
+    );
+    source.put(OLD, "", Vec::new());
+    source.put(&photo, "image/png", vec![1, 2, 3]);
+    source.put(&ttl, TURTLE, b"<> <urn:x:p> 1 .".to_vec());
+    source.put(&catalog, TURTLE, b"<> <urn:x:p> 2 .".to_vec());
+    source
+        .links
+        .borrow_mut()
+        .insert(photo, format!("<{ttl}>; rel=\"describedby\""));
+    source
+        .links
+        .borrow_mut()
+        .insert(ttl.clone(), format!("<{catalog}>; rel=\"describedby\""));
+    let archive = source.archive();
+
+    let target = Pod::empty(NEW, ".acl", ".meta");
+    let restored = restore(&target.client(), &archive, NEW, Existing::Leave).expect("a restore");
+    let written = outcome(&restored, &ttl);
+    assert!(matches!(written, RestoreOutcome::Written), "{written:?}");
+    let written = outcome(&restored, &catalog);
+    assert!(matches!(written, RestoreOutcome::Written), "{written:?}");
+}
+
+#[test]
 fn no_spelling_of_a_url_and_no_partial_listing_makes_a_resource_count_as_gone() {
     let pod = Pod::filled(OLD, ".acl", ".meta");
     let mut bytes = Vec::new();

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
 use core::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use purrack_acl::acp::AcrDocument;
 use purrack_acl::wac::AclDocument;
@@ -133,25 +133,49 @@ pub fn restore<F: Fetch, C: Clock>(
     };
     let mut live: Vec<_> = archive.observations().filter(|o| o.is_live()).collect();
     live.sort_by_key(|observation| rank(observation));
-    let restored = live.into_iter().map(|observation| {
-        let (target, outcome) = if observation.kind == Kind::Unreadable {
-            (None, RestoreOutcome::Unreadable)
+    let mut restored = Vec::new();
+    let mut pending = live;
+    while !pending.is_empty() {
+        // A description goes after the resource that it describes, so each pass writes those
+        // whose resources are not pending. A cycle of descriptions has none, and is written in
+        // order, which gives each the outcome of a missing resource.
+        let names: BTreeSet<&str> = pending.iter().map(|o| o.resource.as_str()).collect();
+        let (ready, waiting): (Vec<_>, Vec<_>) =
+            pending.into_iter().partition(|o| !waits_for(o, &names));
+        let (ready, waiting) = if ready.is_empty() {
+            (waiting, Vec::new())
         } else {
-            match one(client, &places, observation) {
-                Ok(done) | Err(done) => done,
-            }
+            (ready, waiting)
         };
-        if let (Some(target), RestoreOutcome::Written) = (&target, &outcome) {
-            let created = (observation.resource.as_str(), target.clone());
-            places.created.extend([created]);
+        pending = waiting;
+        for observation in ready {
+            let (target, outcome) = if observation.kind == Kind::Unreadable {
+                (None, RestoreOutcome::Unreadable)
+            } else {
+                match one(client, &places, observation) {
+                    Ok(done) | Err(done) => done,
+                }
+            };
+            if let (Some(target), RestoreOutcome::Written) = (&target, &outcome) {
+                let created = (observation.resource.as_str(), target.clone());
+                places.created.extend([created]);
+            }
+            restored.push(Restored {
+                resource: observation.resource.clone(),
+                target,
+                outcome,
+            });
         }
-        Restored {
-            resource: observation.resource.clone(),
-            target,
-            outcome,
-        }
-    });
-    Ok(restored.collect())
+    }
+    Ok(restored)
+}
+
+/// Whether `observation` describes, or is a link target of, a resource that is still `pending`.
+/// That holds for a listed description too, whose place is its own name.
+fn waits_for(observation: &Observation, pending: &BTreeSet<&str>) -> bool {
+    observation.auxiliary.as_ref().is_some_and(|auxiliary| {
+        auxiliary.subject != observation.resource && pending.contains(auxiliary.subject.as_str())
+    })
 }
 
 /// The place of a resource that the server puts where it wants. A description that a container also
