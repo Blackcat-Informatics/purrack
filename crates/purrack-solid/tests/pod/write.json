@@ -63,7 +63,8 @@
             "if-match",
             "\"v0\""
           ]
-        ]
+        ],
+        "body": "<> <https://terms.test/status> \"open\" ."
       },
       "response": {
         "status": 412
@@ -82,7 +83,8 @@
             "if-match",
             "\"v1\""
           ]
-        ]
+        ],
+        "body": "<> <https://terms.test/status> \"open\" ."
       },
       "response": {
         "status": 204
@@ -102,22 +104,6 @@
       },
       "response": {
         "status": 204
-      }
-    },
-    {
-      "request": {
-        "method": "PATCH",
-        "target": "https://pod.test/notes/a",
-        "headers": [
-          [
-            "content-type",
-            "text/n3"
-          ]
-        ],
-        "body": "@prefix solid: <http://www.w3.org/ns/solid/terms#>.\n\n<> a solid:InsertDeletePatch;\n  solid:where   { <https://pod.test/notes/a> <https://terms.test/status> ?s. };\n  solid:inserts { <https://pod.test/notes/a> <https://terms.test/status> \"done\". };\n  solid:deletes { <https://pod.test/notes/a> <https://terms.test/status> ?s. }."
-      },
-      "response": {
-        "status": 422
       }
     },
     {

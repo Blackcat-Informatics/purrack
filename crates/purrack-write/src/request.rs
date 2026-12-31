@@ -592,7 +592,8 @@ pub fn choose_graph_format(accept: &str) -> Result<GraphFormat, RequestError> {
 pub enum Outcome {
     /// The write was made: a 200, 201, 204 or 205 answer.
     Written,
-    /// 409: the write conflicts with the state of the server, such as a non-empty container.
+    /// 409: the write conflicts with the state of the server, such as the delete of a container
+    /// with members, or a patch whose conditions do not hold.
     Conflict,
     /// 412: a precondition failed, such as an `If-None-Match` on a resource that exists.
     PreconditionFailed,
