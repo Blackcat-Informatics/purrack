@@ -117,8 +117,13 @@ fn a_grant_for_one_agent_ends_inheritance_and_is_read_back_isomorphic() {
 #[test]
 fn a_root_document_without_control_is_not_sent() {
     with(include_str!("pod/access-root.json"), |client| {
-        for root in ["https://pod.test/", "https://pod.test/ana/"] {
-            let place = target(&client, root);
+        for (url, root) in [
+            ("https://pod.test/", "https://pod.test/"),
+            // The server states the storage only for its own URL, without a query.
+            ("https://pod.test/ana/?view=all", "https://pod.test/ana/"),
+        ] {
+            let place = target(&client, url);
+            assert_eq!(place.resource(), root);
             let name = format!("{}#owner", place.url());
             let refused =
                 client.write_access(&place, &wac(&[rule(&name, root, ANA, &[Mode::Read])]));
@@ -131,6 +136,13 @@ fn a_root_document_without_control_is_not_sent() {
         let name = format!("{}#owner", place.url());
         let document = wac(&[rule(&name, "https://pod.test/ana/", ANA, &[Mode::Control])]);
         let written = client.write_access(&place, &document).expect("an answer");
+        assert_eq!(written.outcome, Outcome::Written);
+
+        let note = "https://pod.test/ana/note";
+        let place = target(&client, note);
+        let name = format!("{}#owner", place.url());
+        let reader = wac(&[rule(&name, note, ANA, &[Mode::Read])]);
+        let written = client.write_access(&place, &reader).expect("an answer");
         assert_eq!(written.outcome, Outcome::Written);
 
         // The malformed line can hide that this is a storage.
@@ -170,6 +182,9 @@ fn a_policy_document_is_replaced_only_in_its_language_and_version() {
             &[Mode::Read],
         )]);
         let refused = client.write_access(&place, &other);
+        assert!(matches!(refused, Err(AccessWriteError::Language { .. })));
+        let plain = target(&client, "https://pod.test/plain");
+        let refused = client.write_access(&plain, &document);
         assert!(matches!(refused, Err(AccessWriteError::Language { .. })));
 
         let triple = b"<https://pod.test/a> <https://terms.test/p> <<( <a:s> <a:p> <a:o> )>> .";

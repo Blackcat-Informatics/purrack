@@ -105,6 +105,53 @@
     {
       "request": {
         "method": "GET",
+        "target": "https://pod.test/plain",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<plain.acl>; rel=\"acl\""
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/plain.acl",
+        "headers": [
+          [
+            "accept",
+            "text/turtle"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle"
+          ],
+          [
+            "ETag",
+            "\"w1\""
+          ]
+        ],
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
         "target": "https://pod.test/bare",
         "headers": [
           [

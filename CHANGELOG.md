@@ -44,6 +44,10 @@
   `purrack-write` and gives the outcome that the server states. `Verb` of
   `purrack-exchange` adds `PUT`, `PATCH` and `DELETE`, and replaces `Method` of
   `purrack-write`. A host sends each request once.
+- Write access control documents with `purrack-solid`: `Client::access_target` finds
+  the document of a resource with its version, and `Client::write_access` writes it
+  under that condition. A WAC document for the root of a storage must give an agent
+  `acl:Control`. `purrack-acl` refuses to write a triple term.
 - Add `purrack-testkit`: an implementation of PurRDF's HTTP exchange that answers
   from a file and reports each request that the file lacks. It refuses a request
   whose `DPoP` proof has an ES256 signature that does not hold.

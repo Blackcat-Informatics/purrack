@@ -52,13 +52,26 @@ impl AccessControl {
 
 /// The place of the access control document of a resource, with the version of the document
 /// that was read. [`Client::access_target`] gives it, and [`Client::write_access`] writes there.
-#[derive(Clone, Debug)]
+///
+/// [`Debug`](fmt::Debug) leaves out the document and its version, which can be private.
+#[derive(Clone)]
 pub struct AccessTarget {
     resource: String,
     url: String,
     root: Result<bool, HeaderError>,
     version: Option<String>,
     control: Option<AccessControl>,
+}
+
+impl fmt::Debug for AccessTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AccessTarget")
+            .field("resource", &self.resource)
+            .field("url", &self.url)
+            .field("root", &self.root)
+            .field("has_document", &self.control.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl AccessTarget {
@@ -207,9 +220,10 @@ impl<F: Fetch, C: Clock> Client<F, C> {
     /// Write the whole access control document at `target`, as Turtle, with one request.
     ///
     /// The write replaces the version that `target` was read with, or creates the document if
-    /// there was none. If the document changed or appeared since, the outcome is
-    /// [`PreconditionFailed`](purrack_write::Outcome::PreconditionFailed) and nothing is
-    /// written. Read the target again then.
+    /// there was none. If the document changed or appeared since, a server that evaluates the
+    /// condition writes nothing, and the outcome is
+    /// [`PreconditionFailed`](purrack_write::Outcome::PreconditionFailed). Read the target again
+    /// then. A server that refuses the agent answers so first, for example with a 403.
     ///
     /// A resource with a WAC document of its own inherits nothing. So a first document must
     /// hold every rule that the resource needs, and also the `acl:Control` of its owner.
@@ -217,7 +231,9 @@ impl<F: Fetch, C: Clock> Client<F, C> {
     ///
     /// A WAC document for the root of a storage must give an agent `acl:Control`. The resource
     /// is a root if its server says so with a `Link` to `pim:Storage`, or if its path is `/`.
-    /// If there is no document yet, the caller must know the language of the server.
+    /// The check does not see that another resource names the document of a root as its own.
+    /// If there is no document yet, the caller must know the language of the server. An ACP
+    /// document has no such check, so a wrong choice for a root leaves it out.
     ///
     /// # Errors
     /// [`AccessWriteError`]. For each reason but [`AccessWriteError::Send`], nothing was sent.

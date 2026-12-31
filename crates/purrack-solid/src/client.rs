@@ -58,8 +58,8 @@ fn is_turtle(media_type: &str) -> bool {
 pub const MAX_WALK_REQUESTS: usize = 32;
 
 /// Reads and writes pods through the HTTP client of the host. Each read is a `GET`. A write is
-/// a request of [`purrack_write`] that the caller gives to [`Client::write`]. The other requests
-/// are a `POST` of a subscription, of a delivery to an inbox or for a token.
+/// a request of [`purrack_write`] that the caller gives to [`Client::write`], or the `PUT` of
+/// [`Client::write_access`]. The other requests are a `POST` of a subscription, of a delivery to an inbox or for a token.
 ///
 /// Each request has a time limit and a body limit, which the host enforces as [`Fetch`]
 /// states. Where the body is needed, a success over its limit is a [`ReadError::Exchange`]
@@ -277,12 +277,15 @@ impl<F: Fetch, C: Clock> Client<F, C> {
     /// [`ReadError::AccessMedia`] if the document is not Turtle, and [`ReadError::Access`]
     /// if it does not parse in its language.
     pub fn access_control(&self, url: &str) -> Result<Option<AccessControl>, ReadError> {
-        let target = self.access_target(url)?;
+        let url = http_url(url)?;
+        let target = self.access_target_within(&url, self.budget()?)?;
         Ok(target.and_then(AccessTarget::into_control))
     }
 
     /// Find the access control document of a resource, to write it with
-    /// [`Client::write_access`]. The requests are those of [`Client::access_control`].
+    /// [`Client::write_access`]. The requests are those of [`Client::access_control`] for the
+    /// URL without its query. A query names the same document as its path, and a server states
+    /// that a resource is the root of a storage only for the URL of the storage itself.
     ///
     /// The result is `None` if the resource answers 404 or names no document, since no
     /// document can then be written. If the document that it names answers 404, the result
@@ -291,7 +294,7 @@ impl<F: Fetch, C: Clock> Client<F, C> {
     /// # Errors
     /// [`ReadError`] as for [`Client::access_control`].
     pub fn access_target(&self, url: &str) -> Result<Option<AccessTarget>, ReadError> {
-        let url = http_url(url)?;
+        let url = http_url(&without_query(&http_url(url)?))?;
         self.access_target_within(&url, self.budget()?)
     }
 
