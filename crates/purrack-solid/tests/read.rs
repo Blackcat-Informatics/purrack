@@ -6,18 +6,27 @@
 use std::collections::BTreeSet;
 
 use purrack_acl::wac::{DiscoveryError, Groups, Mode, Request};
+use purrack_exchange::{Clock, FetchError, Unavailable, UnixTime};
 use purrack_solid::{AccessDocument, AccessMode, Client, Location, ReadError, WacAllow, wac_allow};
 use purrack_testkit::Replay;
-use purrdf_sparql_eval::HttpFailure;
 use purrdf_xsd::temporal::parse_datetime;
 
 const POD: &str = "https://pod.test/cat/";
 
+/// A clock that stands still.
+struct Still;
+
+impl Clock for Still {
+    fn now(&self) -> Result<UnixTime, Unavailable> {
+        Ok(UnixTime::from_micros(0))
+    }
+}
+
 /// Run `test` over a file, and check that it sent exactly the recorded requests.
 #[expect(clippy::expect_used, reason = "a broken file must stop the test")]
-fn with(file: &str, test: impl FnOnce(Client<&Replay>)) {
+fn with(file: &str, test: impl FnOnce(Client<&Replay, Still>)) {
     let replay = Replay::from_json(file).expect("a file of exchanges");
-    test(Client::new(&replay));
+    test(Client::new(&replay, Still));
     assert_eq!(replay.finish(), Ok(()));
 }
 
@@ -193,7 +202,7 @@ fn an_unknown_storage_differs_from_no_storage() {
             unknown,
             Err(ReadError::Status(response))
                 if response.url() == "https://b.test/x/"
-                    && response.status().code() == 403
+                    && response.status() == 403
                     && response.header("www-authenticate") == Some("DPoP algs=\"ES256\"")
         ));
         // One has a malformed line, which could name the storage.
@@ -216,7 +225,7 @@ fn an_unknown_storage_differs_from_no_storage() {
         assert!(matches!(
             client.storage_of("https://d.test/x"),
             Err(ReadError::Exchange {
-                failure: HttpFailure::Transport(_),
+                failure: FetchError::Unavailable(_),
                 ..
             })
         ));
@@ -364,7 +373,7 @@ fn a_resource_keeps_its_bytes_and_header_fields() {
         assert!(matches!(
             client.get(&at("moved")),
             Err(ReadError::Status(response))
-                if response.status().is_redirect()
+                if matches!(response.status(), 301 | 302 | 303 | 307 | 308)
                     && response.header("location") == Some("/cat/moved/")
         ));
 

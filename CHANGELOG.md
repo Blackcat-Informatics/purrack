@@ -24,8 +24,16 @@
   that a resource's `acl` link names, and the walk to the WAC document that
   controls a resource, and the notification descriptions of a resource; it sends
   subscriptions to notification services and deliveries to an inbox, through the
-  HTTP exchange of the host. It logs in with Solid-OIDC, and a session
+  HTTP client of the host. It logs in with Solid-OIDC, and a session
   authenticates its requests to the origins that the caller names.
+- Bound each request of `purrack-solid` in size and time, through `Fetch` of
+  `purrack-exchange`. `Client::new` also takes the clock of the host, and each
+  call that can send several requests has one deadline, which
+  `Client::with_deadline` sets. `Client::with_max_body` sets the limit of
+  `Client::get`. A read that needs only header fields takes a resource of any
+  length. `ReadError::Exchange` holds a `FetchError`, and
+  `Resource::status` gives the code as a `u16`. `Session` implements `Fetch` and
+  no longer PurRDF's `HttpExchange`, so it cannot serve `SERVICE` or `LOAD`.
 - Add `purrack-testkit`: an implementation of PurRDF's HTTP exchange that answers
   from a file and reports each request that the file lacks. It refuses a request
   whose `DPoP` proof has an ES256 signature that does not hold.
