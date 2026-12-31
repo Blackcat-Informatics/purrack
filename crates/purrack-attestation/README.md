@@ -12,6 +12,8 @@ European Digital Identity Wallet, over the credentials of
 | Issuer | [`check_issuance`] | The attestation keeps the rules below. [Limits](#limits) names what the issuer checks itself |
 | Issuer | [`check_published_text`] | The attestation also keeps the rules that the Commission advises against |
 | Wallet | [`check_credential`] | The same check on a credential that the wallet accepted |
+| Everyone | [`IssuerCertificate::read`] | The certificate that the signed header names, with its key |
+| Issuer, wallet | [`IssuerCertificate::check_issuer`] | The certificate or the claims state the name and the country of the issuer |
 | Verifier | [`Attestation::new`] | A verified credential as an attestation of one [`Kind`] |
 | Verifier | [`Attestation::pid`] | A [`Pid`] with a typed view of the claims that the holder shows |
 
@@ -22,6 +24,8 @@ European Digital Identity Wallet, over the credentials of
 | [Implementing Regulation (EU) 2024/2977](https://eur-lex.europa.eu/eli/reg_impl/2024/2977/2026-08-11), the Annex, consolidated on 11 August 2026 | The claims of PID, which of them are mandatory, and their form as SD-JWT VC |
 | [Implementing Regulation (EU) 2024/2979](https://eur-lex.europa.eu/eli/reg_impl/2024/2979/2026-08-11), Annex II, consolidated on 11 August 2026 | The changes to the ETSI specification |
 | [ETSI TS 119 472-1 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119400_119499/11947201/01.02.01_60/ts_11947201v010201p.pdf), clause 5 | What each kind of attestation has as SD-JWT VC, with the meaning from clause 4 |
+| [ETSI TS 119 412-6 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119400_119499/11941206/01.02.01_60/ts_11941206v010201p.pdf), with [EN 319 412-2 V2.5.1](https://www.etsi.org/deliver/etsi_en/319400_319499/31941202/02.05.01_60/en_31941202v020501p.pdf) and [EN 319 412-3 V1.4.1](https://www.etsi.org/deliver/etsi_en/319400_319499/31941203/01.04.01_60/en_31941203v010401p.pdf) | The key usage and the subject of the certificate of an issuer |
+| [ETSI EN 319 412-1 V1.6.1](https://www.etsi.org/deliver/etsi_en/319400_319499/31941201/01.06.01_60/en_31941201v010601p.pdf), clause 5.1.4 | The structure of `iss_reg_id` |
 | [PID Rulebook 1.7](https://github.com/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog/blob/288d7b5d0cf6688a844bf596935fd2ae359fc9ba/rulebooks/pid/pid-rulebook.md), chapters 2 and 4 | The claims `address.house_number`, `trust_anchor` and `attestation_legal_category` |
 | [Errata of the Commission](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications) to these texts, as published on 17 December 2026 | How its conformance tests read them. See [Errata](#errata) |
 
@@ -40,8 +44,7 @@ European Digital Identity Wallet, over the credentials of
   issuer's choice of use.
 - `cnf` holds the public key of the holder as a JWK, with no private or shared key. An
   attestation without `cnf` is not bound to a key.
-- The header of a qualified or public-sector attestation has `x5u` and `x5t#S256`. The crate
-  does not read the certificate.
+- The header of a qualified or public-sector attestation has `x5u` and `x5t#S256`.
 - An [`Attestation`] comes from a verified credential alone. A value that a wallet computes,
   such as an age from a date of birth, cannot become a claim of the issuer.
 - A verifier does not learn why a claim is absent. So `category`, the
@@ -57,6 +60,26 @@ European Digital Identity Wallet, over the credentials of
 - `issuing_authority`, `issuing_country` and `iss_reg_id` are texts. A qualified or
   public-sector attestation with its certificate in `x5c` has none of them, since the
   certificate states them.
+- The `iss_reg_id` of a qualified or public-sector attestation has the structure of a scheme, a
+  country, a hyphen and a number, such as `VATBE-0876866142`. The scheme `PSD`, of payment
+  service providers, is refused as [`AttestationError::Unsupported`].
+
+## The certificate of the issuer
+
+[`IssuerCertificate::read`] takes the DER bytes of the certificate. The caller takes them from
+`x5u`, where the resource is PEM text, or from the first entry of `x5c`, which is base64 of DER,
+and decodes them first. The signed header must name the certificate, by the digest `x5t#S256` or
+by the first entry of `x5c`, and each of the two that is there must agree. The crate fetches
+nothing.
+
+- [`IssuerCertificate::key`] gives the key for ES256. A caller that checks the signature of the
+  credential with it knows that the certificate is that of the signer.
+- [`IssuerCertificate::check_key_usage`] applies table 1 of ETSI EN 319 412-2. A qualified or
+  public-sector attestation needs type A, B or F, and PID needs A, B, C or F. A non-qualified
+  attestation needs any type that signs, which is all but E.
+- [`IssuerCertificate::is_valid_at`] compares the period of the certificate with a time.
+- The certificate must have the form that `thin-rust-x509` reads. That is version 3 in DER, with
+  a key and a signature of ECDSA.
 
 ## Rules for PID
 
@@ -97,14 +120,22 @@ the common type, and nothing else does.
 
 ## Limits
 
-The crate does not read trusted lists or certificates. So it does not decide which role can sign,
-and it leaves these rules to the caller:
+The crate does not read trusted lists. A certificate that it reads is not yet one to trust, and it
+leaves these rules to the caller:
 
-- `x5t#S256` belongs to the certificate at `x5u`, and the signature is a qualified one where the
-  kind needs that.
-- A qualified or public-sector attestation states the name, the country and the registration
-  number of its issuer in the certificate or in claims.
-- `iss_reg_id` has the structure of ETSI EN 319 412-1.
+- The certificate has a path to a trusted list, its signature holds, and nobody revoked it. The
+  signature on the credential is a qualified one where the kind needs that.
+- The statements in the certificate about the role of its subject are not checked. They are the
+  type of a provider of PID and the law of a public body. `IssuerCertificate::certificate` gives
+  the certificate that holds them.
+- A registration number is mandatory for a legal person that has one. The crate cannot tell such
+  an issuer from another, so [`IssuerCertificate::registration`] gives the number and no check
+  asks for it.
+- The scheme `PSD` needs the extended structure of ETSI TS 119 495, which the crate does not
+  check. So it refuses a qualified or public-sector attestation with such an `iss_reg_id`, also
+  a valid one. [`IssuerCertificate::registration`] gives the number of a certificate unchecked.
+- A certificate whose key usage also has `cRLSign` is refused for every kind.
+- The key of a certificate on P-384 or P-521 is not given, since only ES256 is checked here.
 - `status` is checked for its `status_list` only. Another mechanism is not checked. The form of
   `uri` is checked only as a non-empty text, not as a URI.
 - A non-qualified attestation signed with a qualified certificate cannot be told apart from one
