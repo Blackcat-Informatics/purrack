@@ -3,8 +3,6 @@
 
 //! Writes through the client, over recorded exchanges of a synthetic pod.
 
-#![expect(clippy::expect_used, reason = "a failed step fails its test")]
-
 use std::cell::RefCell;
 
 use purrack_exchange::{
