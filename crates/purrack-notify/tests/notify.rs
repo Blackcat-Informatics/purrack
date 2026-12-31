@@ -52,7 +52,7 @@ fn body(channel: &str) -> String {
 }
 
 #[test]
-fn three_recorded_messages_decode_to_typed_events_with_their_object_and_state() {
+fn three_synthetic_messages_decode_to_typed_events_with_their_object_and_state() {
     let update = decode(UPDATE).expect("an Update message");
     assert_eq!(update.kind, Kind::Update);
     assert_eq!(update.object, "https://pod.test/cat/notes/a");
