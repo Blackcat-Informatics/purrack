@@ -137,6 +137,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "purrack-status"
+version = "0.1.0"
+dependencies = [
+ "purrack-exchange",
+ "purrack-sdjwt",
+ "purrdf-iri",
+ "purrdf-lex",
+ "thin-rust-base64",
+ "thin-rust-deflate",
+]
+
+[[package]]
 name = "purrack-testkit"
 version = "0.1.0"
 dependencies = [
@@ -448,6 +460,22 @@ name = "thin-rust-block"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b0741b58b2f98169dd30003a6b5f5c6e492a202748ad90aee23138d4e865eddc"
+
+[[package]]
+name = "thin-rust-crc32"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26c944460aa75865b85e83ec295ce5f162383d64dbbb4a79649e529517e57525"
+
+[[package]]
+name = "thin-rust-deflate"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f230fabecfebafc4c91b535be22d2e5b33d4da1ec9a16a005df5043e08de30ad"
+dependencies = [
+ "thin-rust-crc32",
+ "thin-rust-error",
+]
 
 [[package]]
 name = "thin-rust-ed25519"

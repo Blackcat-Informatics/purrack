@@ -22,6 +22,7 @@ purrdf-sparql-eval = "5.1.5"
 purrdf-text = "5.1.5"
 purrdf-xsd = "5.1.5"
 thin-rust-base64 = "0.1.2"
+thin-rust-deflate = "0.1.6"
 thin-rust-ed25519 = "0.1.3"
 thin-rust-sha2 = "0.1.2"
 

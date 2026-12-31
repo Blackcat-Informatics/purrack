@@ -47,7 +47,8 @@ under the signature of the issuer.
   types in [`TypeMetadata`].
 
 The crate does not read the JSON serialization of RFC 9901, section 8, and it adds no decoy
-digests. It accepts decoys from others. It does not check the status of a credential.
+digests. It accepts decoys from others. It does not check the status of a credential:
+`purrack-status` reads it from the claim `status`.
 
 ## Types
 

@@ -44,6 +44,7 @@ states what the work aims for.
 | [`purrack-write`](crates/purrack-write/README.md) | The requests that write to a Solid pod, N3 Patch documents and the checks made before a request is sent |
 | [`purrack-sdjwt`](crates/purrack-sdjwt/README.md) | SD-JWT credentials with selective disclosure (RFC 9901): issued, held, presented and verified, with signatures from the host, and checked against the metadata of their type |
 | [`purrack-attestation`](crates/purrack-attestation/README.md) | Attestations and person identification data of the EUDI Wallet, as SD-JWT credentials |
+| [`purrack-status`](crates/purrack-status/README.md) | The status of a credential from a signed Token Status List (RFC 10100): its signature, address, age, order and range |
 
 ## Roadmap
 
@@ -178,6 +179,7 @@ the citation record.
 | SD-JWT | A signed credential whose holder chooses which claims a verifier sees |
 | Solid | The specifications for personal data stores, called pods, that applications read and write with their owner's permission |
 | Space | An AT Protocol area for restricted records, with its own members and synchronization |
+| Token Status List | A signed list of bits in which an issuer states for each of its credentials whether it is revoked or suspended |
 | Type index | A Solid document that says where the resources of a class are |
 | WebID | A web address that identifies a person or an agent, and leads to a profile |
 | XRPC | The HTTP convention for calls between AT Protocol clients and servers |
