@@ -19,7 +19,8 @@
   that a resource's `acl` link names, and the walk to the WAC document that
   controls a resource, and the notification descriptions of a resource; it sends
   subscriptions to notification services and deliveries to an inbox, through the
-  HTTP exchange of the host.
+  HTTP exchange of the host. It logs in with Solid-OIDC, and a session
+  authenticates its requests to the origins that the caller names.
 - Add `purrack-testkit`: an implementation of PurRDF's HTTP exchange that answers
   from a file and reports each request that the file lacks.
 - Add `purrack-resolve`: the lookup of AT Protocol handles over DNS and HTTPS and
@@ -34,6 +35,10 @@
   the Solid Notifications Protocol, in the forms of the protocol and of Community
   Solid Server 7.3.1, and the events of a WebSocket channel over a connection of
   the host. It opens no connection.
+- Add `purrack-oidc`: the steps of a Solid-OIDC login, for a person and for an
+  agent, the Client ID Document of an application, DPoP proofs with `ES256`,
+  signed by a key that the caller holds, and the claim checks of an ID token. It
+  opens no connection.
 - Add `purrack-acl`: Solid access control documents in WAC and ACP, the search
   for the document that controls a resource, and the local evaluation of both.
 - Add `purrack-write`: the conditional requests that create, replace, patch and

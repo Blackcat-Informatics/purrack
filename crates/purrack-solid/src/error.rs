@@ -26,6 +26,12 @@ pub enum ReadError {
         /// The text as it was given, with `***` in place of what can be userinfo.
         url: String,
     },
+    /// The URL is not one of HTTPS, which a login provider, a token request and an access
+    /// token need.
+    NotHttps {
+        /// The URL.
+        url: String,
+    },
     /// The host gave no outcome for the request. `failure` says why.
     Exchange {
         /// The URL that was asked for.
@@ -138,6 +144,7 @@ impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Url { url } => write!(f, "{url:?} is no absolute HTTP URL without userinfo"),
+            Self::NotHttps { url } => write!(f, "<{url}> is not one of HTTPS"),
             Self::Exchange { url, failure } => {
                 write!(f, "the host gave no outcome for <{url}>: {failure:?}")
             }

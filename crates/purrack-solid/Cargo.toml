@@ -16,6 +16,7 @@ readme = "README.md"
 purrack-acl = { path = "../purrack-acl" }
 purrack-exchange = { path = "../purrack-exchange" }
 purrack-notify = { path = "../purrack-notify" }
+purrack-oidc = { path = "../purrack-oidc" }
 purrdf-iri.workspace = true
 purrdf-lex.workspace = true
 purrdf-rdf.workspace = true
@@ -24,6 +25,7 @@ purrdf-xsd.workspace = true
 
 [dev-dependencies]
 purrack-testkit = { path = "../purrack-testkit" }
+thin-rust-sha2.workspace = true
 
 [lints]
 workspace = true

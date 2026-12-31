@@ -1,0 +1,31 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://login.test/.well-known/openid-configuration",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"issuer\":\"https://login.test/\",\"authorization_endpoint\":\"https://login.test/auth\",\"token_endpoint\":\"https://login.test/token\",\"scopes_supported\":[\"openid\",\"webid\"],\"grant_types_supported\":[\"authorization_code\",\"client_credentials\"],\"dpop_signing_alg_values_supported\":[\"ES256\"],\"authorization_response_iss_parameter_supported\":true}",
+        "finalUrl": "http://evil.test/meta"
+      }
+    }
+  ]
+}
