@@ -43,7 +43,8 @@
 - Send writes with `purrack-solid`: `Client::write` takes a request of
   `purrack-write` and gives the outcome that the server states. `Verb` of
   `purrack-exchange` adds `PUT`, `PATCH` and `DELETE`, and replaces `Method` of
-  `purrack-write`. A host sends each request once.
+  `purrack-write`. A host sends each request once. `Outcome` takes a 205 as a success,
+  which Community Solid Server answers for a change.
 - Write access control documents with `purrack-solid`: `Client::access_target` finds
   the document of a resource with its version, and `Client::write_access` writes it
   under that condition. A WAC document for the root of a storage must give an agent

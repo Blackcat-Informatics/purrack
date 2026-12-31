@@ -26,7 +26,9 @@ request and gives its `Outcome`.
   `Accept-Put` or `Accept-Post` field, where the most specific media range decides. A `q=0`
   parameter refuses a format in every field, and a field that is not a list of media ranges
   accepts no format.
-- `Outcome` names the status codes 409, 412 and 422 and the success codes.
+- `Outcome` names the status codes 409, 412 and 422 and the success codes 200, 201, 204 and
+  205. Community Solid Server 7.3.1 answers 205 for a change of a resource that exists, and 409
+  for the creation of a container that exists.
 
 The `Content-Type` follows the Solid content rule: a request carries it whenever the caller
 supplies a representation, including a representation of zero bytes. A request with no content

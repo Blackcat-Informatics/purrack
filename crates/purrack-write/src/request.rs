@@ -590,7 +590,7 @@ pub fn choose_graph_format(accept: &str) -> Result<GraphFormat, RequestError> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Outcome {
-    /// The write was made: a 200, 201 or 204 answer.
+    /// The write was made: a 200, 201, 204 or 205 answer.
     Written,
     /// 409: the write conflicts with the state of the server, such as a non-empty container.
     Conflict,
@@ -607,7 +607,7 @@ impl Outcome {
     #[must_use]
     pub const fn from_status(status: u16) -> Self {
         match status {
-            200 | 201 | 204 => Self::Written,
+            200 | 201 | 204 | 205 => Self::Written,
             409 => Self::Conflict,
             412 => Self::PreconditionFailed,
             422 => Self::Unprocessable,

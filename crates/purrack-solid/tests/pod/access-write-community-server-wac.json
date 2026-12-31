@@ -1,0 +1,194 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {"request": {
+      "method": "PUT", "target": "https://pod.test/box/",
+      "headers": [
+        ["if-none-match", "*"]
+      ]
+    }, "response": {
+      "status": 201,
+      "headers": [
+        ["vary", "Accept,Authorization,Origin"],
+        ["x-powered-by", "Community Solid Server"],
+        ["accept-ranges", "bytes"],
+        ["access-control-allow-origin", "*"],
+        ["access-control-allow-credentials", "true"],
+        ["access-control-expose-headers", "Accept-Patch,Accept-Post,Accept-Put,Allow,Content-Range,ETag,Last-Modified,Link,Location,Updates-Via,WAC-Allow,Www-Authenticate"],
+        ["location", "https://pod.test/box/"],
+        ["link", "<https://pod.test/.notifications/StreamingHTTPChannel2023/b0>; rel=\"http://www.w3.org/ns/solid/terms#updatesViaStreamingHttp2023\""],
+        ["date", "Thu, 31 Dec 2026 19:48:26 GMT"],
+        ["connection", "close"],
+        ["transfer-encoding", "chunked"]
+      ]
+    }},
+    {"request": {
+      "method": "GET", "target": "https://pod.test/box/",
+      "headers": [
+        ["accept", "*/*"]
+      ]
+    }, "response": {
+      "status": 200,
+      "headers": [
+        ["vary", "Accept,Authorization,Origin"],
+        ["x-powered-by", "Community Solid Server"],
+        ["accept-ranges", "bytes"],
+        ["access-control-allow-origin", "*"],
+        ["access-control-allow-credentials", "true"],
+        ["access-control-expose-headers", "Accept-Patch,Accept-Post,Accept-Put,Allow,Content-Range,ETag,Last-Modified,Link,Location,Updates-Via,WAC-Allow,Www-Authenticate"],
+        ["wac-allow", "user=\"append control read write\",public=\"append control read write\""],
+        ["allow", "OPTIONS, HEAD, GET, POST, DELETE"],
+        ["accept-post", "*/*"],
+        ["content-type", "text/turtle"],
+        ["link", "<http://www.w3.org/ns/ldp#Container>; rel=\"type\""],
+        ["link", "<http://www.w3.org/ns/ldp#BasicContainer>; rel=\"type\""],
+        ["link", "<http://www.w3.org/ns/ldp#Resource>; rel=\"type\""],
+        ["link", "<https://pod.test/box/.meta>; rel=\"describedby\""],
+        ["link", "<https://pod.test/.notifications/StreamingHTTPChannel2023/https%3A%2F%2Fpod.test%2Fbox%2F>; rel=\"http://www.w3.org/ns/solid/terms#updatesViaStreamingHttp2023\""],
+        ["link", "<https://pod.test/box/.acl>; rel=\"acl\""],
+        ["link", "<https://pod.test/.well-known/solid>; rel=\"http://www.w3.org/ns/solid/terms#storageDescription\""],
+        ["last-modified", "Thu, 31 Dec 2026 19:48:26 GMT"],
+        ["etag", "\"1798746506886-text/turtle\""],
+        ["date", "Thu, 31 Dec 2026 19:48:26 GMT"],
+        ["connection", "close"],
+        ["transfer-encoding", "chunked"]
+      ],
+      "body": "@prefix dc: <http://purl.org/dc/terms/>.\n@prefix ldp: <http://www.w3.org/ns/ldp#>.\n@prefix posix: <http://www.w3.org/ns/posix/stat#>.\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.\n\n<> a ldp:Container, ldp:BasicContainer, ldp:Resource;\n    dc:modified \"2026-12-31T19:48:26.886Z\"^^xsd:dateTime.\n"
+    }},
+    {"request": {
+      "method": "GET", "target": "https://pod.test/box/.acl",
+      "headers": [
+        ["accept", "text/turtle"]
+      ]
+    }, "response": {
+      "status": 404,
+      "headers": [
+        ["vary", "Accept,Authorization,Origin"],
+        ["x-powered-by", "Community Solid Server"],
+        ["accept-ranges", "bytes"],
+        ["access-control-allow-origin", "*"],
+        ["access-control-allow-credentials", "true"],
+        ["access-control-expose-headers", "Accept-Patch,Accept-Post,Accept-Put,Allow,Content-Range,ETag,Last-Modified,Link,Location,Updates-Via,WAC-Allow,Www-Authenticate"],
+        ["allow", "PATCH, PUT"],
+        ["accept-patch", "text/n3, application/sparql-update"],
+        ["accept-put", "*/*"],
+        ["content-type", "text/turtle"],
+        ["link", "<https://pod.test/.notifications/StreamingHTTPChannel2023/b0>; rel=\"http://www.w3.org/ns/solid/terms#updatesViaStreamingHttp2023\""],
+        ["date", "Thu, 31 Dec 2026 19:48:26 GMT"],
+        ["connection", "close"],
+        ["transfer-encoding", "chunked"]
+      ],
+      "body": "<b0> <http://purl.org/dc/terms/title> \"NotFoundHttpError\";\n    <http://purl.org/dc/terms/description> \"\".\n"
+    }},
+    {"request": {
+      "method": "PUT", "target": "https://pod.test/box/.acl",
+      "headers": [
+        ["content-type", "text/turtle"],
+        ["if-none-match", "*"]
+      ],
+      "body": "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\n<https://pod.test/box/.acl#all> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/ns/auth/acl#Authorization> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#accessTo> <https://pod.test/box/> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#agentClass> <http://xmlns.com/foaf/0.1/Agent> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#default> <https://pod.test/box/> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Control> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Write> .\n"
+    }, "response": {
+      "status": 201,
+      "headers": [
+        ["vary", "Accept,Authorization,Origin"],
+        ["x-powered-by", "Community Solid Server"],
+        ["accept-ranges", "bytes"],
+        ["access-control-allow-origin", "*"],
+        ["access-control-allow-credentials", "true"],
+        ["access-control-expose-headers", "Accept-Patch,Accept-Post,Accept-Put,Allow,Content-Range,ETag,Last-Modified,Link,Location,Updates-Via,WAC-Allow,Www-Authenticate"],
+        ["location", "https://pod.test/box/.acl"],
+        ["link", "<https://pod.test/.notifications/StreamingHTTPChannel2023/b0>; rel=\"http://www.w3.org/ns/solid/terms#updatesViaStreamingHttp2023\""],
+        ["date", "Thu, 31 Dec 2026 19:48:26 GMT"],
+        ["connection", "close"],
+        ["transfer-encoding", "chunked"]
+      ]
+    }},
+    {"request": {
+      "method": "GET", "target": "https://pod.test/box/",
+      "headers": [
+        ["accept", "*/*"]
+      ]
+    }, "response": {
+      "status": 200,
+      "headers": [
+        ["vary", "Accept,Authorization,Origin"],
+        ["x-powered-by", "Community Solid Server"],
+        ["accept-ranges", "bytes"],
+        ["access-control-allow-origin", "*"],
+        ["access-control-allow-credentials", "true"],
+        ["access-control-expose-headers", "Accept-Patch,Accept-Post,Accept-Put,Allow,Content-Range,ETag,Last-Modified,Link,Location,Updates-Via,WAC-Allow,Www-Authenticate"],
+        ["wac-allow", "user=\"append control read write\",public=\"append control read write\""],
+        ["allow", "OPTIONS, HEAD, GET, POST, DELETE"],
+        ["accept-post", "*/*"],
+        ["content-type", "text/turtle"],
+        ["link", "<http://www.w3.org/ns/ldp#Container>; rel=\"type\""],
+        ["link", "<http://www.w3.org/ns/ldp#BasicContainer>; rel=\"type\""],
+        ["link", "<http://www.w3.org/ns/ldp#Resource>; rel=\"type\""],
+        ["link", "<https://pod.test/box/.meta>; rel=\"describedby\""],
+        ["link", "<https://pod.test/.notifications/StreamingHTTPChannel2023/https%3A%2F%2Fpod.test%2Fbox%2F>; rel=\"http://www.w3.org/ns/solid/terms#updatesViaStreamingHttp2023\""],
+        ["link", "<https://pod.test/box/.acl>; rel=\"acl\""],
+        ["link", "<https://pod.test/.well-known/solid>; rel=\"http://www.w3.org/ns/solid/terms#storageDescription\""],
+        ["last-modified", "Thu, 31 Dec 2026 19:48:27 GMT"],
+        ["etag", "\"1798746507010-text/turtle\""],
+        ["date", "Thu, 31 Dec 2026 19:48:27 GMT"],
+        ["connection", "close"],
+        ["transfer-encoding", "chunked"]
+      ],
+      "body": "@prefix dc: <http://purl.org/dc/terms/>.\n@prefix ldp: <http://www.w3.org/ns/ldp#>.\n@prefix posix: <http://www.w3.org/ns/posix/stat#>.\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.\n\n<> a ldp:Container, ldp:BasicContainer, ldp:Resource;\n    dc:modified \"2026-12-31T19:48:27.010Z\"^^xsd:dateTime.\n"
+    }},
+    {"request": {
+      "method": "GET", "target": "https://pod.test/box/.acl",
+      "headers": [
+        ["accept", "text/turtle"]
+      ]
+    }, "response": {
+      "status": 200,
+      "headers": [
+        ["vary", "Accept,Authorization,Origin"],
+        ["x-powered-by", "Community Solid Server"],
+        ["accept-ranges", "bytes"],
+        ["access-control-allow-origin", "*"],
+        ["access-control-allow-credentials", "true"],
+        ["access-control-expose-headers", "Accept-Patch,Accept-Post,Accept-Put,Allow,Content-Range,ETag,Last-Modified,Link,Location,Updates-Via,WAC-Allow,Www-Authenticate"],
+        ["wac-allow", "user=\"append control read write\",public=\"append control read write\""],
+        ["allow", "OPTIONS, HEAD, GET, PATCH, PUT, DELETE"],
+        ["accept-patch", "text/n3, application/sparql-update"],
+        ["accept-put", "*/*"],
+        ["content-type", "text/turtle"],
+        ["link", "<http://www.w3.org/ns/ldp#Resource>; rel=\"type\""],
+        ["link", "<https://pod.test/.notifications/StreamingHTTPChannel2023/https%3A%2F%2Fpod.test%2Fbox%2F.acl>; rel=\"http://www.w3.org/ns/solid/terms#updatesViaStreamingHttp2023\""],
+        ["link", "<https://pod.test/.well-known/solid>; rel=\"http://www.w3.org/ns/solid/terms#storageDescription\""],
+        ["last-modified", "Thu, 31 Dec 2026 19:48:27 GMT"],
+        ["etag", "\"1798746507010-text/turtle\""],
+        ["content-length", "879"],
+        ["date", "Thu, 31 Dec 2026 19:48:27 GMT"],
+        ["connection", "close"]
+      ],
+      "body": "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\n<https://pod.test/box/.acl#all> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/ns/auth/acl#Authorization> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#accessTo> <https://pod.test/box/> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#agentClass> <http://xmlns.com/foaf/0.1/Agent> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#default> <https://pod.test/box/> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Control> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Write> .\n"
+    }},
+    {"request": {
+      "method": "PUT", "target": "https://pod.test/box/.acl",
+      "headers": [
+        ["content-type", "text/turtle"],
+        ["if-match", "\"1798746507010-text/turtle\""]
+      ],
+      "body": "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\n<https://pod.test/box/.acl#all> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/ns/auth/acl#Authorization> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#accessTo> <https://pod.test/box/> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#agentClass> <http://xmlns.com/foaf/0.1/Agent> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#default> <https://pod.test/box/> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Control> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read> .\n<https://pod.test/box/.acl#all> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Write> .\n"
+    }, "response": {
+      "status": 205,
+      "headers": [
+        ["vary", "Accept,Authorization,Origin"],
+        ["x-powered-by", "Community Solid Server"],
+        ["accept-ranges", "bytes"],
+        ["access-control-allow-origin", "*"],
+        ["access-control-allow-credentials", "true"],
+        ["access-control-expose-headers", "Accept-Patch,Accept-Post,Accept-Put,Allow,Content-Range,ETag,Last-Modified,Link,Location,Updates-Via,WAC-Allow,Www-Authenticate"],
+        ["date", "Thu, 31 Dec 2026 19:48:27 GMT"],
+        ["connection", "close"],
+        ["transfer-encoding", "chunked"]
+      ]
+    }}
+  ]
+}
