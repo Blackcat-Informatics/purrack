@@ -62,7 +62,8 @@ pub enum RestoreOutcome {
     Exists,
     /// The server refused it with this outcome.
     Refused(Outcome),
-    /// The archive says that it could not be read, so it holds no content.
+    /// The archive says that it could not be read, so it holds no content. A container is created
+    /// also then, since its members need it, and has the outcome of that.
     Unreadable,
     /// The server names no place, or more than one, for an auxiliary resource, or it has no
     /// resource that this one belongs to, or the relation between the two is neither `acl` nor
@@ -117,9 +118,9 @@ pub enum RestoreOutcome {
 /// # Errors
 /// [`ArchiveError::NotContainer`] if `root` is not the URL of a container over HTTP. What happens to a resource is
 /// in its outcome and is no error.
-pub fn restore<F: Fetch, C: Clock>(
+pub fn restore<'a, F: Fetch, C: Clock>(
     client: &Client<F, C>,
-    archive: &Archive,
+    archive: &'a Archive,
     root: &str,
     existing: Existing,
 ) -> Result<Vec<Restored>, ArchiveError> {
@@ -135,11 +136,11 @@ pub fn restore<F: Fetch, C: Clock>(
     let mut live: Vec<_> = archive.observations().filter(|o| o.is_live()).collect();
     let members = members(archive);
     let auxiliary = |observation| server_place(observation, &members);
-    live.sort_by_key(|observation| rank(observation, auxiliary(observation)));
-    // The access control documents come after every other resource, in the order of `rank`, so
-    // that none of them can refuse a write that a resource needs. By the URL of a document this
-    // gives the resource that it governs.
-    let (documents, mut pending): (Vec<_>, Vec<_>) = live
+    live.sort_by_key(|observation| rank(observation));
+    // The access control documents come after every other resource, so that none of them can refuse
+    // a write that a resource needs. By the URL of a document this gives the resource that it
+    // governs.
+    let (mut documents, mut pending): (Vec<_>, Vec<_>) = live
         .into_iter()
         .partition(|o| auxiliary(o).is_some_and(|auxiliary| auxiliary.relation == ACL));
     let governed: BTreeMap<&str, &str> = documents
@@ -163,17 +164,11 @@ pub fn restore<F: Fetch, C: Clock>(
         pending = waiting;
         order.extend(ready);
     }
-    order.extend(documents);
     let mut restored = Vec::new();
-    for observation in order {
-        let (target, outcome) = if observation.kind == Kind::Unreadable {
-            (None, RestoreOutcome::Unreadable)
-        } else {
-            let needed = needed(observation, &governed);
-            match one(client, &places, observation, auxiliary(observation), needed) {
-                Ok(done) | Err(done) => done,
-            }
-        };
+    let mut write = |places: &mut Places<'a>, observation: &'a Observation| {
+        let needed = needed(observation, &governed);
+        let done = one(client, places, observation, auxiliary(observation), needed);
+        let (Ok((target, outcome)) | Err((target, outcome))) = done;
         if let (Some(target), RestoreOutcome::Written) = (&target, &outcome) {
             let created = (observation.resource.as_str(), target.clone());
             places.created.extend([created]);
@@ -183,8 +178,26 @@ pub fn restore<F: Fetch, C: Clock>(
             target,
             outcome,
         });
+    };
+    for observation in order {
+        write(&mut places, observation);
+    }
+    // Only now is it known where the server put what each document governs.
+    documents.sort_by_cached_key(|document| places.turn(document));
+    for document in documents {
+        write(&mut places, document);
     }
     Ok(restored)
+}
+
+/// Whether a resource is a container. The archive holds one that could not be read as
+/// [`Kind::Unreadable`], and its URL says what it is.
+fn is_container(observation: &Observation) -> bool {
+    match observation.kind {
+        Kind::Container => true,
+        Kind::Unreadable => observation.resource.ends_with('/'),
+        _ => false,
+    }
 }
 
 /// The resource that must be there before `observation` is written, if it belongs to one. An access
@@ -194,7 +207,7 @@ fn needed<'a>(
     observation: &'a Observation,
     governed: &BTreeMap<&'a str, &'a str>,
 ) -> Option<&'a str> {
-    if observation.kind == Kind::Container {
+    if is_container(observation) {
         return None;
     }
     let mut subject = observation.auxiliary.as_ref()?.subject.as_str();
@@ -205,7 +218,7 @@ fn needed<'a>(
             None => break,
         }
     }
-    Some(subject)
+    (subject != observation.resource).then_some(subject)
 }
 
 /// Whether what `observation` needs is still `pending`.
@@ -214,8 +227,7 @@ fn waits_for(
     governed: &BTreeMap<&str, &str>,
     pending: &BTreeSet<&str>,
 ) -> bool {
-    let needed = needed(observation, governed);
-    needed.is_some_and(|subject| subject != observation.resource && pending.contains(subject))
+    needed(observation, governed).is_some_and(|subject| pending.contains(subject))
 }
 
 /// The place of a resource that the server puts where it wants, which is never a container. A description that is also one of
@@ -226,25 +238,20 @@ fn server_place<'a>(
     members: &BTreeSet<&str>,
 ) -> Option<&'a Auxiliary> {
     let auxiliary = observation.auxiliary.as_ref();
-    let auxiliary = auxiliary.filter(|_| observation.kind != Kind::Container);
+    let auxiliary = auxiliary.filter(|_| !is_container(observation));
     let is_member = members.contains(observation.resource.as_str());
     auxiliary.filter(|auxiliary| auxiliary.relation == ACL || !is_member)
 }
 
-/// The order of the writes. The sort is stable, so equal ranks stay in the order of the URLs.
-fn rank(observation: &Observation, auxiliary: Option<&Auxiliary>) -> (u8, Reverse<usize>, bool) {
-    match auxiliary {
-        None if observation.kind == Kind::Container => (0, Reverse(0), false),
-        // A listed description. The resource that it describes comes first.
-        None if observation.auxiliary.is_some() => (2, Reverse(0), false),
-        None => (1, Reverse(0), false),
-        Some(auxiliary) if auxiliary.relation != ACL => (2, Reverse(0), false),
-        // The deepest first, and a container after its members.
-        Some(auxiliary) => {
-            let subject = &auxiliary.subject;
-            let depth = subject.matches('/').count();
-            (3, Reverse(depth), subject.ends_with('/'))
-        }
+/// The order of the writes before the access control documents. The sort is stable, so equal ranks
+/// stay in the order of the URLs.
+fn rank(observation: &Observation) -> u8 {
+    if is_container(observation) {
+        0
+    } else if observation.auxiliary.is_none() {
+        1
+    } else {
+        2
     }
 }
 
@@ -260,6 +267,9 @@ fn one<F: Fetch, C: Clock>(
     auxiliary: Option<&Auxiliary>,
     needed: Option<&str>,
 ) -> Result<Done, Done> {
+    if observation.kind == Kind::Unreadable && !is_container(observation) {
+        return Err((None, RestoreOutcome::Unreadable));
+    }
     let Some(auxiliary) = auxiliary else {
         let target = places.below(&observation.resource);
         let target = target.ok_or((None, RestoreOutcome::Outside))?;
@@ -271,7 +281,7 @@ fn one<F: Fetch, C: Clock>(
         {
             return Err((Some(target), RestoreOutcome::NotCreated));
         }
-        let request = if observation.kind == Kind::Container {
+        let request = if is_container(observation) {
             create_container(&target).map_err(RestoreOutcome::Request)
         } else {
             creation(places, observation, &target)
@@ -423,6 +433,16 @@ impl Places<'_> {
         (is_same && !has_dots && !target.contains('?')).then_some(target)
     }
 
+    /// When an access control document is written, by the place of the resource that it governs: the
+    /// deepest first, and a container after its members.
+    fn turn(&self, document: &Observation) -> (Reverse<usize>, bool) {
+        let subject = document.auxiliary.as_ref().map(|place| &*place.subject);
+        let subject = subject.unwrap_or_default();
+        let created = self.created.get(subject).cloned();
+        let place = created.or_else(|| self.below(subject)).unwrap_or_default();
+        (Reverse(place.matches('/').count()), place.ends_with('/'))
+    }
+
     fn moved(&self, iri: &str) -> String {
         iri.strip_prefix(self.old)
             .map_or_else(|| iri.to_owned(), |rest| format!("{}{rest}", self.new))
@@ -478,10 +498,11 @@ mod tests {
             if request.verb == Verb::Put {
                 self.0.borrow_mut().push(request.url.to_owned());
             }
-            let place = format!("<{}.acl>; rel=\"acl\"", request.url);
+            let url = request.url;
+            let places = format!("<{url}.acl>; rel=\"acl\", <{url}.meta>; rel=\"describedby\"");
             Ok(Fetched {
                 status: if request.verb == Verb::Put { 201 } else { 200 },
-                headers: vec![("link".to_owned(), place)],
+                headers: vec![("link".to_owned(), places)],
                 final_url: None,
                 body: Vec::new(),
             })
@@ -648,6 +669,41 @@ mod tests {
                 "{last:?}"
             );
         }
+    }
+
+    #[test]
+    fn documents_go_by_the_place_that_the_server_gave_to_what_they_govern() {
+        // The description of the folder lies beside it in the archive, and in it on the server.
+        let [folder, about] = ["d/", "d.meta"].map(|name| format!("{OLD}{name}"));
+        let container = |url: &str, members: &[&String]| Observation {
+            contains: members.iter().map(|url| (*url).clone()).collect(),
+            content: Content::Graph(Vec::new()),
+            ..Observation::new(url.to_owned(), Kind::Container, 0)
+        };
+        let auxiliary = |url: &str, subject: &str, relation: &str| Observation {
+            media_type: Some(b"text/turtle".to_vec()),
+            content: Content::Bytes(Vec::new()),
+            auxiliary: Some(Auxiliary {
+                subject: subject.to_owned(),
+                relation: relation.to_owned(),
+            }),
+            ..Observation::new(url.to_owned(), Kind::NonRdf, 0)
+        };
+        let documents = [&about, &folder].map(|url| format!("{url}.acl"));
+        let archive = archive(&[
+            &container(OLD, &[&folder]),
+            &container(&folder, &[]),
+            &auxiliary(&about, &folder, "describedby"),
+            &auxiliary(&documents[0], &about, "acl"),
+            &auxiliary(&documents[1], &folder, "acl"),
+        ]);
+        let server = Willing::default();
+        let client = Client::new(&server, Still);
+        let restored = restore(&client, &archive, NEW, Existing::Leave).expect("a restore");
+        let names = ["", "d/", "d/.meta"].map(|name| format!("{NEW}{name}"));
+        assert_eq!(*server.0.borrow(), names);
+        let order = restored.iter().skip(names.len()).map(|one| &one.resource);
+        assert!(order.eq(&documents));
     }
 
     #[test]

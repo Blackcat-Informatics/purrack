@@ -95,7 +95,8 @@ resource. A write creates, with `If-None-Match: *`, so what the server has alrea
   archive can state one as an ordinary resource. Restore an archive from a stranger there only
   into a container that holds nothing else.
 - The server says where an access control document stands, and where a description stands that no
-  container of the archive has as a member. Any other description keeps its own name. If the archive
+  container of the archive has as a member. Such a description gets the rules of that place, and not
+  those of the container that it lay in. Any other description keeps its own name. If the archive
   has the resource under another name, the names that the document gives by its own URL follow it.
 - At another root, each IRI below the old root is changed to the new one in graphs, and not in
   bytes. The IRIs of datatypes are changed too.
@@ -108,8 +109,9 @@ resource. A write creates, with `If-None-Match: *`, so what the server has alrea
 
 Each write needs what comes before it:
 
-1. **Containers**, also one that the archive says is auxiliary to something. What lies in them
-   needs them.
+1. **Containers**, also one that could not be read, and one that the archive says is auxiliary to
+   something. What lies in them needs them, and a server can give a container that it creates for a
+   member no document of its own.
 2. **Resources that describe nothing.**
 3. **Descriptions**, each after the resource that it describes, since the server names the place of
    a description there, and since `Existing::Leave` asks if this restore created that resource. A
@@ -117,7 +119,8 @@ Each write needs what comes before it:
    counts as created with it. It is restored only if a container has it as a member, since the
    server does not have the document yet that would name its place.
 4. **Access control documents.** A document can take the access of the restore away, so none is
-   written while another resource waits. The deepest go first, and the one of a container after
+   written while another resource waits. They go by the place that the server gave to what they
+   govern. The deepest go first, and the one of a container after
    those of its members, since a container can give its rules to all below it. The document of the
    root is the last write.
 

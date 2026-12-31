@@ -464,6 +464,24 @@ fn a_generated_pod_survives_a_restore_and_later_exports_lose_nothing_of_it() {
         let third = pod.export(&mut bytes, "urn:x:third").expect("an export");
         assert!(!third.appended, "seed {seed}");
 
+        // A document goes with what it governs, and each container is there for its members, also
+        // if the archive has it from an earlier export alone.
+        let archive = Archive::read(&bytes).expect("an archive");
+        let target = Pod::empty(OLD, ".acl", ".meta");
+        target.enforces.set(true);
+        let restored = restore(&target.client(), &archive, OLD, existing).expect("a restore");
+        let is_written = |url: &str| matches!(outcome(&restored, url), RestoreOutcome::Written);
+        for found in archive.observations().filter(|o| o.is_live()) {
+            let url = found.resource.as_str();
+            let governs = found.auxiliary.as_ref().filter(|a| a.relation == "acl");
+            if url.ends_with('/') {
+                assert!(is_written(url), "seed {seed}: {url}");
+            } else if let Some(place) = governs.filter(|_| found.kind != Kind::Unreadable) {
+                let expected = is_written(&place.subject);
+                assert_eq!(is_written(url), expected, "seed {seed}: {url}");
+            }
+        }
+
         // Once the server gives all again, the archive holds what is there and no more.
         pod.forbidden.borrow_mut().clear();
         pod.link.set(None);
@@ -701,6 +719,23 @@ fn links_that_an_export_does_not_read_prove_nothing() {
     let archive = Archive::read(&bytes).expect("an archive");
     let kind = archive.observation(&why).map(|found| found.kind);
     assert_eq!(kind, Some(Kind::Rdf));
+}
+
+#[test]
+fn a_resource_that_its_own_document_names_as_a_description_is_restored() {
+    let pod = Pod::empty(OLD, ".acl", ".meta");
+    let (note, document) = (format!("{OLD}note"), format!("{OLD}note.acl"));
+    pod.put(OLD, "", Vec::new());
+    pod.put(&note, "text/plain", b"text".to_vec());
+    pod.put(&document, TURTLE, Vec::new());
+    let link = format!("<{note}>; rel=\"describedby\"");
+    pod.links.borrow_mut().insert(document, link);
+    pod.lists_all.set(true);
+    let target = Pod::empty(NEW, ".acl", ".meta");
+    let client = target.client();
+    let restored = restore(&client, &pod.archive(), NEW, Existing::Leave).expect("a restore");
+    let written = outcome(&restored, &note);
+    assert!(matches!(written, RestoreOutcome::Written), "{written:?}");
 }
 
 #[test]
