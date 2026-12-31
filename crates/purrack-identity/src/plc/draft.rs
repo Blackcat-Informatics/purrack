@@ -18,8 +18,8 @@ const MAX_NEW_ROTATION_KEYS: usize = 5;
 /// An operation that is not signed yet.
 ///
 /// It starts from the state of an earlier operation, so a change to one part
-/// keeps the others, also services and keys that this crate does not know. The
-/// crate sees no private key: the caller signs [`message`](Self::message).
+/// keeps the others, also services and keys that this crate does not know. A
+/// [`SecretKey`] signs it, or the caller signs [`message`](Self::message).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Draft {
     previous: Option<Cid>,

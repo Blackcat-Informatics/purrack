@@ -4,8 +4,8 @@
 //! Commits and CAR files against a repository that another program wrote.
 //!
 //! `tools/repository_fixture.py` writes the record with an encoder, a tree
-//! builder and ECDSA of its own. This crate has no ECDSA, so the record also
-//! names the key, the message and the signature that belong together.
+//! builder and ECDSA of its own. The record also names the key, the message and
+//! the signature that belong together.
 //!
 //! `tools/reference_repository.mjs` writes a second one with the reference
 //! implementation of the protocol.

@@ -7,8 +7,8 @@
 
 use purrack_atproto::{Did, Handle};
 use purrack_identity::{
-    Answer, Confirmation, Curve, Discovery, DocumentError, Endpoint, Identity, Lookup, Method,
-    MethodError, Network, PublicKey, SigningKey,
+    Answer, Confirmation, Curve, Discovery, DocumentError, Endpoint, Identity, KeyError, Lookup,
+    Method, MethodError, Network, PublicKey, SigningKey,
 };
 use purrdf_lex::json;
 
@@ -84,6 +84,31 @@ fn legacy_and_multikey_forms_name_the_same_key() {
     );
     let current = PublicKey::from_multikey("zQ3shXjHeiBuRCKmM36cuYnm7YEMzhGnCmCyW92sRJ9pribSF");
     assert_eq!(legacy, current);
+}
+
+#[test]
+fn an_uncompressed_point_that_is_not_on_its_curve_is_refused() {
+    // The generator of each curve, and the same with one wrong byte in y. The parity of y
+    // stays, so the compressed forms are equal.
+    for (curve, right, wrong) in [
+        (
+            Curve::P256,
+            "zPcd5VhRJKanEXiWsBpiuxUjzFzCbY8zK9kJunuTpPxwnV7c7D7DeaUmkz4KhhXD3d2QyuF4NgpRYcjb1hZRdTTXr",
+            "zPcd5VhRJKanEXiWsBpiuxUjzFzCbY8zK9kJunuTpPxwnV7c7D7DeaV8HDpYEuDRFFi861fJmg59wVrgjqfgaCwfS",
+        ),
+        (
+            Curve::K256,
+            "zPucSdUxwL4xHpPiAWbia7uCeAxyFeqQEUrwAmm9ypvGFMEVVbmU3qgBWDcZTosuNbjh8zXqL2sMXBabFzS1DF5x3",
+            "zPucSdUxwL4xHpPiAWbia7uCeAxyFeqQEUrwAmm9ypvGFMEVVbmU3qfpBJeNi1cGp3JMAbwY6NyesktEXLSKoKwBm",
+        ),
+    ] {
+        assert!(PublicKey::from_legacy(curve, right).is_ok(), "{curve:?}");
+        assert_eq!(
+            PublicKey::from_legacy(curve, wrong),
+            Err(KeyError),
+            "{curve:?}"
+        );
+    }
 }
 
 #[test]

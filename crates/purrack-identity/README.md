@@ -123,8 +123,9 @@ operation log with real signatures, its DID documents, and recorded lookups of i
 handles. `tools/identity_fixture.py` at the root of the repository writes it. The
 keys follow from public seeds, so use them for tests alone.
 
-Reading a public key checks its form and not whether its point is on the curve.
-`verify_signature` refuses a key whose point is not. It uses ECDSA with SHA-256 from
+Reading a compressed public key checks its form and not whether its point is on the
+curve. `verify_signature` refuses a key whose point is not, and an uncompressed one is
+refused when it is read. The check uses ECDSA with SHA-256 from
 `thin-rust-ecdsa`, on both curves.
 
 An operation log cannot prove that it is complete. A directory can leave out the

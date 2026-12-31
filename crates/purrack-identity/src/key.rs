@@ -6,6 +6,7 @@
 use core::fmt;
 
 use crate::base58;
+use crate::ecdsa;
 
 /// An elliptic curve of the protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,9 +52,9 @@ impl Curve {
 
 /// A public key: a curve and a point in compressed form.
 ///
-/// The form of the point is checked. Whether the point is on the curve is not,
-/// so a signature check must refuse one that is not. Of an uncompressed point,
-/// only the x coordinate and the parity of y are kept.
+/// The form of a compressed point is checked. Whether the point is on the curve is
+/// not, so a signature check must refuse one that is not. An uncompressed point must
+/// be on the curve, since the compressed form does not hold all of it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PublicKey {
     curve: Curve,
@@ -122,7 +123,8 @@ impl PublicKey {
     /// The point may be compressed or not.
     ///
     /// # Errors
-    /// [`KeyError`] for another encoding or length.
+    /// [`KeyError`] for another encoding or length, or an uncompressed point that is
+    /// not on the curve.
     pub fn from_legacy(curve: Curve, text: &str) -> Result<Self, KeyError> {
         let read = || {
             let digits = text.strip_prefix('z')?;
@@ -137,7 +139,8 @@ impl PublicKey {
             // The compressed form holds x, and whether y is odd.
             let mut point = [2 | (bytes[64] & 1); 33];
             point[1..].copy_from_slice(&coordinates[..32]);
-            Some(Self { curve, point })
+            let (x, y) = ecdsa::coordinates(curve, &point)?;
+            ([x, y].as_flattened() == coordinates).then_some(Self { curve, point })
         };
         read().ok_or(KeyError)
     }

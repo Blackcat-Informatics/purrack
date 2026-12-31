@@ -29,6 +29,20 @@ pub fn verify_signature(key: &PublicKey, message: &[u8], signature: &[u8; 64]) -
     }
 }
 
+/// The coordinates of a compressed point, or `None` if it is not on `curve`.
+pub(crate) fn coordinates(curve: Curve, point: &[u8; 33]) -> Option<([u8; 32], [u8; 32])> {
+    match curve {
+        Curve::P256 => {
+            let key = p256::VerifyingKey::from_bytes(point).ok()?;
+            Some(key.coordinates())
+        }
+        Curve::K256 => {
+            let key = secp256k1::VerifyingKey::from_bytes(point).ok()?;
+            Some(key.coordinates())
+        }
+    }
+}
+
 /// The scalar of a private key is zero or not below the order of its curve.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidScalar;
