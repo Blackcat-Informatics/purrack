@@ -630,7 +630,7 @@ fn no_claim_repeats_what_a_qualified_certificate_says() {
     for (name, value) in [
         ("issuing_authority", "A"),
         ("issuing_country", "DE"),
-        ("iss_reg_id", "R"),
+        ("iss_reg_id", "VATDE-1"),
     ] {
         for kind in EVERY {
             let mut one = named(kind, &format!(r#","sub":"s","{name}":"{value}""#));
@@ -645,6 +645,72 @@ fn no_claim_repeats_what_a_qualified_certificate_says() {
             };
             assert_eq!(check_issuance(kind, &one), expected, "{kind:?}");
         }
+    }
+}
+
+/// The examples of ETSI EN 319 412-1, clause 5.1.4, and neighbors with one fault.
+#[test]
+fn a_registration_number_has_the_structure_of_its_scheme() {
+    for (number, holds) in [
+        ("VATBE-0876866142", true),
+        ("VATEL-123456789", true),
+        ("EI:SE-5567971433", true),
+        ("NTRDE-D2601V.HRB12345", true),
+        ("NTRDE+BY-12345", true),
+        ("LEIXG-529900T8BM49AURSDO55", true),
+        ("LEIDE-529900T8BM49AURSDO55", false),
+        ("VATDE+BY-12345", false),
+        ("NTRDE+BYXX-12345", false),
+        ("NTRDE+-12345", false),
+        ("ABCDE-12345", false),
+        ("::SE-1", false),
+        ("VATde-12345", false),
+        ("VATDE-", false),
+        ("VATDE12345", false),
+        ("é-1", false),
+    ] {
+        for kind in EVERY {
+            let one = named(kind, &format!(r#","sub":"s","iss_reg_id":"{number}""#));
+            let is_free = kind == Kind::NonQualified;
+            let expected = if holds || is_free {
+                Ok(())
+            } else {
+                Err(AttestationError::Form("iss_reg_id"))
+            };
+            assert_eq!(check_issuance(kind, &one), expected, "{kind:?} {number}");
+        }
+    }
+}
+
+/// `PSD` has an extended structure that is not checked, so no such number passes.
+#[test]
+fn a_registration_number_of_a_payment_service_provider_is_not_supported() {
+    for (number, expected) in [
+        (
+            "PSDDE-BAFIN-123456",
+            AttestationError::Unsupported("iss_reg_id"),
+        ),
+        ("PSDDE-X", AttestationError::Unsupported("iss_reg_id")),
+        ("PSDde-X", AttestationError::Form("iss_reg_id")),
+    ] {
+        for kind in [Kind::Qualified, Kind::PublicSector] {
+            let one = named(kind, &format!(r#","sub":"s","iss_reg_id":"{number}""#));
+            assert_eq!(
+                check_issuance(kind, &one),
+                Err(expected),
+                "{kind:?} {number}"
+            );
+        }
+        // A non-qualified attestation needs no structure at all.
+        let free = named(
+            Kind::NonQualified,
+            &format!(r#","sub":"s","iss_reg_id":"{number}""#),
+        );
+        assert_eq!(
+            check_issuance(Kind::NonQualified, &free),
+            Ok(()),
+            "{number}"
+        );
     }
 }
 

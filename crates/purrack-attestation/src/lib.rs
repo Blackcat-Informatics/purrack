@@ -4,9 +4,11 @@
 #![doc = include_str!("../README.md")]
 
 mod attestation;
+mod certificate;
 mod pid;
 
 pub use attestation::{
     Attestation, AttestationError, Kind, check_credential, check_issuance, check_published_text,
 };
+pub use certificate::{IssuerCertificate, IssuerCertificateError};
 pub use pid::{PID_TYPE, Picture, Pid, PidText, Sex, check_picture};

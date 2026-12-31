@@ -47,6 +47,9 @@ pub enum AttestationError {
     NotAllowed(&'static str),
     /// A claim or a header parameter has another form than its specification gives it.
     Form(&'static str),
+    /// A claim has a scheme whose rules this crate does not check, so it says nothing about
+    /// whether the value is valid. This is the scheme `PSD` in `iss_reg_id`.
+    Unsupported(&'static str),
     /// The holder cannot keep this claim hidden by itself.
     NotHideable(&'static str),
     /// The holder can hide this claim, or a part of it, and must not be able to.
@@ -64,6 +67,7 @@ impl fmt::Display for AttestationError {
             Self::Missing(name) => write!(f, "the mandatory `{name}` is absent"),
             Self::NotAllowed(name) => write!(f, "the claim `{name}` is not allowed"),
             Self::Form(name) => write!(f, "`{name}` does not have its form"),
+            Self::Unsupported(name) => write!(f, "the scheme of `{name}` is not supported"),
             Self::NotHideable(name) => write!(f, "the holder cannot hide the claim `{name}`"),
             Self::Hideable(name) => write!(f, "the holder can hide the claim `{name}`"),
             Self::Domestic => f.write_str("a claim needs a domestic type"),
@@ -102,6 +106,8 @@ impl Attestation {
     /// identification data that breaks its form. The holder cannot hide `status`, `shortLived`
     /// or `oneTime`, so a qualified or public-sector attestation without `status` and
     /// `shortLived` is refused. The absence of a claim that the holder can hide is no error.
+    /// [`AttestationError::Unsupported`] for an `iss_reg_id` of the scheme `PSD` in a qualified
+    /// or public-sector attestation, which can still be valid.
     pub fn new(kind: Kind, seen: Verified) -> Result<Self, AttestationError> {
         let header = seen.protected_header();
         check(kind, typ(header), header, seen.claims())?;
@@ -311,6 +317,14 @@ fn check_parties(kind: Kind, header: &Object, claims: &Object) -> Result<(), Att
         refuse(claims, "also_known_as")?;
     }
     if kind.category().is_some() {
+        check_form(claims, "iss_reg_id", |value| {
+            value.as_str().is_some_and(is_registration)
+        })?;
+        // Its extended structure, of ETSI TS 119 495, is not checked here.
+        let number = claims.get("iss_reg_id").and_then(Value::as_str);
+        if number.is_some_and(|number| number.starts_with("PSD")) {
+            return Err(AttestationError::Unsupported("iss_reg_id"));
+        }
         // All attributes are about the one subject.
         refuse(claims, "subAttrs")?;
         if header.contains_key("x5c") {
@@ -335,6 +349,33 @@ fn typ(header: &Object) -> Option<&str> {
 
 fn is_text(value: &Value) -> bool {
     value.as_str().is_some()
+}
+
+/// Whether `text` has the general structure of ETSI EN 319 412-1, clause 5.1.4: a scheme, a
+/// country, for a trade register also a subdivision, and after a hyphen the number. The scheme
+/// `PSD` needs more than that, so the caller refuses it.
+fn is_registration(text: &str) -> bool {
+    let Some((prefix, number)) = text.split_once('-') else {
+        return false;
+    };
+    let Some((scheme, place)) = prefix.split_at_checked(3) else {
+        return false;
+    };
+    let (country, part) = match place.split_once('+') {
+        Some((country, part)) => (country, Some(part)),
+        None => (place, None),
+    };
+    let is_local =
+        scheme.ends_with(':') && scheme.bytes().filter(|byte| *byte == b':').count() == 1;
+    let is_scheme = matches!(scheme, "VAT" | "NTR" | "PSD" | "LEI") || is_local;
+    let has_place = part.is_none_or(|part| {
+        scheme == "NTR"
+            && (1..=3).contains(&part.len())
+            && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    });
+    // A global identifier belongs to no country.
+    let has_country = pid::is_country(country) && (scheme != "LEI" || country == "XG");
+    is_scheme && has_place && has_country && !number.is_empty()
 }
 
 fn is_time(value: &Value) -> bool {

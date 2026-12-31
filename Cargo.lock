@@ -65,6 +65,8 @@ dependencies = [
  "purrdf-lex",
  "purrdf-xsd",
  "thin-rust-base64",
+ "thin-rust-sha2",
+ "thin-rust-x509",
 ]
 
 [[package]]
@@ -558,6 +560,15 @@ name = "thin-rust-stack"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ff032a477acec3f86ecea2c640f2c634b021e710380592d8ee168039cfcf3be"
+
+[[package]]
+name = "thin-rust-x509"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3dd416d1dcb1f8b0a980e0f44ee043a1478a83fc1749a34ba04c469275b1628b"
+dependencies = [
+ "thin-rust-error",
+]
 
 [[package]]
 name = "windows-link"

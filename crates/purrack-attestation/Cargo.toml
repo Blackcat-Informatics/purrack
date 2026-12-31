@@ -13,14 +13,14 @@ publish.workspace = true
 readme = "README.md"
 
 [dependencies]
+purrack-exchange = { path = "../purrack-exchange" }
 purrack-sdjwt = { path = "../purrack-sdjwt" }
 purrdf-iri.workspace = true
 purrdf-lex.workspace = true
 purrdf-xsd.workspace = true
 thin-rust-base64.workspace = true
-
-[dev-dependencies]
-purrack-exchange = { path = "../purrack-exchange" }
+thin-rust-sha2.workspace = true
+thin-rust-x509.workspace = true
 
 [lints]
 workspace = true
