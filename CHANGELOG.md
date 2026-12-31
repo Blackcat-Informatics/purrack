@@ -5,6 +5,10 @@
 
 ## Unreleased
 
+- Add `purrack-archive`: `export` reads a container of a Solid pod into a GTS container
+  archive, and a later export adds what changed and a tombstone for what is gone.
+  `restore` creates the latest state in a pod, with the access control documents last,
+  and reports an outcome for each resource. `Client::get_rdf` of `purrack-solid` is public.
 - Add `purrack-atoauth`: the pure checks of the AT Protocol OAuth profile. It
   builds the metadata documents of the resource and authorization servers, checks
   the issuer of an account, PKCE with `S256`, client metadata and redirect URIs.

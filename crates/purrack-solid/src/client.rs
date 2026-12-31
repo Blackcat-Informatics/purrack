@@ -151,8 +151,12 @@ impl<F: Fetch, C: Clock> Client<F, C> {
         success(self.send(&http_url(url)?, ANY, self.one(self.max_body))?)
     }
 
-    /// Get a resource and ask for Turtle or JSON-LD.
-    fn get_rdf(&self, url: &str) -> Result<Resource, ReadError> {
+    /// Get a resource and ask for Turtle or JSON-LD, of at most [`MAX_DOCUMENT_BODY`] bytes.
+    /// The server can answer with another media type, and [`Resource::dataset`] parses the body.
+    ///
+    /// # Errors
+    /// [`ReadError`] as for [`Client::get`].
+    pub fn get_rdf(&self, url: &str) -> Result<Resource, ReadError> {
         success(self.send(&http_url(url)?, RDF, self.one(MAX_DOCUMENT_BODY))?)
     }
 

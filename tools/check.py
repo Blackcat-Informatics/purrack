@@ -30,9 +30,11 @@ LICENSES = {
 }
 
 
-# Each folder of unchanged material from elsewhere, which carries its own terms,
+# Each folder of unchanged material from elsewhere, whose terms stand in it or in PROVENANCE.md,
 # with the SHA-256 digest of the output of sha256sum for its sorted files.
 VENDORED = {
+    "crates/purrack-archive/tests/vectors/":
+        "f7547951c9ae0890ad10357066fdfefd10796d8e3fe0a61338aaeda6c5f19a72",
     "crates/purrack-atproto/tests/interop/":
         "0aff256af571bc7a85df64f09ff4247d87b74f74f01358b57f41c5ea01175023",
     "crates/purrack-identity/tests/interop/":

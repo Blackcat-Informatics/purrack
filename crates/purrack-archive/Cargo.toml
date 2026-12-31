@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+# SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+[package]
+name = "purrack-archive"
+description = "Export a container of a Solid pod to a GTS container archive, and restore it"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[dependencies]
+purrack-acl = { path = "../purrack-acl" }
+purrack-exchange = { path = "../purrack-exchange" }
+purrack-solid = { path = "../purrack-solid" }
+purrack-write = { path = "../purrack-write" }
+purrdf-gts.workspace = true
+purrdf-iri.workspace = true
+purrdf-rdf.workspace = true
+
+[lints]
+workspace = true

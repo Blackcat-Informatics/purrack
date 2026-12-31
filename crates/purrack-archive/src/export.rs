@@ -1,0 +1,429 @@
+// SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+// SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use purrack_exchange::{Clock, Fetch, FetchError};
+use purrack_solid::{Client, Container, ReadError, Resource};
+use purrdf_iri::parse;
+
+use crate::date::http_date;
+use crate::error::ArchiveError;
+use crate::fold::{ExportFacts, append};
+use crate::graph::statements;
+use crate::observation::{Auxiliary, Content, Kind, Observation};
+use crate::read::Archive;
+
+/// The link relations whose targets belong to the resource that names them.
+const AUXILIARY: [&str; 2] = ["acl", "describedby"];
+const NOT_FOUND: u16 = 404;
+
+/// What the caller decides about an export.
+#[derive(Clone, Copy, Debug)]
+pub struct ExportOptions<'a> {
+    /// The name of the export, an absolute IRI that no earlier export of the archive has.
+    pub export: &'a str,
+    /// The IRI of the agent that makes the export, such as its WebID.
+    pub agent: &'a str,
+    /// The most resources that the export may ask for. An export that needs more fails.
+    pub max_resources: usize,
+}
+
+/// What an export found.
+#[derive(Clone, Debug)]
+pub struct Exported {
+    /// Whether the archive got a new export. It gets none if no resource changed.
+    pub appended: bool,
+    /// Whether each listed resource was read, and each statement about what belongs to one.
+    pub complete: bool,
+    /// The number of resources with a new observation, those that are gone included.
+    pub changed: usize,
+    /// The resources that could not be read now, in the order of their URLs.
+    pub unreadable: Vec<String>,
+    /// The resources that the server names as members or as auxiliary resources, and that do
+    /// not lie where the export looks. They are not in the archive.
+    pub outside: Vec<String>,
+}
+
+/// Export the container `root` of a pod, with all that lies below it, to `archive`.
+///
+/// An empty `archive` becomes a new one. An archive of the same root gets one more export, which
+/// holds an observation for each resource that changed. If none did, the archive stays as it is.
+///
+/// `clock` gives the times that the archive states. The same answers of the server at the same
+/// times give the same bytes.
+///
+/// A resource that cannot be read is recorded as [`Kind::Unreadable`], and the export goes on.
+/// A resource is recorded as [`Kind::Absent`] only if what named it before was read now and no
+/// longer leads to it, or is gone too.
+///
+/// # Errors
+/// [`ArchiveError`]. The archive is then as it was.
+pub fn export<F: Fetch, C: Clock>(
+    client: &Client<F, C>,
+    clock: &impl Clock,
+    root: &str,
+    archive: &mut Vec<u8>,
+    options: &ExportOptions<'_>,
+) -> Result<Exported, ArchiveError> {
+    check_container(root)?;
+    for name in [options.export, options.agent] {
+        if !parse(name).is_ok_and(|iri| iri.has_scheme()) {
+            return Err(ArchiveError::Name {
+                value: name.to_owned(),
+            });
+        }
+    }
+    let earlier = if archive.is_empty() {
+        None
+    } else {
+        Some(Archive::read(archive)?)
+    };
+    let mut walk = Walk {
+        client,
+        clock,
+        limit: options.max_resources,
+        root: String::new(),
+        asked: 0,
+        found: BTreeMap::new(),
+        named: BTreeMap::new(),
+        doubtful: BTreeSet::new(),
+        outside: BTreeSet::new(),
+        complete: true,
+    };
+    walk.root(root)?;
+    if let Some(earlier) = &earlier
+        && earlier.root() != walk.root
+    {
+        return Err(ArchiveError::OtherRoot {
+            archived: earlier.root().to_owned(),
+            asked: walk.root,
+        });
+    }
+    walk.members()?;
+    walk.auxiliaries()?;
+    let exported_at = now(clock)?;
+    if let Some(earlier) = &earlier {
+        for resource in walk.gone(earlier) {
+            let tombstone = Observation::new(resource.clone(), Kind::Absent, exported_at);
+            walk.found.insert(resource, tombstone);
+        }
+    }
+    let unreadable = walk.found.values().filter(|o| o.kind == Kind::Unreadable);
+    let unreadable: Vec<String> = unreadable.map(|o| o.resource.clone()).collect();
+    let complete = walk.complete && unreadable.is_empty();
+    let changed: Vec<&Observation> = walk
+        .found
+        .values()
+        .filter(|observation| {
+            let before = earlier
+                .as_ref()
+                .and_then(|earlier| earlier.observation(&observation.resource));
+            before.is_none_or(|before| !before.says_the_same(observation))
+        })
+        .collect();
+    if !changed.is_empty() {
+        let facts = ExportFacts {
+            export: options.export,
+            agent: options.agent,
+            root: &walk.root,
+            exported_at,
+            complete,
+        };
+        append(archive, facts, &changed)?;
+    }
+    Ok(Exported {
+        appended: !changed.is_empty(),
+        complete,
+        changed: changed.len(),
+        unreadable,
+        outside: walk.outside.into_iter().collect(),
+    })
+}
+
+/// Refuse a URL that names no container.
+pub(crate) fn check_container(url: &str) -> Result<(), ArchiveError> {
+    if url.ends_with('/') && !url.contains(['?', '#']) {
+        return Ok(());
+    }
+    Err(ArchiveError::NotContainer {
+        url: url.to_owned(),
+    })
+}
+
+fn now(clock: &impl Clock) -> Result<u64, ArchiveError> {
+    let now = clock.now().map_err(ArchiveError::Clock)?;
+    Ok(now.micros())
+}
+
+struct Walk<'a, F, C, T> {
+    client: &'a Client<F, C>,
+    clock: &'a T,
+    limit: usize,
+    /// The URL of the root as it answered.
+    root: String,
+    asked: usize,
+    found: BTreeMap<String, Observation>,
+    /// The auxiliary resources that each resource names, by the URL of the latter.
+    named: BTreeMap<String, Vec<(&'static str, String)>>,
+    /// The resources whose field `Link` can name more than was read.
+    doubtful: BTreeSet<String>,
+    outside: BTreeSet<String>,
+    complete: bool,
+}
+
+impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
+    fn count(&mut self) -> Result<(), ArchiveError> {
+        if self.asked == self.limit {
+            return Err(ArchiveError::Limit { limit: self.limit });
+        }
+        self.asked += 1;
+        Ok(())
+    }
+
+    fn root(&mut self, asked: &str) -> Result<(), ArchiveError> {
+        self.count()?;
+        let failed = |error| ArchiveError::Root(Box::new(error));
+        let resource = self.client.get_rdf(asked).map_err(failed)?;
+        check_container(resource.url())?;
+        resource.url().clone_into(&mut self.root);
+        let listing = listing(&resource).map_err(failed)?;
+        let time = now(self.clock)?;
+        self.container(&resource, listing, None, time);
+        Ok(())
+    }
+
+    /// Read what each container lists, and the containers in it in turn.
+    fn members(&mut self) -> Result<(), ArchiveError> {
+        let mut containers = vec![self.root.clone()];
+        while let Some(parent) = containers.pop() {
+            let members = self.found.get(&parent).map(|o| o.contains.clone());
+            for url in members.unwrap_or_default() {
+                self.count()?;
+                let is_container = url.ends_with('/');
+                let answer = if is_container {
+                    self.client.get_rdf(&url)
+                } else {
+                    self.client.get(&url)
+                };
+                let time = now(self.clock)?;
+                match answer {
+                    Ok(resource) if resource.url() != url => {
+                        // The host followed a redirect, so this is another resource.
+                        let status = Some(u64::from(resource.status()));
+                        self.unreadable(url, status, Some(&parent), None, time);
+                    }
+                    Ok(resource) if is_container => {
+                        if let Ok(listing) = listing(&resource) {
+                            self.container(&resource, listing, Some(&parent), time);
+                            containers.push(url);
+                        } else {
+                            let status = Some(u64::from(resource.status()));
+                            self.unreadable(url, status, Some(&parent), None, time);
+                        }
+                    }
+                    Ok(resource) => {
+                        self.links(&resource);
+                        let mut observation = observed(&resource, time);
+                        observation.parent = Some(parent.clone());
+                        self.found.insert(url, observation);
+                    }
+                    Err(error) => {
+                        self.unreadable(url, status(&error), Some(&parent), None, time);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Read the auxiliary resources below the root. The first resource that names one, in the
+    /// order of the URLs, is the one that it belongs to.
+    fn auxiliaries(&mut self) -> Result<(), ArchiveError> {
+        for (subject, targets) in core::mem::take(&mut self.named) {
+            for (relation, target) in targets {
+                if self.found.contains_key(&target) {
+                    continue;
+                }
+                if !target.starts_with(&self.root) || target.ends_with('/') {
+                    self.outside.insert(target);
+                    continue;
+                }
+                self.count()?;
+                let answer = self.client.get(&target);
+                let time = now(self.clock)?;
+                // The client asks for its own spelling of the URL, which is the one to compare.
+                let url = match &answer {
+                    Ok(resource) => resource.url(),
+                    Err(ReadError::Status(resource)) => resource.url(),
+                    Err(ReadError::Exchange { url, .. }) => url,
+                    Err(_) => &target,
+                };
+                let url = url.to_owned();
+                if self.found.contains_key(&url) {
+                    continue;
+                }
+                if !url.starts_with(&self.root) {
+                    self.outside.insert(url);
+                    continue;
+                }
+                let auxiliary = Some(Auxiliary {
+                    subject: subject.clone(),
+                    relation: relation.to_owned(),
+                });
+                match answer {
+                    Ok(resource) => {
+                        let mut observation = observed(&resource, time);
+                        observation.auxiliary = auxiliary;
+                        self.found.insert(url, observation);
+                    }
+                    // A server names the place of a document that nobody wrote yet.
+                    Err(ReadError::Status(resource)) if resource.status() == NOT_FOUND => {}
+                    Err(error) => self.unreadable(url, status(&error), None, auxiliary, time),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn container(
+        &mut self,
+        resource: &Resource,
+        listing: Container,
+        parent: Option<&str>,
+        time: u64,
+    ) {
+        self.links(resource);
+        let content = statements(resource).map_or(Content::None, Content::Graph);
+        // Statements that the archive cannot hold are left out, and the export says so.
+        self.complete &= listing.misplaced.is_empty() && matches!(content, Content::Graph(_));
+        self.outside.extend(listing.misplaced);
+        let members = listing.members.into_iter().map(|member| member.url);
+        let url = resource.url().to_owned();
+        let observation = Observation {
+            parent: parent.map(str::to_owned),
+            contains: members.collect(),
+            content,
+            ..with_fields(resource, Kind::Container, time)
+        };
+        self.found.insert(url, observation);
+    }
+
+    fn unreadable(
+        &mut self,
+        url: String,
+        status: Option<u64>,
+        parent: Option<&str>,
+        auxiliary: Option<Auxiliary>,
+        time: u64,
+    ) {
+        let observation = Observation {
+            status,
+            parent: parent.map(str::to_owned),
+            auxiliary,
+            ..Observation::new(url.clone(), Kind::Unreadable, time)
+        };
+        self.found.insert(url, observation);
+    }
+
+    /// Keep the auxiliary resources that `resource` names.
+    fn links(&mut self, resource: &Resource) {
+        let mut certain = resource.link_faults().is_empty();
+        let mut targets = Vec::new();
+        for relation in AUXILIARY {
+            match resource.related(relation) {
+                Ok(urls) => targets.extend(urls.into_iter().map(|url| (relation, url))),
+                Err(_) => certain = false,
+            }
+        }
+        if !certain {
+            self.complete = false;
+            self.doubtful.insert(resource.url().to_owned());
+        }
+        self.named.insert(resource.url().to_owned(), targets);
+    }
+
+    /// The resources that the archive holds as live and that are gone.
+    fn gone(&self, earlier: &Archive) -> BTreeSet<String> {
+        let live = earlier.observations().filter(|o| o.is_live());
+        let mut open: Vec<_> = live
+            .filter(|o| !self.found.contains_key(&o.resource))
+            .collect();
+        let mut gone = BTreeSet::new();
+        // What a gone container held is gone too, so each pass can find more.
+        loop {
+            let before = open.len();
+            open.retain(|observation| {
+                let (named_by, is_auxiliary) = match (&observation.auxiliary, &observation.parent) {
+                    (Some(auxiliary), _) => (&auxiliary.subject, true),
+                    (None, Some(parent)) => (parent, false),
+                    (None, None) => return true,
+                };
+                let was_read = self.found.get(named_by).is_some_and(|by| {
+                    by.kind != Kind::Unreadable
+                        && !(is_auxiliary && self.doubtful.contains(named_by))
+                });
+                let is_gone = was_read || gone.contains(named_by);
+                if is_gone {
+                    gone.insert(observation.resource.clone());
+                }
+                !is_gone
+            });
+            if open.len() == before {
+                return gone;
+            }
+        }
+    }
+}
+
+fn listing(resource: &Resource) -> Result<Container, ReadError> {
+    Ok(Container::read(&*resource.dataset()?, resource.url()))
+}
+
+/// The status of the answer behind an error, if one came.
+fn status(error: &ReadError) -> Option<u64> {
+    match error {
+        ReadError::Status(resource) => Some(u64::from(resource.status())),
+        ReadError::Exchange {
+            failure: FetchError::TooLarge { response, .. },
+            ..
+        } => Some(u64::from(response.status)),
+        _ => None,
+    }
+}
+
+/// An observation of `resource` with its header fields.
+fn with_fields(resource: &Resource, kind: Kind, time: u64) -> Observation {
+    let field = |name| {
+        let value = resource.header(name).filter(|value| !value.is_empty());
+        value.map(|value| value.as_bytes().to_owned())
+    };
+    Observation {
+        media_type: field("content-type"),
+        entity_tag: field("etag"),
+        last_modified: resource.header("last-modified").and_then(http_date),
+        ..Observation::new(resource.url().to_owned(), kind, time)
+    }
+}
+
+/// The observation of a resource that is no container.
+fn observed(resource: &Resource, time: u64) -> Observation {
+    if let Some(quads) = statements(resource) {
+        return Observation {
+            content: Content::Graph(quads),
+            ..with_fields(resource, Kind::Rdf, time)
+        };
+    }
+    let observation = with_fields(resource, Kind::NonRdf, time);
+    if observation.media_type.is_none() {
+        // The archive keeps bytes only with the media type that the server states.
+        return Observation {
+            status: Some(u64::from(resource.status())),
+            ..Observation::new(resource.url().to_owned(), Kind::Unreadable, time)
+        };
+    }
+    Observation {
+        content: Content::Bytes(resource.body().to_owned()),
+        ..observation
+    }
+}
