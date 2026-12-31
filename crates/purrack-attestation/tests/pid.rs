@@ -682,6 +682,38 @@ fn a_registration_number_has_the_structure_of_its_scheme() {
     }
 }
 
+/// `PSD` has an extended structure that is not checked, so no such number passes.
+#[test]
+fn a_registration_number_of_a_payment_service_provider_is_not_supported() {
+    for (number, expected) in [
+        (
+            "PSDDE-BAFIN-123456",
+            AttestationError::Unsupported("iss_reg_id"),
+        ),
+        ("PSDDE-X", AttestationError::Unsupported("iss_reg_id")),
+        ("PSDde-X", AttestationError::Form("iss_reg_id")),
+    ] {
+        for kind in [Kind::Qualified, Kind::PublicSector] {
+            let one = named(kind, &format!(r#","sub":"s","iss_reg_id":"{number}""#));
+            assert_eq!(
+                check_issuance(kind, &one),
+                Err(expected),
+                "{kind:?} {number}"
+            );
+        }
+        // A non-qualified attestation needs no structure at all.
+        let free = named(
+            Kind::NonQualified,
+            &format!(r#","sub":"s","iss_reg_id":"{number}""#),
+        );
+        assert_eq!(
+            check_issuance(Kind::NonQualified, &free),
+            Ok(()),
+            "{number}"
+        );
+    }
+}
+
 #[test]
 fn a_holder_cannot_hide_the_choice_of_use_or_of_status() {
     let qualified = r#","sub":"s","category":"urn:etsi:esi:eaa:eu:qualified""#;

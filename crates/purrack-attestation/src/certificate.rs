@@ -135,7 +135,8 @@ impl<'a> IssuerCertificate<'a> {
         self.subject(AttributeKind::CountryName)
     }
 
-    /// The registration number of a legal person, such as `VATBE-0876866142`.
+    /// The registration number of a legal person, such as `VATBE-0876866142`, as the
+    /// certificate states it. Its structure is not checked, whatever its scheme.
     #[must_use]
     pub fn registration(&self) -> Option<&'a str> {
         self.subject(AttributeKind::OrganizationIdentifier)

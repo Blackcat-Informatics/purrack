@@ -61,7 +61,8 @@ European Digital Identity Wallet, over the credentials of
   public-sector attestation with its certificate in `x5c` has none of them, since the
   certificate states them.
 - The `iss_reg_id` of a qualified or public-sector attestation has the structure of a scheme, a
-  country, a hyphen and a number, such as `VATBE-0876866142`.
+  country, a hyphen and a number, such as `VATBE-0876866142`. The scheme `PSD`, of payment
+  service providers, is refused as [`AttestationError::Unsupported`].
 
 ## The certificate of the issuer
 
@@ -129,8 +130,9 @@ leaves these rules to the caller:
 - A registration number is mandatory for a legal person that has one. The crate cannot tell such
   an issuer from another, so [`IssuerCertificate::registration`] gives the number and no check
   asks for it.
-- A registration number with the scheme `PSD` has the extended structure of ETSI TS 119 495. Only
-  the general structure of ETSI EN 319 412-1 is checked.
+- The scheme `PSD` needs the extended structure of ETSI TS 119 495, which the crate does not
+  check. So it refuses a qualified or public-sector attestation with such an `iss_reg_id`, also
+  a valid one. [`IssuerCertificate::registration`] gives the number of a certificate unchecked.
 - A certificate whose key usage also has `cRLSign` is refused for every kind.
 - The key of a certificate on P-384 or P-521 is not given, since only ES256 is checked here.
 - `status` is checked for its `status_list` only. Another mechanism is not checked. The form of
