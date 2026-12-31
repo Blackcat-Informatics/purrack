@@ -133,8 +133,12 @@ pub fn restore<F: Fetch, C: Clock>(
     };
     let mut live: Vec<_> = archive.observations().filter(|o| o.is_live()).collect();
     live.sort_by_key(|observation| rank(observation));
-    let mut restored = Vec::new();
-    let mut pending = live;
+    // The access control documents come after every other resource, in the order of `rank`, so
+    // that none of them can refuse a write that a resource needs.
+    let (documents, mut pending): (Vec<_>, Vec<_>) = live
+        .into_iter()
+        .partition(|o| placed(o).is_some_and(|auxiliary| auxiliary.relation == ACL));
+    let mut order = Vec::new();
     while !pending.is_empty() {
         // A description goes after the resource that it describes, so each pass writes those
         // whose resources are not pending. A cycle of descriptions has none, and is written in
@@ -148,24 +152,27 @@ pub fn restore<F: Fetch, C: Clock>(
             (ready, waiting)
         };
         pending = waiting;
-        for observation in ready {
-            let (target, outcome) = if observation.kind == Kind::Unreadable {
-                (None, RestoreOutcome::Unreadable)
-            } else {
-                match one(client, &places, observation) {
-                    Ok(done) | Err(done) => done,
-                }
-            };
-            if let (Some(target), RestoreOutcome::Written) = (&target, &outcome) {
-                let created = (observation.resource.as_str(), target.clone());
-                places.created.extend([created]);
+        order.extend(ready);
+    }
+    order.extend(documents);
+    let mut restored = Vec::new();
+    for observation in order {
+        let (target, outcome) = if observation.kind == Kind::Unreadable {
+            (None, RestoreOutcome::Unreadable)
+        } else {
+            match one(client, &places, observation) {
+                Ok(done) | Err(done) => done,
             }
-            restored.push(Restored {
-                resource: observation.resource.clone(),
-                target,
-                outcome,
-            });
+        };
+        if let (Some(target), RestoreOutcome::Written) = (&target, &outcome) {
+            let created = (observation.resource.as_str(), target.clone());
+            places.created.extend([created]);
         }
+        restored.push(Restored {
+            resource: observation.resource.clone(),
+            target,
+            outcome,
+        });
     }
     Ok(restored)
 }

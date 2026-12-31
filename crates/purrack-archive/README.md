@@ -33,10 +33,12 @@ place in the tree. If nothing changed, the archive gets no export.
 - In the same way, nothing counts as gone because a resource does not link to it, if the field
   `Link` of that resource is malformed or names a target outside the root. A target that the
   server answers with 404 is gone in each case.
-- A resource is kept if something that names it may still hold it, and gone otherwise. So two
+- A resource is kept if something that names it may still hold it, which is its container, the
+  resource that it describes, or a container that lists it, and gone otherwise. So two
   resources that name each other, with nothing else that names them, are gone with their folder.
 - If a resource is kept for one of these reasons, and the resource that it belonged to is gone, the
-  archive says so by a new observation without that place.
+  archive says so by a new observation without that place. If the archive states no parent for a
+  resource that is kept, the new observation states the container that listed it.
 - `complete` is false if a resource could not be read, if a listing can leave something out, or if
   a field `Link` is malformed.
 
@@ -62,9 +64,10 @@ resource. A write creates, with `If-None-Match: *`, so what the server has alrea
 - Containers are written first, then the resources, then the descriptions, and access control
   documents last, the one of the root after all others. A description or an access control
   document waits until the resource that it describes has been written in this restore or has
-  been refused. Descriptions that describe each other never see their subject, so each is
-  reported with the outcome of a missing resource.
- Until its document is written, a resource has the rules that it inherits on the server,
+  been refused. Descriptions that describe each other never see their subject. Under
+  `Existing::Leave` each is reported as not created. Under `Existing::Complete` those that a
+  container lists are written.
+  Until its document is written, a resource has the rules that it inherits on the server,
   and it keeps them if the document is not written. Restore a private pod below a container whose
   own rules are private.
 - With `Existing::Leave`, a resource gets an access control document or a description only if this

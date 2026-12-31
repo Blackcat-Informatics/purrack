@@ -553,6 +553,65 @@ fn a_description_is_restored_after_the_resource_that_it_describes() {
 }
 
 #[test]
+fn listed_descriptions_of_each_other_are_written_only_if_the_caller_asks_for_all() {
+    let source = Pod::empty(OLD, ".acl", ".meta");
+    let (one, two) = (format!("{OLD}one"), format!("{OLD}two"));
+    source.put(OLD, "", Vec::new());
+    for (url, other) in [(&one, &two), (&two, &one)] {
+        source.put(url, TURTLE, b"<> <urn:x:p> 1 .".to_vec());
+        let link = format!("<{other}>; rel=\"describedby\"");
+        source.links.borrow_mut().insert(url.clone(), link);
+    }
+    let archive = source.archive();
+    let target = Pod::empty(NEW, ".acl", ".meta");
+    let client = target.client();
+    let restored = restore(&client, &archive, NEW, Existing::Leave).expect("a restore");
+    for url in [&one, &two] {
+        let kept = outcome(&restored, url);
+        assert!(matches!(kept, RestoreOutcome::NotCreated), "{kept:?}");
+    }
+    let restored = restore(&client, &archive, NEW, Existing::Complete).expect("a restore");
+    for url in [&one, &two] {
+        let written = outcome(&restored, url);
+        assert!(matches!(written, RestoreOutcome::Written), "{written:?}");
+    }
+}
+
+#[test]
+fn access_documents_are_restored_last_also_for_a_description() {
+    let source = Pod::empty(OLD, ".acl", ".meta");
+    let (photo, ttl) = (format!("{OLD}photo"), format!("{OLD}photo.ttl"));
+    source.put(OLD, "", Vec::new());
+    source.put(&photo, "image/png", vec![1, 2, 3]);
+    source.put(&ttl, TURTLE, b"<> <urn:x:p> 1 .".to_vec());
+    source
+        .links
+        .borrow_mut()
+        .insert(photo, format!("<{ttl}>; rel=\"describedby\""));
+    for url in [OLD.to_owned(), ttl.clone()] {
+        let rule = format!(
+            "@prefix acl: <http://www.w3.org/ns/auth/acl#> .
+            <{url}.acl#o> a acl:Authorization ; acl:agent <https://agent.test/me> ;
+                acl:accessTo <{url}> ; acl:mode acl:Read, acl:Write, acl:Control ."
+        );
+        source.put(&format!("{url}.acl"), TURTLE, rule.into_bytes());
+    }
+    let archive = source.archive();
+
+    let target = Pod::empty(NEW, ".acl", ".meta");
+    let restored = restore(&target.client(), &archive, NEW, Existing::Leave).expect("a restore");
+    for one in &restored {
+        let written = matches!(one.outcome, RestoreOutcome::Written);
+        assert!(written, "{one:?}");
+    }
+    let place = |url: &str| restored.iter().position(|one| one.resource == url);
+    let document = place(&format!("{ttl}.acl"));
+    assert!(place(&ttl) < document);
+    // The document of the root is last, so that it cannot refuse the others.
+    assert_eq!(place(&format!("{OLD}.acl")), Some(restored.len() - 1));
+}
+
+#[test]
 fn no_spelling_of_a_url_and_no_partial_listing_makes_a_resource_count_as_gone() {
     let pod = Pod::filled(OLD, ".acl", ".meta");
     let mut bytes = Vec::new();
