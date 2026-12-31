@@ -1,0 +1,449 @@
+// SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+// SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+//! The list of the providers of person identification data, by ETSI TS 119 602 V1.1.1, annex
+//! D, with its signature by ETSI TS 119 182-1 V1.2.1.
+
+use core::fmt;
+
+use purrack_exchange::UnixTime;
+use purrack_sdjwt::{Jws, SdJwtError};
+use purrdf_lex::json::{Object, Value};
+use purrdf_xsd::rfc3339::{LeapSecond, Separator, parse};
+use purrdf_xsd::temporal::{civil_from_days, days_from_civil, days_in_month};
+use thin_rust_x509::AttributeKind;
+
+use crate::certificate::{IssuerCertificate, IssuerCertificateError, decode_certificate};
+
+/// The most bytes that [`TrustedList::read`] takes.
+pub const MAX_LIST_BYTES: usize = 4 * 1024 * 1024;
+
+/// The values of table D.1.
+const LIST_TYPE: &str = "http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList";
+const APPROACH: &str = "http://uri.etsi.org/19602/PIDProvidersList/StatusDetn/EU";
+const RULES: &str = "http://uri.etsi.org/19602/PIDProviders/schemerules/EU";
+const TERRITORY: &str = "EU";
+
+/// The service types of table D.3.
+const ISSUANCE: &str = "http://uri.etsi.org/19602/SvcType/PID/Issuance";
+const REVOCATION: &str = "http://uri.etsi.org/19602/SvcType/PID/Revocation";
+
+const SECONDS_PER_DAY: i64 = 86_400;
+
+/// What a listed certificate is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ServiceType {
+    /// The provider issues person identification data.
+    Issuance,
+    /// The provider states which of its person identification data is still valid.
+    Revocation,
+}
+
+/// Why a list of providers is not accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TrustedListError {
+    /// The text has more than [`MAX_LIST_BYTES`] bytes.
+    TooLarge,
+    /// The text is not a compact signature that the crate reads: its form is wrong, its
+    /// algorithm is not ES256, or it has `crit`.
+    Form(SdJwtError),
+    /// The header has no `iat` with the claimed time of signing.
+    SigningTime,
+    /// The header has this parameter, which the list may not have or the crate does not read.
+    Header(&'static str),
+    /// The header does not name the certificate that the caller trusts, or the certificate
+    /// cannot be read.
+    Signer(IssuerCertificateError),
+    /// The key of the trusted certificate is not one for ES256.
+    SignerKey,
+    /// The key of the trusted certificate did not sign the list.
+    Signature,
+    /// The country or the organisation of the trusted certificate is not that of the scheme.
+    SignerSubject,
+    /// The trusted certificate is not valid at the time that the caller gives.
+    SignerPeriod,
+    /// This member is absent, has another form, or has a value that the profile does not allow.
+    Field(&'static str),
+    /// The time of the next update is not after the time that the caller gives.
+    Expired,
+    /// The sequence number is below the one that the caller accepted before.
+    Sequence {
+        /// The number that the list states.
+        stated: u64,
+        /// The number that the caller accepted before.
+        least: u64,
+    },
+    /// A service states no type, or one that the profile does not have.
+    ServiceType,
+    /// A service states a status or the time that one began, which the profile does not use.
+    ServiceStatus,
+    /// A listed certificate is not base64.
+    Certificate,
+}
+
+impl fmt::Display for TrustedListError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLarge => f.write_str("the list is too large"),
+            Self::Form(error) => error.fmt(f),
+            Self::SigningTime => f.write_str("the header states no time of signing"),
+            Self::Header(name) => write!(f, "the header may not have `{name}`"),
+            Self::Signer(error) => error.fmt(f),
+            Self::SignerKey => f.write_str("the trusted certificate has no key for ES256"),
+            Self::Signature => f.write_str("the trusted certificate did not sign the list"),
+            Self::SignerSubject => {
+                f.write_str("the trusted certificate is not one of the scheme operator")
+            }
+            Self::SignerPeriod => f.write_str("the trusted certificate is not valid now"),
+            Self::Field(name) => write!(f, "the list has no acceptable `{name}`"),
+            Self::Expired => f.write_str("the list is past its next update"),
+            Self::Sequence { stated, least } => {
+                write!(f, "the sequence number {stated} is below {least}")
+            }
+            Self::ServiceType => f.write_str("a service has no type of the profile"),
+            Self::ServiceStatus => f.write_str("a service states a status"),
+            Self::Certificate => f.write_str("a listed certificate is not base64"),
+        }
+    }
+}
+
+impl core::error::Error for TrustedListError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Form(error) => Some(error),
+            Self::Signer(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// One provider with its certificates.
+#[derive(Clone, Debug)]
+struct Provider {
+    name: String,
+    services: Vec<(ServiceType, Vec<u8>)>,
+}
+
+/// A list of providers of person identification data whose signature and scheme were checked.
+///
+/// It answers for the time that [`TrustedList::read`] got and no earlier one, since the
+/// profile has no history. Once [`TrustedList::next_update`] passes, read a newer list.
+///
+/// # Limits
+///
+/// Neither a CRL nor OCSP is checked, for the certificate of the signer or for a listed one,
+/// because `thin-rust-x509` 0.1.0 does not decode distribution points. Nothing is fetched, and
+/// no path between certificates is built. The list is not validated against the JSON schema
+/// beyond the members that [`TrustedList::read`] checks. The header parameters `x5t#o` and
+/// `sigX5ts` are not read, so the header names the signer by `x5t#S256` or `x5c`.
+#[derive(Clone, Debug)]
+pub struct TrustedList {
+    sequence_number: u64,
+    next_update: UnixTime,
+    providers: Vec<Provider>,
+}
+
+impl TrustedList {
+    /// Read the compact `JAdES` baseline B signature in `compact`.
+    ///
+    /// `signer_der` is the DER certificate that the caller trusts to sign the list. `now` is the
+    /// present time. `last_accepted` is the highest [`TrustedList::sequence_number`] that the
+    /// caller accepted before, if any. The same number is accepted again.
+    ///
+    /// The list is accepted only if all of this holds:
+    ///
+    /// - The algorithm is ES256. The header has `iat`, no `sigT`, no `x5t` and no `crit`.
+    /// - The header names `signer_der`, and its key signed the list.
+    /// - The certificate is valid at `now`. Its country is `EU` and its organisation is a name
+    ///   of the scheme operator, by TS 119 602, clause 6.8.0.
+    /// - The scheme has the values of table D.1. A pointer to the list is one whose qualifier
+    ///   has the type of this list, since the crate does not know the address of the list.
+    /// - `NextUpdate` is after `now`, not before `ListIssueDateTime`, and at most six calendar
+    ///   months after it. A closed list, with no next update, is refused.
+    /// - `LoTESequenceNumber` is at least 1 and not below `last_accepted`.
+    /// - Each service states a type of table D.3 and no status. A service without a type is
+    ///   refused, since its certificates could be for either purpose.
+    ///
+    /// # Errors
+    /// The [`TrustedListError`] of the first check that fails.
+    pub fn read(
+        compact: &str,
+        signer_der: &[u8],
+        now: UnixTime,
+        last_accepted: Option<u64>,
+    ) -> Result<Self, TrustedListError> {
+        if compact.len() > MAX_LIST_BYTES {
+            return Err(TrustedListError::TooLarge);
+        }
+        let jws = Jws::read(compact, &["ES256"]).map_err(TrustedListError::Form)?;
+        let signer = check_signature(&jws, signer_der)?;
+        let list = jws.claims().get("LoTE");
+        let list = list.ok_or(TrustedListError::Field("LoTE"))?;
+        let scheme = list.get("ListAndSchemeInformation");
+        let scheme = scheme
+            .and_then(Value::as_object)
+            .ok_or(TrustedListError::Field("ListAndSchemeInformation"))?;
+        check_signer(&signer, scheme, now)?;
+        check_scheme(scheme)?;
+        let next_update = check_times(scheme, now)?;
+        let sequence_number = check_sequence(scheme, last_accepted)?;
+        Ok(Self {
+            sequence_number,
+            next_update,
+            providers: read_providers(list)?,
+        })
+    }
+
+    /// The sequence number. The caller keeps it for the next [`TrustedList::read`].
+    #[must_use]
+    pub const fn sequence_number(&self) -> u64 {
+        self.sequence_number
+    }
+
+    /// The time by which the scheme operator publishes a newer list.
+    #[must_use]
+    pub const fn next_update(&self) -> UnixTime {
+        self.next_update
+    }
+
+    /// The name of the provider whose `service` lists exactly the DER bytes `certificate`.
+    ///
+    /// A listed certificate of an authority does not match a certificate that it issued.
+    #[must_use]
+    pub fn provider(&self, certificate: &[u8], service: ServiceType) -> Option<&str> {
+        let is_listed = |provider: &&Provider| {
+            let mut services = provider.services.iter();
+            services.any(|(kind, listed)| *kind == service && listed == certificate)
+        };
+        let provider = self.providers.iter().find(is_listed)?;
+        Some(&provider.name)
+    }
+}
+
+/// Check the header and the signature, and give the certificate of the signer.
+fn check_signature<'a>(
+    jws: &Jws<'_>,
+    der: &'a [u8],
+) -> Result<IssuerCertificate<'a>, TrustedListError> {
+    let header = jws.protected_header();
+    // The claimed time of signing is `iat` from 15 July 2025 on, which is before the profile.
+    if header.get("iat").and_then(Value::as_u64).is_none() {
+        return Err(TrustedListError::SigningTime);
+    }
+    for name in ["sigT", "x5t"] {
+        if header.contains_key(name) {
+            return Err(TrustedListError::Header(name));
+        }
+    }
+    let signer = IssuerCertificate::read(header, der).map_err(TrustedListError::Signer)?;
+    let key = signer.key().ok_or(TrustedListError::SignerKey)?;
+    if !key.has_signed(jws) {
+        return Err(TrustedListError::Signature);
+    }
+    Ok(signer)
+}
+
+fn check_signer(
+    signer: &IssuerCertificate<'_>,
+    scheme: &Object,
+    now: UnixTime,
+) -> Result<(), TrustedListError> {
+    let names = scheme.get("SchemeOperatorName").and_then(Value::as_array);
+    let names = names.ok_or(TrustedListError::Field("SchemeOperatorName"))?;
+    let is_operator = |organisation: &str| {
+        let mut names = names.iter();
+        names.any(|name| name.get("value").and_then(Value::as_str) == Some(organisation))
+    };
+    // The reader checked every attribute, so none is an error. A common name does not count.
+    let mut attributes = signer.certificate().subject().attributes().flatten();
+    let has_organisation = attributes.any(|attribute| {
+        attribute.kind == AttributeKind::OrganizationName && is_operator(attribute.text)
+    });
+    if signer.country() != Some(TERRITORY) || !has_organisation {
+        return Err(TrustedListError::SignerSubject);
+    }
+    if !signer.is_valid_at(now) {
+        return Err(TrustedListError::SignerPeriod);
+    }
+    Ok(())
+}
+
+/// Check the values of table D.1 that are fixed.
+fn check_scheme(scheme: &Object) -> Result<(), TrustedListError> {
+    let require = |name, holds: bool| holds.then_some(()).ok_or(TrustedListError::Field(name));
+    let version = scheme.get("LoTEVersionIdentifier").and_then(Value::as_u64);
+    require("LoTEVersionIdentifier", version == Some(1))?;
+    for (name, value) in [
+        ("LoTEType", LIST_TYPE),
+        ("StatusDeterminationApproach", APPROACH),
+        ("SchemeTerritory", TERRITORY),
+    ] {
+        require(
+            name,
+            scheme.get(name).and_then(Value::as_str) == Some(value),
+        )?;
+    }
+    let entries = |name| {
+        let list = scheme.get(name).and_then(Value::as_array);
+        list.map_or(&[][..], Vec::as_slice)
+    };
+    let uri = |entry: &Value| {
+        entry
+            .get("uriValue")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let rules = entries("SchemeTypeCommunityRules");
+    require(
+        "SchemeTypeCommunityRules",
+        !rules.is_empty() && rules.iter().all(|rule| uri(rule).as_deref() == Some(RULES)),
+    )?;
+    require(
+        "HistoricalInformationPeriod",
+        !scheme.contains_key("HistoricalInformationPeriod"),
+    )?;
+    // One address for information and one for the earlier lists.
+    let information = entries("SchemeInformationURI");
+    require(
+        "SchemeInformationURI",
+        information.len() >= 2 && information.iter().all(|entry| uri(entry).is_some()),
+    )?;
+    let is_of_this_type =
+        |qualifier: &Value| qualifier.get("LoTEType").and_then(Value::as_str) == Some(LIST_TYPE);
+    let points_to_itself = entries("PointersToOtherLoTE").iter().any(|pointer| {
+        let qualifiers = pointer.get("LoTEQualifiers").and_then(Value::as_array);
+        qualifiers.is_some_and(|all| all.iter().any(is_of_this_type))
+    });
+    require("PointersToOtherLoTE", points_to_itself)
+}
+
+/// Check the date of issue and of the next update, and give the second one.
+fn check_times(scheme: &Object, now: UnixTime) -> Result<UnixTime, TrustedListError> {
+    let issued = date(scheme, "ListIssueDateTime")?;
+    let next = date(scheme, "NextUpdate")?;
+    if next < issued || i128::from(next) > six_months_after(issued) {
+        return Err(TrustedListError::Field("NextUpdate"));
+    }
+    // A four-digit year from 1970 on has a count of microseconds that fits.
+    let next = u64::try_from(next).map_or(0, |next| next.saturating_mul(1_000_000));
+    if now.micros() >= next {
+        return Err(TrustedListError::Expired);
+    }
+    Ok(UnixTime::from_micros(next))
+}
+
+/// The seconds since the epoch of a date in the form of TS 119 602, clause 6.1.3: in UTC, with
+/// no fraction of a second.
+fn date(scheme: &Object, name: &'static str) -> Result<i64, TrustedListError> {
+    let text = scheme.get(name).and_then(Value::as_str);
+    // With this length and a `Z` at the end, the text has no fraction and no offset.
+    let text = text.filter(|text| text.len() == 20 && text.ends_with('Z'));
+    let read = text.and_then(|text| parse(text, Separator::Rfc3339Abnf, LeapSecond::MonthEnd).ok());
+    match read {
+        Some((seconds, _)) if seconds >= 0 => Ok(seconds),
+        _ => Err(TrustedListError::Field(name)),
+    }
+}
+
+/// The same time of day six calendar months later, or on the last day of that month if it has
+/// no such day.
+fn six_months_after(seconds: i64) -> i128 {
+    let (year, month, day) = civil_from_days(i128::from(seconds.div_euclid(SECONDS_PER_DAY)));
+    let months = month + 5;
+    // A year of a date that was read has four digits.
+    let year = i64::try_from(year).unwrap_or(i64::MAX - 1) + i64::from(months / 12);
+    let month = months % 12 + 1;
+    let day = day.min(days_in_month(year, month));
+    days_from_civil(year, month, day) * i128::from(SECONDS_PER_DAY)
+        + i128::from(seconds.rem_euclid(SECONDS_PER_DAY))
+}
+
+fn check_sequence(scheme: &Object, last_accepted: Option<u64>) -> Result<u64, TrustedListError> {
+    let stated = scheme.get("LoTESequenceNumber").and_then(Value::as_u64);
+    let stated = stated
+        .filter(|stated| *stated >= 1)
+        .ok_or(TrustedListError::Field("LoTESequenceNumber"))?;
+    match last_accepted {
+        Some(least) if stated < least => Err(TrustedListError::Sequence { stated, least }),
+        _ => Ok(stated),
+    }
+}
+
+/// The providers. A list with none has no `TrustedEntitiesList`.
+fn read_providers(list: &Value) -> Result<Vec<Provider>, TrustedListError> {
+    let Some(entities) = list.get("TrustedEntitiesList") else {
+        return Ok(Vec::new());
+    };
+    let entities = entities.as_array();
+    let entities = entities.ok_or(TrustedListError::Field("TrustedEntitiesList"))?;
+    entities.iter().map(read_provider).collect()
+}
+
+fn read_provider(entity: &Value) -> Result<Provider, TrustedListError> {
+    let names = entity
+        .get("TrustedEntityInformation")
+        .and_then(|information| information.get("TEName"))
+        .and_then(Value::as_array);
+    // The English name, which clause 6.1.4 asks for, or else the first one.
+    let name = names.and_then(|names| {
+        let is_english = |name: &&Value| name.get("lang").and_then(Value::as_str) == Some("en");
+        names.iter().find(is_english).or_else(|| names.first())
+    });
+    let name = name
+        .and_then(|name| name.get("value"))
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .ok_or(TrustedListError::Field("TEName"))?;
+    let services = entity
+        .get("TrustedEntityServices")
+        .and_then(Value::as_array);
+    let services = services
+        .filter(|services| !services.is_empty())
+        .ok_or(TrustedListError::Field("TrustedEntityServices"))?;
+    let mut provider = Provider {
+        name: name.to_owned(),
+        services: Vec::new(),
+    };
+    for service in services {
+        read_service(service, &mut provider.services)?;
+    }
+    Ok(provider)
+}
+
+/// Add each certificate of `service` to `into`.
+fn read_service(
+    service: &Value,
+    into: &mut Vec<(ServiceType, Vec<u8>)>,
+) -> Result<(), TrustedListError> {
+    let information = service.get("ServiceInformation").and_then(Value::as_object);
+    let information = information.ok_or(TrustedListError::Field("ServiceInformation"))?;
+    if information.contains_key("ServiceStatus") || information.contains_key("StatusStartingTime") {
+        return Err(TrustedListError::ServiceStatus);
+    }
+    let kind = match information
+        .get("ServiceTypeIdentifier")
+        .and_then(Value::as_str)
+    {
+        Some(ISSUANCE) => ServiceType::Issuance,
+        Some(REVOCATION) => ServiceType::Revocation,
+        _ => return Err(TrustedListError::ServiceType),
+    };
+    let certificates = information
+        .get("ServiceDigitalIdentity")
+        .and_then(|identity| identity.get("X509Certificates"))
+        .and_then(Value::as_array);
+    let certificates = certificates
+        .filter(|certificates| !certificates.is_empty())
+        .ok_or(TrustedListError::Field("X509Certificates"))?;
+    for certificate in certificates {
+        let der = certificate
+            .get("val")
+            .and_then(Value::as_str)
+            .and_then(decode_certificate)
+            .filter(|der| !der.is_empty())
+            .ok_or(TrustedListError::Certificate)?;
+        into.push((kind, der));
+    }
+    Ok(())
+}

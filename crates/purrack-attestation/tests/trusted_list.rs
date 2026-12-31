@@ -1,0 +1,387 @@
+// SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+// SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+//! A synthetic list of providers of person identification data, and what a verifier does not
+//! accept.
+//!
+//! OpenSSL 4.1.1 made the certificates below for synthetic subjects. Each is valid from
+//! 2026-01-01 00:00:00 to 2028-02-29 23:59:59. Except for `CURVE`, their key is that of
+//! appendix A.3 of RFC 7515.
+
+#![expect(clippy::unwrap_used, reason = "a failed step fails its test")]
+
+use purrack_attestation::{
+    IssuerCertificateError, MAX_LIST_BYTES, ServiceType, TrustedList, TrustedListError,
+};
+use purrack_exchange::UnixTime;
+use purrack_sdjwt::{Es256SigningKey, SdJwtError, SigningKey};
+use thin_rust_base64::{
+    Whitespace, decode_to_slice, decoded_len, encode_url_to_slice, encoded_url_len,
+};
+use thin_rust_sha2::Sha256;
+
+/// subject=C=DE,O=Synthetic Ages GmbH,organizationIdentifier=VATDE-123456789,CN=Ages
+const SEAL: &str = "\
+MIIBwjCCAWigAwIBAgIUeHJAY4kulJaSfAiDKz8q4Ch1R84wCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjBUMQswCQYDVQQGEwJERTEcMBoGA1UECgwTU3ludGhldGljIEFnZXMgR21iSDEYMBYGA1UE\
+YQwPVkFUREUtMTIzNDU2Nzg5MQ0wCwYDVQQDDARBZ2VzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEf83OJ3D2\
+xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEXH8UTNG72bfocs3+257rn0s2ldbqkLJK2KRiMohYjlraMsMCowGAYD\
+VR0RBBEwD4INcHJvdmlkZXIudGVzdDAOBgNVHQ8BAf8EBAMCBkAwCgYIKoZIzj0EAwIDSAAwRQIhAJ116sKUKDnq\
+Ji7d2Nm2gONEiY3+wn04L5gi5vNr010QAiBESJwB+HaD8YvcCwMxIjaHp+A0BoRj96jZyGtXehQxkw==\
+";
+
+/// subject=C=DE,CN=Curve
+const CURVE: &str = "\
+MIIBmDCCAT6gAwIBAgIUWXnoRFi8tzTh+vnyagfCPMvVKIMwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjAdMQswCQYDVQQGEwJERTEOMAwGA1UEAwwFQ3VydmUwdjAQBgcqhkjOPQIBBgUrgQQAIgNi\
+AAQqOLsKaXNo2IoWM+B3VJyqe2qchepIlXw034gnqqEnoW1+Z17O6T2FP+fyF30X5Nwfi93QxRy7i87H0pBl7nVD\
+AYBGLwgXheJ99fmv9saO71aRowqQQuH08hOI09dhWb+jHDAaMBgGA1UdEQQRMA+CDXByb3ZpZGVyLnRlc3QwCgYI\
+KoZIzj0EAwIDSAAwRQIhAKEda1CeALnS6vzc/uL6KbKOx7WabLB5T/Lu4xgpo3pUAiA06SCUW1uJ6HX6mU127bdE\
+CLpR+O3geWvZwAan4Cswaw==\
+";
+
+/// subject=C=EU,O=Synthetic Commission,CN=Lists
+const COMMISSION: &str = "\
+MIIBkDCCATagAwIBAgIUdtptVuwS4+jwmBwjPDanOSeauZQwCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCREUxGDAW\
+BgNVBAoMD1N5bnRoZXRpYyBUcnVzdDEXMBUGA1UEAwwOU3ludGhldGljIFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcN\
+MjgwMjI5MjM1OTU5WjA8MQswCQYDVQQGEwJFVTEdMBsGA1UECgwUU3ludGhldGljIENvbW1pc3Npb24xDjAMBgNV\
+BAMMBUxpc3RzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEf83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvR\
+VEXH8UTNG72bfocs3+257rn0s2ldbqkLJK2KRiMohYjlraMSMBAwDgYDVR0PAQH/BAQDAgeAMAoGCCqGSM49BAMC\
+A0gAMEUCIQCZgG71qm587QPNJVH28N3xVvzmAYKxSCWgma1TzHErEgIgH5z2a9QkOpe19PYqJ6vIOiyOQmfegARQ\
+3xAmep3WvOg=\
+";
+
+/// The private key of appendix A.3 of RFC 7515.
+const D: [u8; 32] = [
+    142, 155, 16, 158, 113, 144, 152, 191, 152, 4, 135, 223, 31, 93, 119, 233, 203, 41, 96, 110,
+    190, 210, 38, 59, 95, 87, 194, 19, 223, 132, 244, 178,
+];
+
+/// 2026-09-21, after the list was issued.
+const NOW: UnixTime = UnixTime::from_micros(1_790_000_000_000_000);
+
+/// 2027-03-01T00:00:00Z, the next update of `LIST`.
+const NEXT: u64 = 1_803_859_200_000_000;
+
+/// The certificates of the two services are only bytes, since a listed one is not read.
+const LIST: &str = r#"{"LoTE": {
+  "ListAndSchemeInformation": {
+    "LoTEVersionIdentifier": 1,
+    "LoTESequenceNumber": 7,
+    "LoTEType": "http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList",
+    "SchemeOperatorName": [{"lang": "en", "value": "Synthetic Commission"}],
+    "SchemeInformationURI": [
+      {"lang": "en", "uriValue": "https://lists.test/about"},
+      {"lang": "en", "uriValue": "https://lists.test/earlier"}
+    ],
+    "StatusDeterminationApproach": "http://uri.etsi.org/19602/PIDProvidersList/StatusDetn/EU",
+    "SchemeTypeCommunityRules": [
+      {"lang": "en", "uriValue": "http://uri.etsi.org/19602/PIDProviders/schemerules/EU"}
+    ],
+    "SchemeTerritory": "EU",
+    "PointersToOtherLoTE": [{
+      "LoTELocation": "https://lists.test/pid",
+      "LoTEQualifiers": [{"LoTEType": "http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList"}]
+    }],
+    "ListIssueDateTime": "2026-09-01T00:00:00Z",
+    "NextUpdate": "2027-03-01T00:00:00Z"
+  },
+  "TrustedEntitiesList": [{
+    "TrustedEntityInformation": {
+      "TEName": [{"lang": "fr", "value": "Identité"}, {"lang": "en", "value": "Identity"}]
+    },
+    "TrustedEntityServices": [{"ServiceInformation": {
+      "ServiceTypeIdentifier": "http://uri.etsi.org/19602/SvcType/PID/Issuance",
+      "ServiceDigitalIdentity": {"X509Certificates": [{"val": "AQID"}]}
+    }}, {"ServiceInformation": {
+      "ServiceTypeIdentifier": "http://uri.etsi.org/19602/SvcType/PID/Revocation",
+      "ServiceDigitalIdentity": {"X509Certificates": [{"val": "BAUG"}]}
+    }}]
+  }]
+}}"#;
+
+fn der(text: &str) -> Vec<u8> {
+    let mut der = vec![0; decoded_len(text.as_bytes(), Whitespace::Refuse).unwrap()];
+    decode_to_slice(text.as_bytes(), Whitespace::Refuse, &mut der).unwrap();
+    der
+}
+
+fn url(bytes: &[u8]) -> String {
+    let mut text = vec![0; encoded_url_len(bytes.len()).unwrap()];
+    encode_url_to_slice(bytes, &mut text).unwrap();
+    String::from_utf8(text).unwrap()
+}
+
+/// A header that names the certificate `text` by its digest.
+fn header(text: &str) -> String {
+    let digest = url(&Sha256::digest(&der(text)));
+    format!(r#"{{"alg":"ES256","iat":1788220800,"x5t#S256":"{digest}"}}"#)
+}
+
+fn sign(header: &str, payload: &str, scalar: &[u8; 32]) -> String {
+    let message = format!("{}.{}", url(header.as_bytes()), url(payload.as_bytes()));
+    let key = Es256SigningKey::from_scalar(scalar).unwrap();
+    let signature = key.sign(message.as_bytes()).unwrap();
+    format!("{message}.{}", url(&signature))
+}
+
+/// `LIST` with `new` in the place of `old`.
+fn changed(old: &str, new: &str) -> String {
+    assert!(LIST.contains(old), "{old}");
+    LIST.replacen(old, new, 1)
+}
+
+fn read_at(
+    text: &str,
+    now: UnixTime,
+    last_accepted: Option<u64>,
+) -> Result<TrustedList, TrustedListError> {
+    TrustedList::read(text, &der(COMMISSION), now, last_accepted)
+}
+
+fn read(payload: &str) -> Result<TrustedList, TrustedListError> {
+    read_at(&sign(&header(COMMISSION), payload, &D), NOW, None)
+}
+
+/// `LIST` under this header.
+fn read_with_header(header: &str) -> Result<TrustedList, TrustedListError> {
+    read_at(&sign(header, LIST, &D), NOW, None)
+}
+
+fn refusal(payload: &str) -> TrustedListError {
+    read(payload).unwrap_err()
+}
+
+#[test]
+fn a_signed_list_names_its_providers() {
+    let list = read(LIST).unwrap();
+    assert_eq!(list.sequence_number(), 7);
+    assert_eq!(list.next_update(), UnixTime::from_micros(NEXT));
+    let issuance = list.provider(&[1, 2, 3], ServiceType::Issuance);
+    assert_eq!(issuance, Some("Identity"));
+    let revocation = list.provider(&[4, 5, 6], ServiceType::Revocation);
+    assert_eq!(revocation, Some("Identity"));
+    // A certificate for one service is not one for the other.
+    assert_eq!(list.provider(&[4, 5, 6], ServiceType::Issuance), None);
+    assert_eq!(list.provider(&[1, 2], ServiceType::Issuance), None);
+
+    // The header can name the certificate by `x5c`.
+    let chain = format!(r#"{{"alg":"ES256","iat":1,"x5c":["{COMMISSION}"]}}"#);
+    assert!(read_with_header(&chain).is_ok());
+
+    // A list with no provider has no list of them.
+    let (head, _) = LIST.split_once(",\n  \"TrustedEntitiesList\"").unwrap();
+    let empty = read(&format!("{head}}}}}")).unwrap();
+    assert_eq!(empty.provider(&[1, 2, 3], ServiceType::Issuance), None);
+}
+
+#[test]
+fn a_list_over_the_size_limit_is_refused() {
+    let text = "a".repeat(MAX_LIST_BYTES + 1);
+    let refused = read_at(&text, NOW, None).unwrap_err();
+    assert_eq!(refused, TrustedListError::TooLarge);
+}
+
+#[test]
+fn a_malformed_list_is_refused() {
+    let form = TrustedListError::Form(SdJwtError::Form);
+    assert_eq!(read_at("list", NOW, None).unwrap_err(), form);
+    assert_eq!(refusal("{"), form);
+    // Readers differ on which of two equal names counts.
+    let twice = changed(r#""SchemeTerritory": "EU","#, r#""a": 1, "a": 2,"#);
+    assert_eq!(refusal(&twice), form);
+    assert_eq!(refusal("{}"), TrustedListError::Field("LoTE"));
+    let bare = refusal(r#"{"LoTE": {}}"#);
+    assert_eq!(bare, TrustedListError::Field("ListAndSchemeInformation"));
+}
+
+#[test]
+fn another_algorithm_or_a_critical_header_is_refused() {
+    for (old, new, error) in [
+        ("ES256", "ES384", SdJwtError::Algorithm),
+        ("ES256", "none", SdJwtError::Algorithm),
+        (r#""iat""#, r#""crit":["sigT"],"iat""#, SdJwtError::Critical),
+    ] {
+        let header = header(COMMISSION).replace(old, new);
+        let refused = read_with_header(&header).unwrap_err();
+        assert_eq!(refused, TrustedListError::Form(error), "{new}");
+    }
+}
+
+#[test]
+fn a_header_without_its_signing_time_or_with_a_refused_parameter_is_refused() {
+    for (new, error) in [
+        (r#""at""#, TrustedListError::SigningTime),
+        (r#""iat":"now","at""#, TrustedListError::SigningTime),
+        (r#""sigT":"x","iat""#, TrustedListError::Header("sigT")),
+        (r#""x5t":"x","iat""#, TrustedListError::Header("x5t")),
+    ] {
+        let header = header(COMMISSION).replace(r#""iat""#, new);
+        assert_eq!(read_with_header(&header).unwrap_err(), error, "{new}");
+    }
+}
+
+#[test]
+fn a_header_that_does_not_name_the_trusted_certificate_is_refused() {
+    let other = read_with_header(&header(SEAL)).unwrap_err();
+    let named = IssuerCertificateError::Other("x5t#S256");
+    assert_eq!(other, TrustedListError::Signer(named));
+    let none = read_with_header(r#"{"alg":"ES256","iat":1}"#).unwrap_err();
+    let unnamed = IssuerCertificateError::Unnamed;
+    assert_eq!(none, TrustedListError::Signer(unnamed));
+}
+
+#[test]
+fn a_signer_with_another_kind_of_key_is_refused() {
+    let text = sign(&header(CURVE), LIST, &D);
+    let refused = TrustedList::read(&text, &der(CURVE), NOW, None).unwrap_err();
+    assert_eq!(refused, TrustedListError::SignerKey);
+}
+
+#[test]
+fn a_list_that_another_key_signed_is_refused() {
+    let mut other = D;
+    other[31] ^= 1;
+    let text = sign(&header(COMMISSION), LIST, &other);
+    let refused = read_at(&text, NOW, None).unwrap_err();
+    assert_eq!(refused, TrustedListError::Signature);
+}
+
+#[test]
+fn a_signer_of_another_country_or_operator_is_refused() {
+    let other = changed(r#""Synthetic Commission""#, r#""Another Commission""#);
+    assert_eq!(refusal(&other), TrustedListError::SignerSubject);
+
+    // `SEAL` has the organisation that this list names, but its country is Germany.
+    let german = changed("Synthetic Commission", "Synthetic Ages GmbH");
+    let text = sign(&header(SEAL), &german, &D);
+    let refused = TrustedList::read(&text, &der(SEAL), NOW, None).unwrap_err();
+    assert_eq!(refused, TrustedListError::SignerSubject);
+}
+
+#[test]
+fn a_signer_outside_its_period_is_refused() {
+    let text = sign(&header(COMMISSION), LIST, &D);
+    for seconds in [1_700_000_000, 1_900_000_000] {
+        let now = UnixTime::from_micros(seconds * 1_000_000);
+        let refused = read_at(&text, now, None).unwrap_err();
+        assert_eq!(refused, TrustedListError::SignerPeriod);
+    }
+}
+
+#[test]
+fn each_scheme_field_of_the_pid_profile_is_checked() {
+    let rules = "PIDProviders/schemerules/EU";
+    let pointer = r#"[{"LoTEType": "http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList"}]"#;
+    let earlier = ",\n      {\"lang\": \"en\", \"uriValue\": \"https://lists.test/earlier\"}";
+    let territory = r#""SchemeTerritory""#;
+    let history = r#""HistoricalInformationPeriod": 0, "SchemeTerritory""#;
+    let next = "2027-03-01T00:00:00Z";
+    for (old, new, name) in [
+        (
+            r#"Identifier": 1"#,
+            r#"Identifier": 2"#,
+            "LoTEVersionIdentifier",
+        ),
+        ("LoTEType/EUPID", "LoTEType/EUWallet", "LoTEType"),
+        (
+            "StatusDetn/EU",
+            "StatusDetn/DE",
+            "StatusDeterminationApproach",
+        ),
+        (
+            rules,
+            "PIDProviders/schemerules/DE",
+            "SchemeTypeCommunityRules",
+        ),
+        (
+            r#"Territory": "EU""#,
+            r#"Territory": "DE""#,
+            "SchemeTerritory",
+        ),
+        (territory, history, "HistoricalInformationPeriod"),
+        (earlier, "", "SchemeInformationURI"),
+        (pointer, "[{}]", "PointersToOtherLoTE"),
+        ("2026-09-01T00:00:00Z", "2026-09-01", "ListIssueDateTime"),
+        (next, "2027-03-01T00:00:00+00:00", "NextUpdate"),
+        (r#""2027-03-01T00:00:00Z""#, "null", "NextUpdate"),
+        (r#"Number": 7"#, r#"Number": 0"#, "LoTESequenceNumber"),
+    ] {
+        let refused = refusal(&changed(old, new));
+        assert_eq!(refused, TrustedListError::Field(name), "{new}");
+    }
+}
+
+#[test]
+fn a_list_past_its_next_update_is_refused() {
+    let text = sign(&header(COMMISSION), LIST, &D);
+    assert!(read_at(&text, UnixTime::from_micros(NEXT - 1), None).is_ok());
+    let refused = read_at(&text, UnixTime::from_micros(NEXT), None).unwrap_err();
+    assert_eq!(refused, TrustedListError::Expired);
+}
+
+#[test]
+fn a_next_update_more_than_six_months_after_issue_is_refused() {
+    let late = changed("2027-03-01T00:00:00Z", "2027-03-01T00:00:01Z");
+    assert_eq!(refusal(&late), TrustedListError::Field("NextUpdate"));
+
+    // February has no 31st day, so six months after the end of August is its last day.
+    let august = changed("2026-09-01T00:00:00Z", "2026-08-31T12:00:00Z");
+    let last = august.replace("2027-03-01T00:00:00Z", "2027-02-28T12:00:00Z");
+    assert!(read(&last).is_ok());
+    let after = august.replace("2027-03-01T00:00:00Z", "2027-02-28T12:00:01Z");
+    assert_eq!(refusal(&after), TrustedListError::Field("NextUpdate"));
+}
+
+#[test]
+fn a_sequence_number_below_the_last_accepted_is_refused() {
+    let text = sign(&header(COMMISSION), LIST, &D);
+    assert!(read_at(&text, NOW, Some(7)).is_ok());
+    let refused = read_at(&text, NOW, Some(8)).unwrap_err();
+    let below = TrustedListError::Sequence {
+        stated: 7,
+        least: 8,
+    };
+    assert_eq!(refused, below);
+}
+
+#[test]
+fn a_service_of_another_type_or_with_a_status_is_refused() {
+    let stated = "\"ServiceTypeIdentifier\": \"http://uri.etsi.org/19602/SvcType/PID/Issuance\",";
+    let wallet = stated.replace("/PID/", "/WalletSolution/");
+    let status = format!(r#"{stated} "ServiceStatus": "urn:test:granted","#);
+    let start = format!(r#"{stated} "StatusStartingTime": "2026-09-01T00:00:00Z","#);
+    for (new, error) in [
+        ("", TrustedListError::ServiceType),
+        (&wallet, TrustedListError::ServiceType),
+        (&status, TrustedListError::ServiceStatus),
+        (&start, TrustedListError::ServiceStatus),
+    ] {
+        assert_eq!(refusal(&changed(stated, new)), error, "{new}");
+    }
+}
+
+#[test]
+fn a_listed_certificate_that_is_not_base64_is_refused() {
+    for new in [r#""val": "!""#, r#""val": """#, r#""der": "AQID""#] {
+        let refused = refusal(&changed(r#""val": "AQID""#, new));
+        assert_eq!(refused, TrustedListError::Certificate, "{new}");
+    }
+}
+
+#[test]
+fn a_provider_without_its_name_services_or_certificates_is_refused() {
+    let services = r#""TrustedEntityServices""#;
+    let information = r#""ServiceInformation""#;
+    for (old, new, name) in [
+        (r#""TEName""#, r#""Name""#, "TEName"),
+        (services, r#""Services""#, "TrustedEntityServices"),
+        (information, r#""Information""#, "ServiceInformation"),
+        (r#"[{"val": "AQID"}]"#, "[]", "X509Certificates"),
+    ] {
+        let refused = refusal(&changed(old, new));
+        assert_eq!(refused, TrustedListError::Field(name), "{new}");
+    }
+}
