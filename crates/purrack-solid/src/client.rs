@@ -57,8 +57,9 @@ fn is_turtle(media_type: &str) -> bool {
 /// needs more ends in [`ReadError::WalkLimit`].
 pub const MAX_WALK_REQUESTS: usize = 32;
 
-/// Reads pods through the HTTP client of the host. Each read is a `GET`, and the only
-/// other request is a `POST` of a subscription, of a delivery to an inbox or for a token.
+/// Reads and writes pods through the HTTP client of the host. Each read is a `GET`. A write is
+/// a request of [`purrack_write`] that the caller gives to [`Client::write`]. The other requests
+/// are a `POST` of a subscription, of a delivery to an inbox or for a token.
 ///
 /// Each request has a time limit and a body limit, which the host enforces as [`Fetch`]
 /// states. Where the body is needed, a success over its limit is a [`ReadError::Exchange`]
@@ -421,6 +422,15 @@ impl<F: Fetch, C: Clock> Client<F, C> {
             timeout: self.timeout,
             max_body,
             head_only: false,
+        }
+    }
+
+    /// The limits of the only request of a call that needs no body of its answer.
+    pub(crate) const fn one_head(&self) -> Limits {
+        Limits {
+            timeout: self.timeout,
+            max_body: MAX_SMALL_BODY,
+            head_only: true,
         }
     }
 

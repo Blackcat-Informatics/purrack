@@ -130,10 +130,12 @@ dependencies = [
  "purrack-notify",
  "purrack-oidc",
  "purrack-testkit",
+ "purrack-write",
  "purrdf-iri",
  "purrdf-lex",
  "purrdf-rdf",
  "purrdf-xsd",
+ "thin-rust-base64",
 ]
 
 [[package]]

@@ -11,7 +11,7 @@ use purrdf_rdf::RdfDiagnostic;
 use crate::client::without_userinfo;
 use crate::resource::Resource;
 
-/// Why a resource could not be read, subscribed to, or delivered to.
+/// Why a resource could not be read, written, subscribed to, or delivered to.
 ///
 /// The text of an error hides what can be the password in a URL that is refused, in a link
 /// target and in a location, and it leaves out the query of a location. It repeats the

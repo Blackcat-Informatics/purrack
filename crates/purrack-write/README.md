@@ -4,7 +4,8 @@
 # purrack-write
 
 The requests that write to a Solid pod, and the checks that run before one is sent.
-The crate sends nothing. A caller passes each request to its exchange.
+The crate sends nothing. `Client::write` of [`purrack-solid`](../purrack-solid) sends a
+request and gives its `Outcome`.
 
 - `Patch` holds an N3 Patch with one insert-delete section. `Patch::check` refuses a
   subject that N3 cannot name (a literal or a variable), a triple term in any position,

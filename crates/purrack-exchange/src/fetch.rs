@@ -16,6 +16,26 @@ pub enum Verb {
     Get,
     /// `POST`.
     Post,
+    /// `PUT`.
+    Put,
+    /// `PATCH`.
+    Patch,
+    /// `DELETE`.
+    Delete,
+}
+
+impl Verb {
+    /// The name of the method on the request line.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Patch => "PATCH",
+            Self::Delete => "DELETE",
+        }
+    }
 }
 
 /// One request that the engine gives to the host.
@@ -27,7 +47,7 @@ pub struct Fetching<'a> {
     pub url: &'a str,
     /// The headers, by lower-case name, in the order they are sent.
     pub headers: &'a [(&'static str, &'a str)],
-    /// The body, which is empty for `GET`.
+    /// The body, which is empty for `GET` and for a request that has no content.
     pub body: &'a [u8],
     /// The most time that this one request may take, from the call to the last byte
     /// of the answer.
@@ -97,6 +117,9 @@ impl core::error::Error for FetchError {}
 ///   connect counts too.
 /// - **Redirects.** The host follows no redirect. A `3xx` answer comes back as it is, with its
 ///   `Location` header, so that the engine checks each address that it visits.
+/// - **Once.** The host sends each request once, also after a lost connection. If a write is
+///   made and then sent again, the answer to the second request can deny the first: a creation
+///   with `If-None-Match: *` would report that the resource existed.
 pub trait Fetch {
     /// Make the request and read the whole answer, within both bounds.
     ///

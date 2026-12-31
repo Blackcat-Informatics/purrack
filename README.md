@@ -36,7 +36,7 @@ states what the work aims for.
 | [`purrack-identity`](crates/purrack-identity/README.md) | AT Protocol accounts: DID documents, public keys, handles, the host that may write and `did:plc` operation logs |
 | [`purrack-resolve`](crates/purrack-resolve/README.md) | The lookups of AT Protocol handles, DID documents and operation logs through the network of the host, new operations, identity events and the answers to the identity methods of XRPC |
 | [`purrack-repo`](crates/purrack-repo/README.md) | AT Protocol repositories: the tree of records, signed commits, CAR files, slices, proofs and storage in GTS |
-| [`purrack-solid`](crates/purrack-solid/README.md) | A Solid client that reads pods: profiles, storages, containers, type indexes, access control and notification descriptions, sends subscriptions and inbox deliveries, and logs in |
+| [`purrack-solid`](crates/purrack-solid/README.md) | A Solid client that reads pods: profiles, storages, containers, type indexes, access control and notification descriptions, sends conditional writes and patches, subscriptions and inbox deliveries, and logs in |
 | [`purrack-testkit`](crates/purrack-testkit/README.md) | Test support: an HTTP exchange that answers from a file |
 | [`purrack-notify`](crates/purrack-notify/README.md) | Solid Notifications descriptions, subscription requests, channels and messages, and the events of a channel over a connection of the host |
 | [`purrack-oidc`](crates/purrack-oidc/README.md) | The steps of a Solid-OIDC login, DPoP proofs signed by a key that the caller holds or a P-256 key in memory, and the checks of an ID token |

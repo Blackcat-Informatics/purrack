@@ -34,6 +34,10 @@
   length. `ReadError::Exchange` holds a `FetchError`, and
   `Resource::status` gives the code as a `u16`. `Session` implements `Fetch` and
   no longer PurRDF's `HttpExchange`, so it cannot serve `SERVICE` or `LOAD`.
+- Send writes with `purrack-solid`: `Client::write` takes a request of
+  `purrack-write` and gives the outcome that the server states. `Verb` of
+  `purrack-exchange` adds `PUT`, `PATCH` and `DELETE`, and replaces `Method` of
+  `purrack-write`. A host sends each request once.
 - Add `purrack-testkit`: an implementation of PurRDF's HTTP exchange that answers
   from a file and reports each request that the file lacks. It refuses a request
   whose `DPoP` proof has an ES256 signature that does not hold.
