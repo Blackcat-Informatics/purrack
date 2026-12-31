@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
+# SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
+
+[package]
+name = "purrack-atoauth"
+description = "The pure checks and metadata documents of the AT Protocol OAuth profile"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[dependencies]
+purrack-atproto = { path = "../purrack-atproto" }
+purrack-identity = { path = "../purrack-identity" }
+purrdf-iri.workspace = true
+purrdf-lex.workspace = true
+thin-rust-base64.workspace = true
+
+[lints]
+workspace = true
