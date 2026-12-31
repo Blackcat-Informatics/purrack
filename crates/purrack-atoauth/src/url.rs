@@ -6,6 +6,32 @@
 
 use purrack_identity::{Endpoint, Network};
 
+/// Whether a path holds a segment `.` or `..`, also with an encoded dot. A fetcher that
+/// normalizes the URL, as browsers do, would ask for another path.
+pub(crate) fn has_dot_segment(path: &str) -> bool {
+    path.split('/').any(|part| {
+        let part = part.to_ascii_lowercase().replace("%2e", ".");
+        part == "." || part == ".."
+    })
+}
+
+/// The scheme and the host of a link that a person can follow, both in lower case. A
+/// fragment, a port and any host are admitted, since nothing is fetched from it here. `None`
+/// for a text that is no web address, or one with user information.
+pub(crate) fn web_link(url: &str) -> Option<(&'static str, String)> {
+    let uri = purrdf_iri::parse_uri(url).ok()?;
+    let scheme = ["https", "http"].into_iter().find(|name| {
+        uri.scheme()
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case(name))
+    })?;
+    let authority = uri.authority()?;
+    let host = match authority.rsplit_once(':') {
+        Some((host, port)) if port.bytes().all(|byte| byte.is_ascii_digit()) => host,
+        _ => authority,
+    };
+    (!host.is_empty() && !authority.contains('@')).then(|| (scheme, host.to_ascii_lowercase()))
+}
+
 /// Whether `url` is the redirect of an installed application on a private-use scheme: the
 /// scheme is `host` with its labels in reverse order, and one slash starts the path, as in
 /// `com.example.app:/callback` for the host `app.example.com`.

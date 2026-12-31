@@ -71,6 +71,14 @@ pub fn authorization_server_document(server: &AuthorizationServer<'_>) -> String
             at(endpoints.pushed_authorization_request),
         )
         .with("revocation_endpoint", at(endpoints.revocation))
+        .with(
+            "revocation_endpoint_auth_methods_supported",
+            Value::array(["none", "private_key_jwt"]),
+        )
+        .with(
+            "revocation_endpoint_auth_signing_alg_values_supported",
+            Value::array(["ES256"]),
+        )
         .with("scopes_supported", Value::array(server.scopes.iter()))
         .with("response_types_supported", Value::array(["code"]))
         .with(

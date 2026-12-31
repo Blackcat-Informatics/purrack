@@ -10,7 +10,7 @@ use purrack_identity::{Endpoint, Network};
 use purrdf_lex::json::{Object, Value};
 
 use crate::json::{JsonError, read_object, strings};
-use crate::url::{https_server, is_private_use_redirect};
+use crate::url::{has_dot_segment, https_server, is_private_use_redirect, web_link};
 use crate::value::Scopes;
 
 /// A client identifier: the HTTPS address of its metadata document.
@@ -31,7 +31,7 @@ impl ClientId {
     /// # Errors
     /// [`ClientError::ClientId`] unless `text` is a URI of HTTPS with a host that
     /// `network` admits and with a path, without a port, user information, a fragment or a
-    /// path segment `.` or `..`. An IP address is refused, and so is the
+    /// path segment `.` or `..`, also in its encoded form. An IP address is refused, and so is the
     /// `http://localhost` form for development.
     pub fn parse(text: &str, network: Network) -> Result<Self, ClientError> {
         let server = https_server(text, network).ok_or(ClientError::ClientId)?;
@@ -39,7 +39,7 @@ impl ClientId {
         let rest = text.strip_prefix("https://").unwrap_or_default();
         let rest = rest.split('?').next().unwrap_or_default();
         let (authority, path) = rest.split_once('/').ok_or(ClientError::ClientId)?;
-        if authority.contains(':') || path.split('/').any(|part| part == "." || part == "..") {
+        if authority.contains(':') || has_dot_segment(path) {
             return Err(ClientError::ClientId);
         }
         Ok(Self {
@@ -142,6 +142,10 @@ impl ClientMetadata {
     /// identifier with its labels in reverse order, then `:/` and a path. Loopback addresses
     /// are refused.
     ///
+    /// The links to the logo, the terms and the policy are HTTPS, and the link to the
+    /// application has the host of the identifier. A host that fetches a logo checks its address
+    /// first, since any host is admitted here. A document with a client secret is refused.
+    ///
     /// # Errors
     /// [`ClientError`], which names the member at fault.
     pub fn parse(document: &[u8], fetched_from: &ClientId) -> Result<Self, ClientError> {
@@ -160,6 +164,12 @@ impl ClientMetadata {
         };
         if text("client_id")? != Some(fetched_from.as_str()) {
             return Err(ClientError::OtherClientId);
+        }
+        // No secret can be shared through a document that anyone can read.
+        for name in ["client_secret", "client_secret_expires_at"] {
+            if object.get(name).is_some() {
+                return Err(ClientError::Member(name));
+            }
         }
         let application_type = match text("application_type")? {
             None | Some("web") => ApplicationType::Web,
@@ -194,8 +204,12 @@ impl ClientMetadata {
 
         for name in ["client_uri", "logo_uri", "tos_uri", "policy_uri"] {
             let valid = text(name)?.is_none_or(|uri| {
-                https_server(uri, network).is_some_and(|server| {
-                    name != "client_uri" || server.host() == fetched_from.server.host()
+                web_link(uri).is_some_and(|(scheme, host)| {
+                    if name == "client_uri" {
+                        host == fetched_from.server.host()
+                    } else {
+                        scheme == "https"
+                    }
                 })
             });
             if !valid {

@@ -58,6 +58,13 @@ fn a_request_without_s256_or_without_a_digest_is_refused() {
     }
     let padded = format!("{CHALLENGE}=");
     let other_alphabet = CHALLENGE.replace('-', "+");
+    // The last character holds two bits that no digest uses. They must be zero.
+    let not_canonical = CHALLENGE.replace("w-cM", "w-cN");
+    assert_ne!(not_canonical, CHALLENGE);
+    assert_eq!(
+        CodeChallenge::from_request(&not_canonical, Some("S256")),
+        Err(PkceError::Challenge)
+    );
     let short = CHALLENGE.trim_end_matches('M');
     for text in [short, &padded, &other_alphabet] {
         assert_eq!(
@@ -86,7 +93,17 @@ fn an_origin_has_one_spelling_and_uses_https() {
     }
     let port = "https://pds.test:8443";
     assert_eq!(origin(port).as_str(), port);
-    assert_eq!(Path::new("//other.test"), Err(ValueError::Path));
+    for path in [
+        "//other.test",
+        "token",
+        "/a/../token",
+        "/./token",
+        "/token?x=1",
+        "/token#x",
+        "/%2e%2e/token",
+    ] {
+        assert_eq!(Path::new(path), Err(ValueError::Path), "{path}");
+    }
     assert_eq!(
         Scopes::new(["transition:generic"]),
         Err(ValueError::MissingAtproto)
@@ -141,6 +158,8 @@ fn the_server_document_states_the_profile_under_its_issuer() {
             r#""token_endpoint":"https://as.test/oauth/token","#,
             r#""pushed_authorization_request_endpoint":"https://as.test/oauth/par","#,
             r#""revocation_endpoint":"https://as.test/oauth/revoke","#,
+            r#""revocation_endpoint_auth_methods_supported":["none","private_key_jwt"],"#,
+            r#""revocation_endpoint_auth_signing_alg_values_supported":["ES256"],"#,
             r#""scopes_supported":["atproto"],"#,
             r#""response_types_supported":["code"],"#,
             r#""grant_types_supported":["authorization_code","refresh_token"],"#,
@@ -286,6 +305,9 @@ fn a_client_identifier_is_https_without_a_port() {
         "https://app.test",
         "https://app.test?x=/",
         "https://app.test/a/../client.json",
+        "https://app.test/./client.json",
+        "https://app.test/a/%2e%2E/client.json",
+        "https://app.test/a/.%2e/client.json",
     ] {
         assert_eq!(
             ClientId::parse(text, Network::Development),
@@ -322,6 +344,11 @@ fn a_redirect_outside_the_admitted_forms_is_refused() {
             "{uri}"
         );
     }
+    let one_of_two = r#"["https://app.test/callback","http://app.test/callback"]"#;
+    assert_eq!(
+        read(&document("redirect_uris", one_of_two)),
+        Err(ClientError::RedirectUri)
+    );
     let elsewhere = document("redirect_uris", r#"["https://other.test/callback"]"#);
     assert!(read(&elsewhere).is_ok(), "a web client");
     let native = elsewhere.replacen('{', r#"{"application_type":"native","#, 1);
@@ -340,6 +367,7 @@ fn a_native_client_may_use_the_scheme_of_its_reversed_host() {
     assert_eq!(client.check_redirect("test.app:/callback"), Ok(()));
     assert!(read_native("https://app.test/callback").is_ok());
     for uri in [
+        "https://app.test:8443/callback",
         "test.app://callback",
         "test.app:callback",
         "test.app.other:/callback",
@@ -349,6 +377,19 @@ fn a_native_client_may_use_the_scheme_of_its_reversed_host() {
         "http://127.0.0.1/callback",
     ] {
         assert_eq!(read_native(uri), Err(ClientError::RedirectUri), "{uri}");
+    }
+}
+
+#[test]
+fn a_link_for_people_may_have_a_fragment_and_the_link_to_the_application_may_be_http() {
+    for (member, value) in [
+        ("client_uri", r#""http://app.test/""#),
+        ("client_uri", r#""https://APP.test:8443/about#us""#),
+        ("tos_uri", r#""https://app.test/legal#terms""#),
+        ("policy_uri", r#""https://legal.other.test/legal#privacy""#),
+        ("logo_uri", r#""https://my_cdn.app.test/logo.png""#),
+    ] {
+        assert!(read(&document(member, value)).is_ok(), "{member} {value}");
     }
 }
 
@@ -370,6 +411,12 @@ fn each_member_that_the_profile_needs_is_named_when_it_fails() {
         ("token_endpoint_auth_signing_alg", r#""none""#),
         ("application_type", r#""service""#),
         ("client_uri", r#""https://other.test/""#),
+        ("client_uri", r#""ftp://app.test/""#),
+        ("client_uri", r#""https://app.test@other.test/""#),
+        ("tos_uri", r#""http://app.test/terms""#),
+        ("policy_uri", r#""http://app.test/policy""#),
+        ("client_secret", r#""s1""#),
+        ("client_secret_expires_at", "0"),
         ("logo_uri", r#""http://app.test/logo.png""#),
     ] {
         assert_eq!(
@@ -395,6 +442,13 @@ fn a_confidential_client_has_es256_and_one_source_of_keys() {
         assert_eq!(
             client(&format!("{es256}{keys}")),
             Err(ClientError::Member("jwks"))
+        );
+    }
+    for address in ["http://app.test/jwks.json", "https://10.0.0.1/jwks.json"] {
+        assert_eq!(
+            client(&format!(r#""jwks_uri":"{address}","#)),
+            Err(ClientError::Member("jwks_uri")),
+            "{address}"
         );
     }
     assert!(client(set).is_ok(), "the algorithm is optional");
