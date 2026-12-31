@@ -10,11 +10,13 @@ use purrdf_lex::json::{Object, Value};
 
 use crate::error::StatusError;
 
-/// Where the status of one credential is: the address of a list and an index in it.
+/// Where the status of one credential is: the address of a list and an index in it, with the
+/// issuer of the credential.
 ///
 /// The two together identify the credential, so keep them no longer than the check needs.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Reference {
+    issuer: String,
     uri: String,
     index: u64,
 }
@@ -29,13 +31,17 @@ impl fmt::Debug for Reference {
 impl Reference {
     /// Read the claim `status` from the checked claims of a credential.
     ///
+    /// `issuer` is the caller's name for the issuer whose signature on the credential holds.
+    /// It is not a claim that nobody checked. Only a list that was read for this name, in
+    /// [`Trust::credential_issuer`](crate::Trust::credential_issuer), gives a status.
+    ///
     /// The result is `None` if there is no such claim. The caller decides whether a
     /// credential of this type may lack it. If not, `None` is a refusal.
     ///
     /// # Errors
     /// [`StatusError::OtherMechanism`] if the claim names only other mechanisms, and
     /// [`StatusError::Reference`] if it has the wrong form.
-    pub fn of(claims: &Object) -> Result<Option<Self>, StatusError> {
+    pub fn of(claims: &Object, issuer: &str) -> Result<Option<Self>, StatusError> {
         let Some(status) = claims.get("status") else {
             return Ok(None);
         };
@@ -48,11 +54,16 @@ impl Reference {
         let uri = uri.filter(|uri| parse_uri(uri).is_ok_and(|uri| uri.has_scheme()));
         match (uri, index) {
             (Some(uri), Some(index)) => Ok(Some(Self {
+                issuer: issuer.to_owned(),
                 uri: uri.to_owned(),
                 index,
             })),
             _ => Err(StatusError::Reference),
         }
+    }
+
+    pub(crate) fn issuer(&self) -> &str {
+        &self.issuer
     }
 
     /// The address of the list. The issuer of the credential chose it, so treat it as input

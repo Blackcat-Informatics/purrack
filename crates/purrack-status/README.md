@@ -21,10 +21,11 @@ list and an index in it. A verifier fetches the list, checks it and reads the bi
 | Subject | Rule |
 | --- | --- |
 | The list | The crate sends no request. The caller fetches the address and limits the redirects, the time and the size of the answer |
-| The signature | The check in [`Trust`] verifies it, and decides that the key may state the status of this credential |
+| The signature | The check in [`Trust`] verifies it, and decides that the key may state the status of the credentials of one issuer, [`Trust::credential_issuer`] |
+| The issuer of the credential | A name that the caller gives to the issuer whose signature it checked, the same in [`Reference::of`] and [`Trust`] |
 | The time | [`Freshness::now`]. A verifier without a network needs a clock that the presenter cannot set |
-| The greatest age | [`Freshness::max_age`]. It holds even if the issuer gives the list a later end |
-| The newest list seen | [`Freshness::newest`]. The crate keeps nothing, so the caller keeps [`StatusListToken::issued_at`] for each address, where a restored backup does not reset it |
+| The greatest age | [`Freshness::max_age`]. It holds even if the issuer gives the list a later end. [`Freshness::leeway`] is added to it |
+| The newest list seen | [`Freshness::newest`]. The crate keeps nothing, so the caller keeps [`StatusListToken::issued_at`] for each address and issuer of credentials, where a restored backup does not reset it |
 
 ## Rules
 
@@ -34,6 +35,8 @@ list and an index in it. A verifier fetches the list, checks it and reads the bi
 - The signature is checked before the list is decompressed. A list that grows past
   [`Trust::max_list_bytes`] is refused.
 - `sub` must be the address in the credential, byte for byte.
+- A list that was read for the credentials of one issuer gives no status for those of another,
+  even at the same address.
 - The time is checked at each call of [`StatusListToken::status`], so a kept list ends too.
 - A token with the claim `aud` is refused.
 - A time is a whole number of seconds. A fraction is refused, and so is a `ttl` of 0.
@@ -59,10 +62,11 @@ use purrdf_lex::json::Object;
 # ImJpdHMiOjEsImxzdCI6ImVOcmJ1UmdBQWhjQlhRIn19.aXNzdWVy";
 let list = Object::new().with("idx", 3_u64).with("uri", "https://status.example/1");
 let claims = Object::new().with("status", Object::new().with("status_list", list));
-let reference = Reference::of(&claims)?.ok_or(StatusError::Reference)?;
+let reference = Reference::of(&claims, "https://issuer.example")?.ok_or(StatusError::Reference)?;
 
 let trust = Trust {
     algorithms: &["ES256"],
+    credential_issuer: "https://issuer.example",
     issuer: &|token| token.signature() == b"issuer",
     max_list_bytes: 1 << 20,
 };

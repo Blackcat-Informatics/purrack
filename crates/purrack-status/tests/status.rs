@@ -18,6 +18,7 @@ use thin_rust_deflate::{Level, zlib};
 const NOW: u64 = 1_790_000_000;
 const HEADER: &str = r#"{"alg":"ES256","typ":"statuslist+jwt"}"#;
 const URI: &str = "https://status.test/1";
+const ISSUER: &str = "https://issuer.test";
 /// The two bytes `b9 a3` of section 4.2, one bit for each status.
 const LIST: &str = r#"{"bits":1,"lst":"eNrbuRgAAhcBXQ"}"#;
 
@@ -44,6 +45,7 @@ fn signed(header: &str, claims: &str) -> String {
 
 const TRUST: Trust<'static> = Trust {
     algorithms: &["ES256", "none"],
+    credential_issuer: ISSUER,
     issuer: &|token| token.signature() == b"issuer",
     max_list_bytes: 2,
 };
@@ -56,7 +58,7 @@ fn token(more: &str) -> Result<StatusListToken, StatusError> {
 
 fn reference(uri: &str, index: u64) -> Reference {
     let claims = format!(r#"{{"status":{{"status_list":{{"idx":{index},"uri":"{uri}"}}}}}}"#);
-    Reference::of(&object(&claims)).unwrap().unwrap()
+    Reference::of(&object(&claims), ISSUER).unwrap().unwrap()
 }
 
 fn at(seconds: u64) -> UnixTime {
@@ -126,7 +128,7 @@ fn a_damaged_list_is_refused() {
     }
 }
 
-/// A list with one zlib stream that grows is not decompressed for a stranger.
+/// The list here cannot be read, and the refusal is still about the signature.
 #[test]
 fn the_signature_is_checked_before_the_list() {
     let asked = Cell::new(0);
@@ -141,6 +143,37 @@ fn the_signature_is_checked_before_the_list() {
     let claims = format!(r#"{{"sub":"{URI}","iat":1,"status_list":{{"bits":1,"lst":"?"}}}}"#);
     let read = StatusListToken::read(&signed(HEADER, &claims), &trust);
     assert_eq!((read, asked.get()), (Err(StatusError::Signature), 1));
+}
+
+#[test]
+fn a_signed_list_that_grows_too_long_is_refused() {
+    let list = pack(&[0; 3]);
+    let claims = format!(r#"{{"sub":"{URI}","iat":1,"status_list":{{"bits":1,"lst":"{list}"}}}}"#);
+    let read = |max_list_bytes| {
+        let trust = Trust {
+            max_list_bytes,
+            ..TRUST
+        };
+        StatusListToken::read(&signed(HEADER, &claims), &trust).map(|_| ())
+    };
+    assert_eq!(read(3), Ok(()));
+    assert_eq!(read(2), Err(StatusError::TooLong));
+}
+
+/// An issuer that is accepted for its own credentials signs a list for the address of another.
+/// The caller keeps lists by address, so it asks that list about the other's credential.
+#[test]
+fn a_kept_list_gives_no_status_for_the_credential_of_another_issuer() {
+    let token = token(r#""iat":1790000000"#).unwrap();
+    let claims = object(&format!(
+        r#"{{"status":{{"status_list":{{"idx":1,"uri":"{URI}"}}}}}}"#
+    ));
+    let status = |issuer| {
+        let reference = Reference::of(&claims, issuer).unwrap().unwrap();
+        token.status(&reference, &fresh(NOW))
+    };
+    assert_eq!(status(ISSUER), Ok(Status::Valid));
+    assert_eq!(status("https://other.test"), Err(StatusError::Issuer));
 }
 
 #[test]
@@ -242,6 +275,15 @@ fn a_list_from_the_future_or_older_than_the_caller_accepts_is_refused() {
     assert_eq!(status(NOW - 1), Err(StatusError::NotYetValid));
     assert_eq!(status(NOW + 1000), Ok(Status::Valid));
     assert_eq!(status(NOW + 1001), Err(StatusError::Stale));
+    let leeway = |now| {
+        let freshness = Freshness {
+            leeway: 5,
+            ..fresh(now)
+        };
+        token.status(&reference(URI, 1), &freshness)
+    };
+    assert_eq!(leeway(NOW + 1005), Ok(Status::Valid));
+    assert_eq!(leeway(NOW + 1006), Err(StatusError::Stale));
 }
 
 /// The old list still holds and is in its time. Only what the caller has seen shows that it
@@ -282,9 +324,12 @@ fn a_list_speaks_only_for_its_own_address() {
 
 #[test]
 fn a_credential_without_a_status_is_told_from_one_with_a_wrong_status() {
-    assert_eq!(Reference::of(&object("{}")), Ok(None));
+    assert_eq!(Reference::of(&object("{}"), ISSUER), Ok(None));
     let other = object(r#"{"status":{"identifier_list":{}}}"#);
-    assert_eq!(Reference::of(&other), Err(StatusError::OtherMechanism));
+    assert_eq!(
+        Reference::of(&other, ISSUER),
+        Err(StatusError::OtherMechanism)
+    );
     for status in [
         "null",
         "{}",
@@ -298,7 +343,7 @@ fn a_credential_without_a_status_is_told_from_one_with_a_wrong_status() {
     ] {
         let claims = object(&format!(r#"{{"status":{status}}}"#));
         assert_eq!(
-            Reference::of(&claims),
+            Reference::of(&claims, ISSUER),
             Err(StatusError::Reference),
             "{status}"
         );
@@ -306,11 +351,14 @@ fn a_credential_without_a_status_is_told_from_one_with_a_wrong_status() {
 }
 
 #[test]
-fn a_kept_list_is_due_by_its_ttl_then_by_its_end() {
+fn a_kept_list_is_due_after_its_ttl_or_at_its_end() {
     let due = |more: &str, now| token(more).unwrap().is_due(at(NOW + 50), at(now));
-    let ttl = r#""iat":1790000000,"exp":1790000010,"ttl":20"#;
+    let ttl = r#""iat":1790000000,"exp":1790000072,"ttl":20"#;
     assert!(!due(ttl, NOW + 70));
     assert!(due(ttl, NOW + 71));
+    let ends_first = r#""iat":1790000000,"exp":1790000060,"ttl":20"#;
+    assert!(!due(ends_first, NOW + 59));
+    assert!(due(ends_first, NOW + 60));
     let end = r#""iat":1790000000,"exp":1790000100"#;
     assert!(!due(end, NOW + 99));
     assert!(due(end, NOW + 100));

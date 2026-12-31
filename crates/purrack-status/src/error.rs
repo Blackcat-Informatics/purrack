@@ -39,6 +39,8 @@ pub enum StatusError {
     List,
     /// The list is longer than the caller accepts.
     TooLong,
+    /// The list was read for the credentials of another issuer.
+    Issuer,
     /// The token is the list of another address than the one that the credential names.
     Subject,
     /// The time of the token is over.
@@ -49,7 +51,8 @@ pub enum StatusError {
     Stale,
     /// The caller has seen a newer list for this address.
     Superseded,
-    /// The list has no status for the index of the credential.
+    /// The list has no status for the index of the credential. Draft 20 of the RFC says that
+    /// a verifier must reject the credential in this case.
     NoSuchIndex,
 }
 
@@ -68,6 +71,7 @@ impl fmt::Display for StatusError {
             Self::Bits => "a status does not have 1, 2, 4 or 8 bits",
             Self::List => "the status list is damaged",
             Self::TooLong => "the status list is too long",
+            Self::Issuer => "the status list is for the credentials of another issuer",
             Self::Subject => "the status list has another address",
             Self::Expired => "the time of the status list is over",
             Self::NotYetValid => "the time of the status list has not come",

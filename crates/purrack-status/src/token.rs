@@ -19,8 +19,12 @@ pub struct Trust<'a> {
     /// The algorithms of a signature that are secure for this use, such as `ES256`. The
     /// algorithm `none` is refused even if it is here.
     pub algorithms: &'a [&'a str],
-    /// The check of the signature. It also decides that the key may state the status of this
-    /// credential. The right signature of an unrelated issuer proves nothing.
+    /// The caller's name for the issuer of the credentials that the list is read for, the same
+    /// as in [`Reference::of`]. The list gives no status for a credential of another issuer.
+    pub credential_issuer: &'a str,
+    /// The check of the signature. It also decides that the key may state the status of the
+    /// credentials of `credential_issuer`. The right signature of an unrelated issuer proves
+    /// nothing.
     pub issuer: IssuerCheck<'a>,
     /// The greatest length of the decompressed list, in bytes. A list of one bit for each of
     /// a million credentials has 125,000.
@@ -31,6 +35,7 @@ impl fmt::Debug for Trust<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Trust")
             .field("algorithms", &self.algorithms)
+            .field("credential_issuer", &self.credential_issuer)
             .field("max_list_bytes", &self.max_list_bytes)
             .finish_non_exhaustive()
     }
@@ -43,22 +48,23 @@ pub struct Freshness {
     pub now: UnixTime,
     /// How many seconds the clocks of two parties can differ.
     pub leeway: u64,
-    /// The greatest age of the list since its issuer signed it, in seconds. It applies even
-    /// if the token says that it is valid for longer.
+    /// The greatest age of the list since its issuer signed it, in seconds. `leeway` is added
+    /// to it. It applies even if the token says that it is valid for longer.
     pub max_age: u64,
     /// The greatest [`issued_at`](StatusListToken::issued_at) that the caller has accepted
-    /// for this address. An older list is refused, since it can lack a later revocation. Keep
+    /// for this address and this issuer of credentials. An older list is refused, since it can lack a later revocation. Keep
     /// this value where a restored backup does not reset it. `None` means that the caller has
-    /// seen no list for this address.
+    /// seen no such list.
     pub newest: Option<u64>,
 }
 
-/// A list whose signature holds.
+/// A list whose signature holds, for the credentials of one issuer.
 ///
 /// It stays the same while time passes, so [`status`](Self::status) checks the time again
 /// at each use.
 #[derive(Clone, PartialEq, Eq)]
 pub struct StatusListToken {
+    credential_issuer: String,
     subject: String,
     issued: u64,
     starts: Option<u64>,
@@ -124,6 +130,7 @@ impl StatusListToken {
         let packed = list.get("lst").and_then(Value::as_str);
         let packed = packed.ok_or(StatusError::Claim { name })?;
         Ok(Self {
+            credential_issuer: trust.credential_issuer.to_owned(),
             subject,
             issued,
             starts,
@@ -145,6 +152,9 @@ impl StatusListToken {
         reference: &Reference,
         freshness: &Freshness,
     ) -> Result<Status, StatusError> {
+        if self.credential_issuer != reference.issuer() {
+            return Err(StatusError::Issuer);
+        }
         if self.subject != reference.uri() {
             return Err(StatusError::Subject);
         }
@@ -170,7 +180,7 @@ impl StatusListToken {
 
     /// When the issuer signed the list, in seconds since the Unix epoch.
     ///
-    /// Keep the greatest value for each address after [`status`](Self::status) accepts the
+    /// Keep the greatest value for each address and issuer of credentials after [`status`](Self::status) accepts the
     /// list, and pass it as [`Freshness::newest`].
     #[must_use]
     pub const fn issued_at(&self) -> u64 {
@@ -179,15 +189,17 @@ impl StatusListToken {
 
     /// Whether to ask for a newer list, for a caller that got this one at `fetched`.
     ///
-    /// The claim `ttl` decides, then `exp`. With neither, the answer is always yes. A list
+    /// It is due after the claim `ttl` or at `exp`, whichever comes first. With neither, the
+    /// answer is always yes. A list
     /// that is due can still be fresh enough for [`status`](Self::status). The issuer
     /// chooses `ttl` and can make it very short, so also limit how often you ask.
     #[must_use]
     pub const fn is_due(&self, fetched: UnixTime, now: UnixTime) -> bool {
+        let now = now.seconds();
         match (self.ttl, self.expires) {
-            (Some(ttl), _) => now.seconds() > fetched.seconds().saturating_add(ttl),
-            (None, Some(end)) => now.seconds() >= end,
-            (None, None) => true,
+            (_, Some(end)) if now >= end => true,
+            (Some(ttl), _) => now > fetched.seconds().saturating_add(ttl),
+            (None, end) => end.is_none(),
         }
     }
 }

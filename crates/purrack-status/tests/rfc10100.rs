@@ -138,12 +138,15 @@ fn the_credential_of_the_example_is_revoked_by_the_list_of_the_example() {
     };
     let credential = SdJwt::parse(CREDENTIAL).unwrap();
     let seen = credential.verify(&policy, "https://shop.test", KeyBinding::NotRequired);
-    let reference = Reference::of(seen.unwrap().claims()).unwrap().unwrap();
+    let reference = Reference::of(seen.unwrap().claims(), "https://example.com/issuer")
+        .unwrap()
+        .unwrap();
     assert_eq!(reference.uri(), "https://example.com/statuslists/1");
     assert_eq!(reference.index(), 0);
 
     let trust = Trust {
         algorithms: &["ES256"],
+        credential_issuer: "https://example.com/issuer",
         issuer: &|token| {
             token
                 .protected_header()
