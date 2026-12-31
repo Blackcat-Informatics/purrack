@@ -125,8 +125,9 @@ leaves these rules to the caller:
 
 - The certificate has a path to a trusted list, its signature holds, and nobody revoked it. The
   signature on the credential is a qualified one where the kind needs that.
-- The statements in the certificate about the role of its subject are not read. They are the type
-  of a provider of PID and the law of a public body.
+- The statements in the certificate about the role of its subject are not checked. They are the
+  type of a provider of PID and the law of a public body. `IssuerCertificate::certificate` gives
+  the certificate that holds them.
 - A registration number is mandatory for a legal person that has one. The crate cannot tell such
   an issuer from another, so [`IssuerCertificate::registration`] gives the number and no check
   asks for it.
