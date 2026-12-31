@@ -68,8 +68,8 @@ impl core::error::Error for ResolveError {}
 pub enum PublishError {
     /// The directory refused the operation with this status. Nothing changed.
     Refused(u16),
-    /// The request was sent, and the directory may have taken the operation. Read the
-    /// [history](crate::Resolver::history) before another try.
+    /// The request was given to the host, which may have sent it, and the directory may have
+    /// taken the operation. Read the [history](crate::Resolver::history) before another try.
     Unknown(ResolveError),
     /// The request was never sent, because the time of the call had run out or the host told
     /// no time. The directory has not changed.

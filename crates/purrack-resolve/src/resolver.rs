@@ -49,7 +49,7 @@ pub struct Resolver<F, T, C> {
     lookup: Duration,
 }
 
-/// The instant after which a lookup gives no answer, in microseconds since the Unix epoch.
+/// The instant after which a call sends no request, in microseconds since the Unix epoch.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Budget {
     until: u64,
@@ -178,7 +178,8 @@ impl<F: Fetch, T: TxtLookup, C: Clock> Resolver<F, T, C> {
     /// thus undoes nothing.
     ///
     /// # Errors
-    /// [`PublishError`] if the directory refuses, or if its answer is not known.
+    /// [`PublishError::Refused`] if the directory refuses, [`PublishError::Unknown`] if its
+    /// answer is not known, and [`PublishError::NotSent`] if no request could start in time.
     pub fn publish(&self, next: &History) -> Result<(), PublishError> {
         let budget = self.budget().map_err(PublishError::NotSent)?;
         self.publish_within(next, budget)

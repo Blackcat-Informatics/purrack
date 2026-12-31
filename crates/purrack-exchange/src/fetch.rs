@@ -100,9 +100,8 @@ impl core::error::Error for FetchError {}
 pub trait Fetch {
     /// Make the request and read the whole answer, within both bounds.
     ///
-    /// The engine calls this only while the time of its call is not spent, so a
-    /// [`FetchError::Timeout`] always comes from a request that was sent.
-    ///
+    /// The engine calls this only while the time of its call is not spent. A request that the
+    /// engine does not make is not an error of this method.
     /// # Errors
     /// [`FetchError`] for an answer that is not complete, or one that is over its limit.
     fn fetch(&self, request: Fetching<'_>) -> Result<Fetched, FetchError>;

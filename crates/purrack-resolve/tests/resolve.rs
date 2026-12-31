@@ -311,7 +311,7 @@ fn a_body_over_its_limit_is_refused_as_too_large() {
 /// still says that the DID or the handle has no record.
 #[test]
 fn an_error_page_of_any_length_keeps_its_status() {
-    let long = "x".repeat(MAX_SMALL + 1);
+    let long = "x".repeat(purrack_identity::MAX_DOCUMENT_BYTES + 1);
     for code in [404, 410] {
         let answer = with(NO_DNS, &[status(DOG_URL, code, &long)], |resolver| {
             resolver.identity(&did(DOG))
