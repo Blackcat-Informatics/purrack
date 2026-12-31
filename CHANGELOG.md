@@ -7,9 +7,10 @@
 
 - Add `purrack-sdjwt`: SD-JWT credentials by RFC 9901 in the compact form. An
   issuer hides claims at any depth, a holder presents the ones it chooses with a
-  proof of its key, and a verifier checks both. The host signs and checks the
-  signatures. A holder and a verifier check a credential against the metadata of
-  its type, by draft 28 of SD-JWT VC.
+  proof of its key, and a verifier checks both. It signs and checks with ES256.
+  The host supplies any other algorithm and decides which key belongs to an
+  issuer. A holder and a verifier check a credential against the metadata of its
+  type, by draft 28 of SD-JWT VC.
 - Add `purrack-status`: the status of a credential from a Token Status List by RFC
   10100, in the form of a JSON Web Token. It checks the signature before it
   decompresses the list, and the address, the times, the greatest age and the

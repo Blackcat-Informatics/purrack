@@ -116,6 +116,7 @@ dependencies = [
  "purrack-exchange",
  "purrdf-lex",
  "thin-rust-base64",
+ "thin-rust-ecdsa",
  "thin-rust-ed25519",
  "thin-rust-sha2",
 ]

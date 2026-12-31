@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
-//! The examples of RFC 9901, sections 5 and 6.3. The credentials and disclosures are
+//! The examples of RFC 9901, sections 5 and 6.3 and appendix A.5. The credentials and disclosures are
 //! unmodified portions of that RFC, Copyright (c) 2025 IETF Trust and the persons identified
 //! as the document authors. All rights reserved. Their line breaks are not part of them.
 
@@ -11,7 +11,7 @@ mod common;
 
 use common::{ACCEPT, credential, policy, value};
 use purrack_exchange::UnixTime;
-use purrack_sdjwt::{Jws, KeyBinding, Policy, SdJwt, SdJwtError};
+use purrack_sdjwt::{Es256PublicKey, Jws, KeyBinding, Policy, SdJwt, SdJwtError, es256_holder};
 use purrdf_lex::json::Value;
 
 /// The credential of section 5.1.
@@ -98,6 +98,14 @@ const ADDRESS: [&str; 5] = [
      V045cjlkQ0JKOEhUQ3NTMmpLQVN4VGpFeVc1bTV4NjVfWl8ycm8yamZYTSJdfV0",
 ];
 
+/// The public key of the issuer, from appendix A.5.
+const ISSUER_KEY: &str = r#"{
+    "kty": "EC",
+    "crv": "P-256",
+    "x": "b28d4MwZMjw8-00CG4xfnn9SLMVMM19SlqZpVb_uNtQ",
+    "y": "Xv5zWwuoaTgdS6hV43yI6gBwTnjukmFQQnJ_kCxzqk8"
+}"#;
+
 const CLAIMS: &str = r#"{
     "iss": "https://issuer.example.com",
     "iat": 1683000000,
@@ -132,17 +140,20 @@ fn example() -> Policy<'static> {
 
 #[test]
 fn the_presentation_of_the_rfc_verifies_to_its_claims() {
-    let holder = |proof: &Jws<'_>, key: &Value| {
-        proof.signature().len() == 64 && key.pointer("/jwk/crv").is_some()
+    let key = Es256PublicKey::from_jwk(&value(ISSUER_KEY)).unwrap();
+    let issuer = |credential: &Jws<'_>| key.has_signed(credential);
+    let policy = Policy {
+        issuer: &issuer,
+        ..example()
     };
     let binding = KeyBinding::Required {
         nonce: "1234567890",
         max_age: 60,
-        holder: &holder,
+        holder: &es256_holder,
     };
     let presented = SdJwt::parse(PRESENTED).unwrap();
     let seen = presented
-        .verify(&example(), "https://verifier.example.org", binding)
+        .verify(&policy, "https://verifier.example.org", binding)
         .unwrap();
     assert!(seen.is_bound());
     assert_eq!(Value::Object(seen.claims().clone()), value(CLAIMS));
