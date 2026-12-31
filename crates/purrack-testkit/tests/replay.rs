@@ -251,6 +251,78 @@ fn every_part_of_a_header_and_a_body_counts() {
     assert!(!answered(&[accept, agent], &secret("s3cret"), b"two"));
 }
 
+/// The key of appendix A.3 of RFC 7515, and a proof of `GET` for it, signed in the form of
+/// RFC 9449 section 4.2. Its signature is changed when `altered` is set.
+#[expect(clippy::expect_used, reason = "a broken fixture must stop the test")]
+fn proof(y: [u8; 32], altered: bool) -> String {
+    const X: &str = "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU";
+    const D: [u8; 32] = [
+        142, 155, 16, 158, 113, 144, 152, 191, 152, 4, 135, 223, 31, 93, 119, 233, 203, 41, 96,
+        110, 190, 210, 38, 59, 95, 87, 194, 19, 223, 132, 244, 178,
+    ];
+    let encode = |bytes: &[u8]| {
+        let mut out = vec![0; thin_rust_base64::encoded_url_len(bytes.len()).expect("a length")];
+        thin_rust_base64::encode_url_to_slice(bytes, &mut out).expect("a text");
+        String::from_utf8(out).expect("text")
+    };
+    let y = encode(&y);
+    let header = format!(
+        r#"{{"typ":"dpop+jwt","alg":"ES256","jwk":{{"kty":"EC","crv":"P-256","x":"{X}","y":"{y}"}}}}"#
+    );
+    let payload = r#"{"htm":"GET","htu":"https://cat.test/card","iat":1}"#;
+    let signed = format!(
+        "{}.{}",
+        encode(header.as_bytes()),
+        encode(payload.as_bytes())
+    );
+    let key = thin_rust_ecdsa::p256::SigningKey::from_bytes(&D).expect("a key");
+    let mut signature = key.sign(signed.as_bytes()).to_bytes();
+    if altered {
+        signature[40] ^= 1;
+    }
+    format!("{signed}.{}", encode(&signature))
+}
+
+/// The `y` of the point of appendix A.3 of RFC 7515.
+#[expect(clippy::expect_used, reason = "a broken fixture must stop the test")]
+fn y_bytes() -> [u8; 32] {
+    let mut out = [0; 32];
+    let text = "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0";
+    thin_rust_base64::decode_url_to_slice(text.as_bytes(), &mut out).expect("a point");
+    out
+}
+
+#[test]
+fn a_proof_is_refused_unless_its_signature_holds_for_its_key() {
+    let mut wrong = y_bytes();
+    wrong[5] ^= 0x10;
+    for (name, proof, refused) in [
+        ("the signature holds", proof(y_bytes(), false), None),
+        (
+            "the signature is altered",
+            proof(y_bytes(), true),
+            Some("a signature that does not hold"),
+        ),
+        (
+            "the key is not on the curve",
+            proof(wrong, false),
+            Some("a key that is not on P-256"),
+        ),
+    ] {
+        let replay = Replay::from_json(FILE).expect("a file");
+        let headers = [("DPoP", proof.as_str())];
+        let result = (&replay).exchange(get(CARD, &headers));
+        let message = match result {
+            Err(HttpFailure::Fault(message)) => message,
+            _ => String::new(),
+        };
+        match refused {
+            Some(problem) => assert!(message.contains(problem), "{name}: {message}"),
+            None => assert!(!message.contains("proof"), "{name}: {message}"),
+        }
+    }
+}
+
 #[test]
 fn a_stop_signal_uses_up_no_exchange() {
     let replay = Replay::from_json(FILE).expect("a file");

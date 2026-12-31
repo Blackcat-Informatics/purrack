@@ -15,6 +15,8 @@ readme = "README.md"
 [dependencies]
 purrdf-lex.workspace = true
 purrdf-sparql-eval.workspace = true
+thin-rust-base64.workspace = true
+thin-rust-ecdsa.workspace = true
 
 [dev-dependencies]
 purrdf-core.workspace = true

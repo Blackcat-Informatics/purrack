@@ -159,6 +159,8 @@ dependencies = [
  "purrdf-lex",
  "purrdf-sparql-eval",
  "purrdf-xsd",
+ "thin-rust-base64",
+ "thin-rust-ecdsa",
 ]
 
 [[package]]
