@@ -25,22 +25,40 @@ place in the tree. If nothing changed, the archive gets no export.
 - A resource that cannot be read is recorded as `Unreadable`, with the status if an answer came.
   An answer without a media type counts as one, since an archive keeps no bytes without it. So
   does an answer of another resource after a redirect, and a partial one.
-- A resource is recorded as `Absent` if the container or the resource that led to it was read now
-  and no longer does, or is gone too. If that one could not be read, the archive keeps what it had.
-- A listing can leave something out: the server gives it in pages, it names a member that does not
-  lie in its container, it speaks of a container that is not this one, or the archive cannot hold
-  its graph. Nothing counts as gone because such a listing does not have it.
-- In the same way, nothing counts as gone because a resource does not link to it, if the field
-  `Link` of that resource is malformed or names a target outside the root. A target that the
-  server answers with 404 is gone in each case.
-- A resource is kept if something that names it may still hold it, which is its container, the
-  resource that it describes, or a container that lists it, and gone otherwise. So two
-  resources that name each other, with nothing else that names them, are gone with their folder.
-- If a resource is kept for one of these reasons, and the resource that it belonged to is gone, the
-  archive says so by a new observation without that place. If the archive states no parent for a
-  resource that is kept, the new observation states the container that listed it.
-- `complete` is false if a resource could not be read, if a listing can leave something out, or if
-  a field `Link` is malformed.
+- `complete` is false if a resource could not be read, if a listing or a field `Link` can leave
+  something out, or if the archive keeps a resource that this export did not read.
+
+### What an export records for a resource that it did not read
+
+An export reads what the listings and the links lead to. For each other resource that the archive
+holds as live, it decides between two answers: the resource is gone and gets the kind `Absent`, or
+it is kept as it was. Two things can name a resource:
+
+- **Its container.** This is the nearest container above it by its URL that the export read or
+  that the archive holds as live. A container of a pod holds nothing that does not lie below it, so
+  the parent and the listings that an archive states do not matter here.
+- **Its subject.** This is the resource that the archive says it is auxiliary to.
+
+A resource is kept if one of the two may still name it:
+
+- The container or the subject could not be read, or is itself kept.
+- The listing of the container can leave something out. The server gives it in pages, it names a
+  member that does not lie in its container, it speaks of a container that is not this one, or the
+  archive cannot hold its graph.
+- The links of the subject can leave something out. Its field `Link` is malformed or names a target
+  outside the root, the export does not read the links of that resource, or it does not read the
+  relation that the archive states.
+
+In each other case the resource is gone. It is also gone if a link names it and the server answers
+404. Resources that name each other, with nothing else that may name them, are gone together.
+
+A resource that is kept gets a new observation if its place changed. The new one states the subject
+only if the subject may still name the resource. It states the container if the container may still
+hold the resource and an earlier observation had it as a member, or if nothing else leads to it.
+A resource that was read through a link keeps its earlier container or subject by the same rule.
+
+The archive holds one subject for each resource. If several named it, and the one in the archive no
+longer does, the export does not know that another one did.
 
 The caller gives the name of the export and the IRI of the agent. The same answers at the same
 times give the same bytes. A failed export leaves the archive as it was.
@@ -61,15 +79,9 @@ The checks are those of `purrdf-gts`. The crate checks no signature of an archiv
 `restore` writes the latest state below a container of a pod and gives one outcome for each
 resource. A write creates, with `If-None-Match: *`, so what the server has already stays as it is.
 
-- Containers are written first, then the resources, then the descriptions, and access control
-  documents last, the one of the root after all others. A description or an access control
-  document waits until the resource that it describes has been written in this restore or has
-  been refused. Descriptions that describe each other never see their subject. Under
-  `Existing::Leave` each is reported as not created. Under `Existing::Complete` those that a
-  container lists are written.
-  Until its document is written, a resource has the rules that it inherits on the server,
-  and it keeps them if the document is not written. Restore a private pod below a container whose
-  own rules are private.
+- Until its access control document is written, a resource has the rules that it inherits on the
+  server, and it keeps them if the document is not written. Restore a private pod below a container
+  whose own rules are private.
 - With `Existing::Leave`, a resource gets an access control document or a description only if this
   restore created that resource. So no access control document that the archive states changes a
   rule for what the server has already. With
@@ -82,9 +94,9 @@ resource. A write creates, with `If-None-Match: *`, so what the server has alrea
   crate does not know which other names a server gives these documents, and on such a server an
   archive can state one as an ordinary resource. Restore an archive from a stranger there only
   into a container that holds nothing else.
-- The server says where an access control document or a description stands. A description that a
-  container lists keeps its own name instead. If the archive has the
-  resource under another name, the names that the document gives by its own URL follow it.
+- The server says where an access control document stands, and where a description stands that no
+  container of the archive has as a member. Any other description keeps its own name. If the archive
+  has the resource under another name, the names that the document gives by its own URL follow it.
 - At another root, each IRI below the old root is changed to the new one in graphs, and not in
   bytes. The IRIs of datatypes are changed too.
 - A graph is written as Turtle, whatever its format was. The statements about a container are not
@@ -92,7 +104,28 @@ resource. A write creates, with `If-None-Match: *`, so what the server has alrea
 - The server decides `ETag` and `Last-Modified`, so a later export of the restored pod differs in
   them.
 
-The tests run both directions against a pod in memory, and against recorded exchanges with
-Community Solid Server 7.3.1, once with Web Access Control and once with Access Control Policy.
+### The order of the writes
+
+Each write needs what comes before it:
+
+1. **Containers.** What lies in them needs them.
+2. **Resources that describe nothing.**
+3. **Descriptions**, each after the resource that it describes, since the server names the place of
+   a description there, and since `Existing::Leave` asks if this restore created that resource. A
+   description of an access control document goes after the resource that the document governs, and
+   counts as created with it.
+4. **Access control documents.** A document can take the access of the restore away, so none is
+   written while another resource waits. The deepest go first, and the one of a container after
+   those of its members, since a container can give its rules to all below it. The document of the
+   root is the last write.
+
+Descriptions that describe each other have no first one. With `Existing::Leave` they are reported
+as not created, and with `Existing::Complete` those that a container has as members are written.
+
+## Tests
+
+The tests run both directions against a pod in memory, also with generated pods, and against
+recorded exchanges with Community Solid Server 7.3.1, once with Web Access Control and once with
+Access Control Policy.
 That server refuses to create a description, with 405, and to create a container that exists, with
 409. `restore` reports both as `Refused`.

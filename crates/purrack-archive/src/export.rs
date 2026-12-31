@@ -40,7 +40,7 @@ pub struct Exported {
     /// Whether the archive got a new export. It gets none if no resource changed.
     pub appended: bool,
     /// Whether each listed resource was read, and each statement about what a container holds
-    /// and about what belongs to a resource.
+    /// and about what belongs to a resource, and each resource that the archive has as live.
     pub complete: bool,
     /// The number of resources with a new observation, those that are gone included.
     pub changed: usize,
@@ -60,9 +60,9 @@ pub struct Exported {
 /// times give the same bytes.
 ///
 /// A resource that cannot be read is recorded as [`Kind::Unreadable`], and the export goes on.
-/// A resource is recorded as [`Kind::Absent`] only if what named it before was read now and no
-/// longer leads to it, or is gone too. A listing that can be incomplete proves nothing about what
-/// it leaves out.
+/// A resource that the archive has and that this export did not read is recorded as
+/// [`Kind::Absent`], unless its container or the resource that it belongs to may still name it.
+/// The README of the crate states when that is so.
 ///
 /// # Errors
 /// [`ArchiveError`]. The archive is then as it was.
@@ -113,14 +113,15 @@ pub fn export<F: Fetch, C: Clock>(
     walk.auxiliaries()?;
     let exported_at = now(clock)?;
     if let Some(earlier) = &earlier {
-        let gone = walk.gone(earlier);
-        for kept in walk.detached(earlier, &gone) {
-            walk.found.insert(kept.resource.clone(), kept);
-        }
-        for resource in gone {
-            let tombstone = Observation::new(resource.clone(), Kind::Absent, exported_at);
-            walk.found.insert(resource, tombstone);
-        }
+        let kept = walk.kept(earlier);
+        walk.complete &= kept.is_empty();
+        let placed = walk.placed(earlier, &kept);
+        let open = earlier.observations().filter(|o| walk.is_open(o));
+        let gone = open.filter(|o| !kept.contains_key(o.resource.as_str()));
+        let gone = gone.map(|o| Observation::new(o.resource.clone(), Kind::Absent, exported_at));
+        let new: Vec<Observation> = placed.into_iter().chain(gone).collect();
+        let new = new.into_iter().map(|o| (o.resource.clone(), o));
+        walk.found.extend(new);
     }
     let unreadable = walk.found.values().filter(|o| o.kind == Kind::Unreadable);
     let unreadable: Vec<String> = unreadable.map(|o| o.resource.clone()).collect();
@@ -177,7 +178,8 @@ struct Walk<'a, F, C, T> {
     root: String,
     asked: usize,
     found: BTreeMap<String, Observation>,
-    /// The auxiliary resources that each resource names, by the URL of the latter.
+    /// The auxiliary resources that each resource names, by the URL of the latter. A resource
+    /// that is not a key here is one whose links are not known.
     named: BTreeMap<String, Vec<(&'static str, String)>>,
     /// The resources whose field `Link` can name more than was read.
     doubtful: BTreeSet<String>,
@@ -256,7 +258,7 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
     /// Read the auxiliary resources below the root. The first resource that names one, in the
     /// order of the URLs, is the one that it belongs to.
     fn auxiliaries(&mut self) -> Result<(), ArchiveError> {
-        for (subject, targets) in core::mem::take(&mut self.named) {
+        for (subject, targets) in self.named.clone() {
             for (relation, target) in targets {
                 let auxiliary = Some(Auxiliary {
                     subject: subject.clone(),
@@ -369,106 +371,139 @@ impl<F: Fetch, C: Clock, T: Clock> Walk<'_, F, C, T> {
         self.named.insert(resource.url().to_owned(), targets);
     }
 
-    /// The resources that the archive holds as live and that are gone.
-    fn gone(&self, earlier: &Archive) -> BTreeSet<String> {
-        let open: Vec<&Observation> = earlier
+    /// Whether the archive has the resource as live and this export did not read it.
+    fn is_open(&self, observation: &Observation) -> bool {
+        observation.is_live() && !self.found.contains_key(&observation.resource)
+    }
+
+    /// The open resources that may still be there, each with whether its new observation must
+    /// state its container. Each other open resource is gone.
+    ///
+    /// Each resource is added after what may name it, so resources that name each other are not
+    /// kept for that alone, and what the new observations state leads from the root to each.
+    fn kept<'e>(&self, earlier: &'e Archive) -> BTreeMap<&'e str, bool> {
+        let members = members(earlier);
+        let mut open: Vec<_> = earlier
             .observations()
-            .filter(|o| o.is_live() && !self.found.contains_key(&o.resource))
+            .filter(|o| self.is_open(o) && !self.missing.contains(&o.resource))
+            .map(|o| (o, self.container_of(earlier, &o.resource)))
             .collect();
-        // A resource that is not read now is kept only if something that names it may still hold
-        // it: a resource that could not be read, a listing or a link that may be incomplete, or
-        // a resource that is kept in turn. Resources that name each other without such a source
-        // are not kept, so a cycle of them does not stop an export.
-        // A container that the archive says lists a resource also names it, though the profile
-        // does not oblige an export to state a parent.
-        let listers = listers(earlier);
-        let mut kept = BTreeSet::new();
+        let mut kept = BTreeMap::new();
         loop {
-            let before = kept.len();
-            for observation in &open {
-                let resource = &observation.resource;
-                if kept.contains(resource) || self.missing.contains(resource) {
-                    continue;
+            let before = open.len();
+            open.retain(|(observation, container)| {
+                let resource = observation.resource.as_str();
+                let in_container = members.contains(resource) && self.may_hold(container, &kept);
+                if in_container || self.may_link(observation, &kept) {
+                    kept.insert(resource, in_container);
+                    return false;
                 }
-                let mut names = named_by(observation);
-                let listed = listers.get(resource.as_str());
-                names.extend(listed.into_iter().flatten().map(|by| (*by, false)));
-                if names.iter().any(|(by, is_auxiliary)| {
-                    self.uncertain(by, *is_auxiliary) || kept.contains(*by)
-                }) {
-                    kept.insert(resource.clone());
-                }
+                true
+            });
+            if open.len() < before {
+                continue;
             }
-            if kept.len() == before {
-                break;
-            }
-        }
-        open.iter()
-            .map(|observation| observation.resource.clone())
-            .filter(|resource| !kept.contains(resource))
-            .collect()
-    }
-
-    /// Whether what `by` says about the resource it names is in doubt: `by` was not read, or its
-    /// listing or its links may hold more than was read.
-    fn uncertain(&self, by: &str, is_auxiliary: bool) -> bool {
-        match self.found.get(by) {
-            Some(found) if found.kind == Kind::Unreadable => true,
-            Some(_) if is_auxiliary => self.doubtful.contains(by),
-            Some(_) => self.partial.contains(by),
-            None => false,
-        }
-    }
-
-    /// The resources that are kept, and whose place the archive must state anew. One that belonged
-    /// to a resource that is gone, or lay in one, gets an observation without that place. One
-    /// without a parent gets the container that listed it, since the new observation of that
-    /// container can be without its members.
-    fn detached(&self, earlier: &Archive, gone: &BTreeSet<String>) -> Vec<Observation> {
-        let kept = earlier.observations().filter(|observation| {
-            let resource = &observation.resource;
-            observation.is_live() && !self.found.contains_key(resource) && !gone.contains(resource)
-        });
-        let listers = listers(earlier);
-        let detached = kept.filter_map(|observation| {
-            let listed = listers.get(observation.resource.as_str());
-            let stated = observation.parent.as_deref().into_iter();
-            let parent = stated
-                .chain(listed.into_iter().flatten().copied())
-                .find(|by| !gone.contains(*by));
-            let auxiliary = observation.auxiliary.clone();
-            let kept = Observation {
-                auxiliary: auxiliary.filter(|auxiliary| !gone.contains(&auxiliary.subject)),
-                parent: parent.map(str::to_owned),
-                ..observation.clone()
+            // No earlier observation had the next one as a member, and nothing else leads to it.
+            let next = open.iter().position(|(_, by)| self.may_hold(by, &kept));
+            let Some(next) = next else {
+                return kept;
             };
-            (!kept.says_the_same(observation)).then_some(kept)
-        });
-        detached.collect()
-    }
-}
-
-/// The containers that `earlier` says list each resource, by the URL of the resource.
-fn listers(earlier: &Archive) -> BTreeMap<&str, Vec<&str>> {
-    let mut listers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for container in earlier.observations() {
-        for member in &container.contains {
-            let by = listers.entry(member).or_default();
-            by.push(&container.resource);
+            let (observation, _) = open.remove(next);
+            kept.insert(&observation.resource, true);
         }
     }
-    listers
+
+    /// The container that a resource lies in: the nearest one above it that this export read or
+    /// that the archive has as live, or else the root.
+    fn container_of(&self, earlier: &Archive, resource: &str) -> String {
+        let inside = resource.strip_suffix('/').unwrap_or(resource);
+        let above = inside
+            .rmatch_indices('/')
+            .filter_map(|(at, _)| inside.get(..=at));
+        let mut known = above.filter(|url| {
+            let is_live = earlier.observation(url).is_some_and(Observation::is_live);
+            url.starts_with(&self.root) && (is_live || self.found.contains_key(*url))
+        });
+        known.next().unwrap_or(&self.root).to_owned()
+    }
+
+    /// Whether `container` may hold more than this export read.
+    fn may_hold(&self, container: &str, kept: &BTreeMap<&str, bool>) -> bool {
+        self.found.get(container).map_or_else(
+            || kept.contains_key(container),
+            |found| found.kind == Kind::Unreadable || self.partial.contains(container),
+        )
+    }
+
+    /// Whether the resource that `observation` belongs to may still name it.
+    fn may_link(&self, observation: &Observation, kept: &BTreeMap<&str, bool>) -> bool {
+        let Some(auxiliary) = &observation.auxiliary else {
+            return false;
+        };
+        let subject = auxiliary.subject.as_str();
+        let is_read = |relation: &str| relation.eq_ignore_ascii_case(&auxiliary.relation);
+        subject != observation.resource
+            && self.found.get(subject).map_or_else(
+                || kept.contains_key(subject),
+                |found| {
+                    found.kind == Kind::Unreadable
+                        || self.doubtful.contains(subject)
+                        || !self.named.contains_key(subject)
+                        || !AUXILIARY.into_iter().any(is_read)
+                },
+            )
+    }
+
+    /// The new observations that places call for: of each kept resource whose place changed, and
+    /// of each resource that was read by one name while the other may still hold.
+    fn placed(&self, earlier: &Archive, kept: &BTreeMap<&str, bool>) -> Vec<Observation> {
+        let members = members(earlier);
+        let mut placed = Vec::new();
+        for before in earlier.observations().filter(|o| o.is_live()) {
+            let resource = before.resource.as_str();
+            let container = self.container_of(earlier, resource);
+            let is_held = self.may_hold(&container, kept);
+            let container = is_held.then_some(container);
+            let auxiliary = before.auxiliary.clone();
+            let auxiliary = auxiliary.filter(|_| self.may_link(before, kept));
+            if let Some(found) = self.found.get(resource) {
+                let mut now = found.clone();
+                if now.parent.is_none() && resource != self.root && members.contains(resource) {
+                    now.parent = container;
+                }
+                if now.auxiliary.is_none() && now.kind != Kind::Container {
+                    now.auxiliary = auxiliary;
+                }
+                if !now.says_the_same(found) {
+                    placed.push(now);
+                }
+            } else if let Some(states_container) = kept.get(resource) {
+                let is_stated = *states_container || members.contains(resource);
+                let now = Observation {
+                    parent: container.filter(|_| is_stated),
+                    auxiliary,
+                    ..before.clone()
+                };
+                if !now.says_the_same(before) {
+                    placed.push(now);
+                }
+            }
+        }
+        placed
+    }
 }
 
-/// The resources that name `observation`: its container, and the resource that it describes
-/// or that it is a link target of, with whether the name is an auxiliary link.
-fn named_by(observation: &Observation) -> Vec<(&str, bool)> {
-    let parent = observation.parent.as_deref().map(|by| (by, false));
-    let auxiliary = observation
-        .auxiliary
-        .as_ref()
-        .map(|auxiliary| (auxiliary.subject.as_str(), true));
-    parent.into_iter().chain(auxiliary).collect()
+/// The resources that the archive has as members of a container: those that state a parent, and
+/// those that a listing names.
+pub(crate) fn members(archive: &Archive) -> BTreeSet<&str> {
+    let live = archive.observations().filter(|o| o.is_live());
+    let members = live.flat_map(|observation| {
+        let stated = observation.parent.is_some();
+        let stated = stated.then_some(observation.resource.as_str());
+        let listed = observation.contains.iter().map(String::as_str);
+        stated.into_iter().chain(listed)
+    });
+    members.collect()
 }
 
 fn listing(resource: &Resource) -> Result<Container, ReadError> {
@@ -551,34 +586,36 @@ fn observed(resource: &Resource, time: u64) -> Observation {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use purrack_exchange::{Clock, Fetch, FetchError, Fetched, Fetching, Unavailable, UnixTime};
     use purrack_solid::Client;
 
-    use super::{ExportOptions, export};
+    use super::{ExportOptions, Exported, export};
     use crate::fold::{ExportFacts, append};
-    use crate::observation::{Content, Kind, Observation};
+    use crate::observation::{Auxiliary, Content, Kind, Observation};
     use crate::read::Archive;
 
     const ROOT: &str = "https://pod.test/";
     const FOLDER: &str = "https://pod.test/d/";
+    const OTHER: &str = "https://pod.test/m/";
     const MEMBER: &str = "https://pod.test/d/x";
+    const NOTE: &str = "https://pod.test/note";
 
-    /// A server whose root lists a container that it refuses to give.
-    struct Refusing;
+    /// A server that gives each of these containers with its members, and refuses all else.
+    struct Listing(BTreeMap<&'static str, Vec<&'static str>>);
 
-    impl Fetch for Refusing {
+    impl Fetch for Listing {
         fn fetch(&self, request: Fetching<'_>) -> Result<Fetched, FetchError> {
-            let listing = format!("<{ROOT}> <http://www.w3.org/ns/ldp#contains> <{FOLDER}> .");
-            let is_root = request.url == ROOT;
+            let members = self.0.get(request.url);
+            let line =
+                |member: &&str| format!("<> <http://www.w3.org/ns/ldp#contains> <{member}> .");
+            let body = members.into_iter().flatten().map(line).collect::<String>();
             Ok(Fetched {
-                status: if is_root { 200 } else { 403 },
+                status: if members.is_some() { 200 } else { 403 },
                 headers: vec![("content-type".to_owned(), "text/turtle".to_owned())],
                 final_url: None,
-                body: if is_root {
-                    listing.into_bytes()
-                } else {
-                    Vec::new()
-                },
+                body: body.into_bytes(),
             })
         }
     }
@@ -592,20 +629,24 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_member_without_a_stated_parent_is_kept_if_its_container_cannot_be_read() {
-        // The profile lets an archive of another program state the members alone.
-        let container = |url: &str, member: &str| Observation {
-            contains: vec![member.to_owned()],
+    fn container(url: &str, members: &[&str]) -> Observation {
+        Observation {
+            contains: members.iter().map(|url| (*url).to_owned()).collect(),
             content: Content::Graph(Vec::new()),
             ..Observation::new(url.to_owned(), Kind::Container, 0)
-        };
-        let member = Observation {
+        }
+    }
+
+    fn file(url: &str) -> Observation {
+        Observation {
             media_type: Some(b"text/plain".to_vec()),
             content: Content::Bytes(b"x".to_vec()),
-            ..Observation::new(MEMBER.to_owned(), Kind::NonRdf, 0)
-        };
-        let (root, folder) = (container(ROOT, FOLDER), container(FOLDER, MEMBER));
+            ..Observation::new(url.to_owned(), Kind::NonRdf, 0)
+        }
+    }
+
+    /// An archive of another program with these observations.
+    fn archive(found: &[&Observation]) -> Vec<u8> {
         let facts = ExportFacts {
             export: "urn:x:first",
             agent: "urn:x:agent",
@@ -614,28 +655,76 @@ mod tests {
             complete: true,
         };
         let mut bytes = Vec::new();
-        append(&mut bytes, facts, &[&root, &folder, &member]).expect("an archive");
+        append(&mut bytes, facts, found).expect("an archive");
+        bytes
+    }
+
+    fn again(server: &Listing, bytes: &mut Vec<u8>, name: &str) -> Exported {
         let options = ExportOptions {
-            export: "urn:x:second",
+            export: name,
             agent: "urn:x:agent",
             max_resources: 10,
         };
-        let client = Client::new(Refusing, Still);
-        let found = export(&client, &Still, ROOT, &mut bytes, &options).expect("an export");
-        assert!(found.appended && !found.complete);
-        let archive = Archive::read(&bytes).expect("an archive");
-        let kind = |url| archive.observation(url).map(|found| found.kind);
-        assert_eq!(kind(FOLDER), Some(Kind::Unreadable));
-        let member = archive.observation(MEMBER).expect("the member");
-        assert_eq!(member.kind, Kind::NonRdf);
-        assert_eq!(member.parent.as_deref(), Some(FOLDER));
+        let client = Client::new(server, Still);
+        export(&client, &Still, ROOT, bytes, &options).expect("an export")
+    }
 
-        // The same answers again change nothing.
-        let options = ExportOptions {
-            export: "urn:x:third",
-            ..options
+    #[test]
+    fn a_member_is_kept_with_its_container_whatever_parent_the_archive_states() {
+        // The profile lets an archive of another program state the members alone, or a parent
+        // that is gone, that the archive does not have, or that holds something else.
+        let (root, folder) = (
+            container(ROOT, &[FOLDER, OTHER]),
+            container(FOLDER, &[MEMBER]),
+        );
+        let other = container(OTHER, &[]);
+        let gone = Observation::new(format!("{ROOT}gone/"), Kind::Absent, 0);
+        let server = Listing(BTreeMap::from([
+            (ROOT, vec![FOLDER, OTHER]),
+            (OTHER, vec![]),
+        ]));
+        for stated in [None, Some("gone/"), Some("never/"), Some("d"), Some("m/")] {
+            let member = Observation {
+                parent: stated.map(|name| format!("{ROOT}{name}")),
+                ..file(MEMBER)
+            };
+            let mut bytes = archive(&[&root, &folder, &other, &gone, &member]);
+            let found = again(&server, &mut bytes, "urn:x:second");
+            assert!(found.appended && !found.complete);
+            let archive = Archive::read(&bytes).expect("an archive");
+            let kind = |url| archive.observation(url).map(|found| found.kind);
+            assert_eq!(kind(FOLDER), Some(Kind::Unreadable));
+            let member = archive.observation(MEMBER).expect("the member");
+            assert_eq!(member.kind, Kind::NonRdf, "{stated:?}");
+            assert_eq!(member.parent.as_deref(), Some(FOLDER), "{stated:?}");
+
+            // The same answers again change nothing.
+            assert!(!again(&server, &mut bytes, "urn:x:third").appended);
+        }
+    }
+
+    #[test]
+    fn a_resource_with_a_relation_that_no_export_reads_is_kept_with_its_subject() {
+        let (root, note) = (container(ROOT, &[OTHER]), container(OTHER, &[]));
+        let extra = Observation {
+            auxiliary: Some(Auxiliary {
+                subject: OTHER.to_owned(),
+                relation: "timemap".to_owned(),
+            }),
+            ..file(NOTE)
         };
-        let found = export(&client, &Still, ROOT, &mut bytes, &options).expect("an export");
-        assert!(!found.appended);
+        let mut bytes = archive(&[&root, &note, &extra]);
+        let kind = |bytes: &[u8]| {
+            let archive = Archive::read(bytes).expect("an archive");
+            archive.observation(NOTE).map(|found| found.kind)
+        };
+        let server = Listing(BTreeMap::from([(ROOT, vec![OTHER]), (OTHER, vec![])]));
+        assert!(!again(&server, &mut bytes, "urn:x:second").complete);
+        assert_eq!(kind(&bytes), Some(Kind::NonRdf));
+
+        // It goes with the resource that it belongs to.
+        let server = Listing(BTreeMap::from([(ROOT, vec![])]));
+        assert!(again(&server, &mut bytes, "urn:x:third").complete);
+        assert_eq!(kind(&bytes), Some(Kind::Absent));
     }
 }

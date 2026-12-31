@@ -50,6 +50,8 @@ struct Pod {
     spelling: Cell<&'static str>,
     /// Resources that the host is led away from, to a page of another server.
     moved: RefCell<BTreeSet<String>>,
+    /// Whether each access control document refuses the client all that it governs.
+    enforces: Cell<bool>,
 }
 
 impl Pod {
@@ -66,6 +68,7 @@ impl Pod {
             lists_all: Cell::new(false),
             spelling: Cell::new(root),
             moved: RefCell::default(),
+            enforces: Cell::new(false),
         }
     }
 
@@ -132,6 +135,18 @@ impl Pod {
 
     fn is_auxiliary(&self, url: &str) -> bool {
         url.ends_with(self.access) || url.ends_with(self.description)
+    }
+
+    /// Whether a document governs `url`: its own one, or one of a container above it.
+    fn is_governed(&self, url: &str) -> bool {
+        let resources = self.resources.borrow();
+        let subject = url.strip_suffix(self.access).unwrap_or(url);
+        let above = subject
+            .match_indices('/')
+            .filter_map(|(at, _)| subject.get(..=at));
+        above
+            .chain([subject])
+            .any(|url| resources.contains_key(&format!("{url}{}", self.access)))
     }
 
     fn spelled(&self, url: &str) -> String {
@@ -233,6 +248,14 @@ impl Pod {
 
 impl Fetch for Pod {
     fn fetch(&self, request: Fetching<'_>) -> Result<Fetched, FetchError> {
+        if self.enforces.get() && self.is_governed(request.url) {
+            return Ok(Fetched {
+                status: 403,
+                headers: Vec::new(),
+                final_url: None,
+                body: Vec::new(),
+            });
+        }
         if request.verb == Verb::Get {
             return Ok(self.get(request.url));
         }
@@ -298,6 +321,157 @@ fn contents(archive: &Archive) -> BTreeMap<String, Told> {
 fn outcome<'a>(restored: &'a [Restored], resource: &str) -> &'a RestoreOutcome {
     let mut found = restored.iter().filter(|one| one.resource == resource);
     &found.next().expect("a restored resource").outcome
+}
+
+/// Numbers that are the same in each run.
+struct Numbers(u64);
+
+impl Numbers {
+    /// A number below `end`.
+    fn below(&mut self, end: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        usize::try_from(self.0 >> 33).expect("31 bits") % end
+    }
+
+    fn one_in(&mut self, count: usize) -> bool {
+        self.below(count) == 0
+    }
+}
+
+/// The names in a generated pod. Each stands after its container.
+const NAMES: [&str; 11] = [
+    "", "a", "b", "d/", "d/a", "d/b", "d/e/", "d/e/a", "d/e/b", "m/", "m/a",
+];
+
+/// A pod with some of [`NAMES`], with access control documents, and with descriptions, some of
+/// which are members too. If `has_circles`, resources can describe each other.
+fn generated(numbers: &mut Numbers, has_circles: bool) -> Pod {
+    let pod = Pod::empty(OLD, ".acl", ".meta");
+    pod.lists_all.set(numbers.one_in(2));
+    let mut there: Vec<&str> = Vec::new();
+    for name in NAMES {
+        let inside = name.strip_suffix('/').unwrap_or(name);
+        let container = inside
+            .rsplit_once('/')
+            .map_or(0, |(above, _)| above.len() + 1);
+        let container = inside.get(..container).unwrap_or_default();
+        if name.is_empty() || there.contains(&container) && !numbers.one_in(5) {
+            let media_type = if inside == name { TURTLE } else { "" };
+            let media_type = if name.is_empty() { "" } else { media_type };
+            let body = format!("<> <urn:x:p> \"{name}\", <{OLD}> .");
+            pod.put(&format!("{OLD}{name}"), media_type, body.into_bytes());
+            there.push(name);
+        }
+    }
+    let mut free: BTreeSet<&str> = there.iter().copied().collect();
+    free.retain(|name| !name.is_empty() && !name.ends_with('/'));
+    for name in &there {
+        let url = format!("{OLD}{name}");
+        let has_document = numbers.one_in(2);
+        if has_document {
+            let rule = format!(
+                "@prefix acl: <http://www.w3.org/ns/auth/acl#> . <#o> a acl:Authorization ;
+                    acl:agent <https://b.test/> ; acl:accessTo <{url}> ; acl:default <{url}> ;
+                    acl:mode acl:Read, acl:Write, acl:Control ."
+            );
+            pod.put(&format!("{url}.acl"), TURTLE, rule.into_bytes());
+        }
+        let candidates = free
+            .iter()
+            .filter(|to| *to > name || has_circles && *to != name);
+        let candidates: Vec<&str> = candidates.copied().collect();
+        if numbers.one_in(2) && !candidates.is_empty() {
+            // The archive holds one subject for each description, so each gets one.
+            let to = candidates[numbers.below(candidates.len())];
+            free.remove(to);
+            // An export reads the links of a document that is a member.
+            let by_document = has_document && pod.lists_all.get() && numbers.one_in(2);
+            let by = if by_document { ".acl" } else { "" };
+            let link = format!("<{OLD}{to}>; rel=\"describedby\"");
+            pod.links.borrow_mut().insert(format!("{url}{by}"), link);
+        } else if numbers.one_in(2) {
+            let about = format!("<{url}> <urn:x:topic> <#it> .");
+            pod.put(&format!("{url}.meta"), TURTLE, about.into_bytes());
+        }
+    }
+    pod
+}
+
+/// What the archive says of each live resource, but for what the server decides on a write.
+fn state(archive: &Archive) -> BTreeMap<String, String> {
+    let mut contents = contents(archive);
+    let live = archive.observations().filter(|o| o.is_live());
+    let live = live.map(|found| {
+        let content = contents.remove(&found.resource);
+        let places = (&found.parent, &found.auxiliary, &found.contains);
+        (found.resource.clone(), format!("{content:?} {places:?}"))
+    });
+    live.collect()
+}
+
+#[test]
+fn a_generated_pod_survives_a_restore_and_later_exports_lose_nothing_of_it() {
+    for seed in 1..=16_u64 {
+        let mut numbers = Numbers(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let has_circles = seed % 3 == 0;
+        let pod = generated(&mut numbers, has_circles);
+        let mut bytes = Vec::new();
+        let first = pod.export(&mut bytes, "urn:x:first").expect("an export");
+        assert!(first.complete, "seed {seed}");
+        let archive = Archive::read(&bytes).expect("an archive");
+
+        // Each access control document locks the restore out of what it governs at once.
+        let target = Pod::empty(OLD, ".acl", ".meta");
+        target.lists_all.set(pod.lists_all.get());
+        target.links.replace(pod.links.borrow().clone());
+        target.enforces.set(true);
+        let existing = if has_circles {
+            Existing::Complete
+        } else {
+            Existing::Leave
+        };
+        let restored = restore(&target.client(), &archive, OLD, existing).expect("a restore");
+        for one in &restored {
+            let is_written = matches!(one.outcome, RestoreOutcome::Written);
+            assert!(is_written, "seed {seed}: {one:?}");
+        }
+        target.enforces.set(false);
+        assert_eq!(state(&target.archive()), state(&archive), "seed {seed}");
+
+        // Something is deleted, and the server refuses some of the rest or gives it in pages.
+        let deleted = NAMES[1 + numbers.below(NAMES.len() - 1)];
+        pod.remove(deleted);
+        let there: BTreeSet<String> = pod.resources.borrow().keys().cloned().collect();
+        for name in there.iter().filter_map(|url| url.strip_prefix(OLD)) {
+            if !name.is_empty() && numbers.one_in(6) {
+                pod.forbid(name);
+            }
+        }
+        if numbers.one_in(4) {
+            pod.link.set(Some("<?page=2>; rel=\"next\""));
+        }
+        let live = |bytes: &[u8]| -> BTreeSet<String> {
+            let archive = Archive::read(bytes).expect("an archive");
+            let live = archive.observations().filter(|o| o.is_live());
+            live.map(|o| o.resource.clone()).collect()
+        };
+        let second = pod.export(&mut bytes, "urn:x:second").expect("an export");
+        let lost: Vec<_> = there.difference(&live(&bytes)).cloned().collect();
+        assert!(lost.is_empty(), "seed {seed}: {lost:?}");
+        assert!(!second.complete || live(&bytes) == there, "seed {seed}");
+        let third = pod.export(&mut bytes, "urn:x:third").expect("an export");
+        assert!(!third.appended, "seed {seed}");
+
+        // Once the server gives all again, the archive holds what is there and no more.
+        pod.forbidden.borrow_mut().clear();
+        pod.link.set(None);
+        let whole = pod.export(&mut bytes, "urn:x:whole").expect("an export");
+        assert!(whole.complete, "seed {seed}");
+        let archive = Archive::read(&bytes).expect("an archive");
+        assert_eq!(state(&archive), state(&pod.archive()), "seed {seed}");
+    }
 }
 
 #[test]
@@ -475,6 +649,58 @@ fn a_description_outlives_its_resource_if_its_container_is_not_read_in_full() {
     let archive = Archive::read(&bytes).expect("an archive");
     let gone = archive.observation(&photo).map(|o| o.kind);
     assert_eq!(gone, Some(Kind::Absent));
+}
+
+#[test]
+fn a_resource_that_one_name_still_leads_to_keeps_the_other_while_it_may_hold() {
+    let pod = Pod::empty(OLD, ".acl", ".meta");
+    let [folder, member, note] = ["m/", "m/a", "note"].map(|name| format!("{OLD}{name}"));
+    for url in [OLD, folder.as_str()] {
+        pod.put(url, "", Vec::new());
+    }
+    for url in [&member, &note] {
+        pod.put(url, "text/plain", b"text".to_vec());
+    }
+    let link = format!("<{member}>; rel=\"describedby\"");
+    pod.links.borrow_mut().insert(note.clone(), link);
+    let mut first = Vec::new();
+    let _ = pod.export(&mut first, "urn:x:first").expect("an export");
+
+    // The link leads to the member while the container refuses, and the other way round.
+    for refused in ["m/", "note"] {
+        let mut bytes = first.clone();
+        pod.forbidden.borrow_mut().clear();
+        pod.forbid(refused);
+        let _ = pod.export(&mut bytes, "urn:x:second").expect("an export");
+        let archive = Archive::read(&bytes).expect("an archive");
+        let found = archive.observation(&member).expect("the member");
+        assert_eq!(found.parent.as_ref(), Some(&folder), "{refused}");
+        let subject = found.auxiliary.as_ref().map(|a| &a.subject);
+        assert_eq!(subject, Some(&note), "{refused}");
+    }
+}
+
+#[test]
+fn links_that_an_export_does_not_read_prove_nothing() {
+    let pod = Pod::empty(OLD, ".acl", ".meta");
+    pod.put(OLD, "", Vec::new());
+    let (document, why) = (format!("{OLD}.acl"), format!("{OLD}why.meta"));
+    for url in [&document, &why] {
+        pod.put(url, TURTLE, Vec::new());
+    }
+    let link = format!("<{why}>; rel=\"describedby\"");
+    pod.links.borrow_mut().insert(document, link);
+    pod.lists_all.set(true);
+    let mut bytes = Vec::new();
+    let _ = pod.export(&mut bytes, "urn:x:first").expect("an export");
+
+    // Now only a link leads to the document, and an export does not follow its links in turn.
+    pod.lists_all.set(false);
+    let found = pod.export(&mut bytes, "urn:x:second").expect("an export");
+    assert!(!found.complete);
+    let archive = Archive::read(&bytes).expect("an archive");
+    let kind = archive.observation(&why).map(|found| found.kind);
+    assert_eq!(kind, Some(Kind::Rdf));
 }
 
 #[test]

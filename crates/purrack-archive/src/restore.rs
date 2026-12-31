@@ -13,7 +13,7 @@ use purrdf_lex::percent;
 use purrdf_rdf::{RdfDiagnostic, RdfLiteral, RdfQuad, RdfTerm};
 
 use crate::error::ArchiveError;
-use crate::export::check_container;
+use crate::export::{check_container, members};
 use crate::graph::to_turtle;
 use crate::observation::{Auxiliary, Content, Kind, Observation};
 use crate::read::Archive;
@@ -96,7 +96,8 @@ pub enum RestoreOutcome {
 /// resource that is not gone.
 ///
 /// Containers come first, then the other resources, then the resources that describe them, and
-/// the access control documents last, the one of the root after all others. Each write creates:
+/// the access control documents last, the one of the root after all others. The README of the crate
+/// gives the reasons. Each write creates:
 /// what the server has already stays as it is. `existing` says if a resource that the server has
 /// may get an access control document or a description. Until its access control document is written, a
 /// resource has the rules that it inherits on the server, also if the write of the document
@@ -132,20 +133,28 @@ pub fn restore<F: Fetch, C: Clock>(
         created: BTreeMap::new(),
     };
     let mut live: Vec<_> = archive.observations().filter(|o| o.is_live()).collect();
-    live.sort_by_key(|observation| rank(observation));
+    let members = members(archive);
+    let auxiliary = |observation| server_place(observation, &members);
+    live.sort_by_key(|observation| rank(observation, auxiliary(observation)));
     // The access control documents come after every other resource, in the order of `rank`, so
-    // that none of them can refuse a write that a resource needs.
+    // that none of them can refuse a write that a resource needs. By the URL of a document this
+    // gives the resource that it governs.
     let (documents, mut pending): (Vec<_>, Vec<_>) = live
         .into_iter()
-        .partition(|o| placed(o).is_some_and(|auxiliary| auxiliary.relation == ACL));
+        .partition(|o| auxiliary(o).is_some_and(|auxiliary| auxiliary.relation == ACL));
+    let governed: BTreeMap<&str, &str> = documents
+        .iter()
+        .filter_map(|o| Some((o.resource.as_str(), o.auxiliary.as_ref()?.subject.as_str())))
+        .collect();
     let mut order = Vec::new();
     while !pending.is_empty() {
         // A description goes after the resource that it describes, so each pass writes those
         // whose resources are not pending. A cycle of descriptions has none, and is written in
         // order, which gives each the outcome of a missing resource.
         let names: BTreeSet<&str> = pending.iter().map(|o| o.resource.as_str()).collect();
-        let (ready, waiting): (Vec<_>, Vec<_>) =
-            pending.into_iter().partition(|o| !waits_for(o, &names));
+        let (ready, waiting): (Vec<_>, Vec<_>) = pending
+            .into_iter()
+            .partition(|o| !waits_for(o, &governed, &names));
         let (ready, waiting) = if ready.is_empty() {
             (waiting, Vec::new())
         } else {
@@ -160,7 +169,8 @@ pub fn restore<F: Fetch, C: Clock>(
         let (target, outcome) = if observation.kind == Kind::Unreadable {
             (None, RestoreOutcome::Unreadable)
         } else {
-            match one(client, &places, observation) {
+            let needed = needed(observation, &governed);
+            match one(client, &places, observation, auxiliary(observation), needed) {
                 Ok(done) | Err(done) => done,
             }
         };
@@ -177,24 +187,48 @@ pub fn restore<F: Fetch, C: Clock>(
     Ok(restored)
 }
 
-/// Whether `observation` describes, or is a link target of, a resource that is still `pending`.
-/// That holds for a listed description too, whose place is its own name.
-fn waits_for(observation: &Observation, pending: &BTreeSet<&str>) -> bool {
-    observation.auxiliary.as_ref().is_some_and(|auxiliary| {
-        auxiliary.subject != observation.resource && pending.contains(auxiliary.subject.as_str())
-    })
+/// The resource that must be there before `observation` is written, if it belongs to one. An access
+/// control document is written last, so what describes one needs the resource that it governs.
+fn needed<'a>(
+    observation: &'a Observation,
+    governed: &BTreeMap<&'a str, &'a str>,
+) -> Option<&'a str> {
+    let mut subject = observation.auxiliary.as_ref()?.subject.as_str();
+    // An archive can have documents that govern each other.
+    for _ in 0..governed.len() {
+        match governed.get(subject) {
+            Some(next) => subject = next,
+            None => break,
+        }
+    }
+    Some(subject)
 }
 
-/// The place of a resource that the server puts where it wants. A description that a container also
-/// lists keeps its own name, since nothing depends on the server knowing it as a description.
-fn placed(observation: &Observation) -> Option<&Auxiliary> {
+/// Whether what `observation` needs is still `pending`.
+fn waits_for(
+    observation: &Observation,
+    governed: &BTreeMap<&str, &str>,
+    pending: &BTreeSet<&str>,
+) -> bool {
+    let needed = needed(observation, governed);
+    needed.is_some_and(|subject| subject != observation.resource && pending.contains(subject))
+}
+
+/// The place of a resource that the server puts where it wants. A description that is also one of
+/// the `members` keeps its own name, since nothing depends on the server knowing it as a
+/// description.
+fn server_place<'a>(
+    observation: &'a Observation,
+    members: &BTreeSet<&str>,
+) -> Option<&'a Auxiliary> {
     let auxiliary = observation.auxiliary.as_ref();
-    auxiliary.filter(|auxiliary| auxiliary.relation == ACL || observation.parent.is_none())
+    let is_member = members.contains(observation.resource.as_str());
+    auxiliary.filter(|auxiliary| auxiliary.relation == ACL || !is_member)
 }
 
 /// The order of the writes. The sort is stable, so equal ranks stay in the order of the URLs.
-fn rank(observation: &Observation) -> (u8, Reverse<usize>, bool) {
-    match placed(observation) {
+fn rank(observation: &Observation, auxiliary: Option<&Auxiliary>) -> (u8, Reverse<usize>, bool) {
+    match auxiliary {
         None if observation.kind == Kind::Container => (0, Reverse(0), false),
         // A listed description. The resource that it describes comes first.
         None if observation.auxiliary.is_some() => (2, Reverse(0), false),
@@ -211,22 +245,24 @@ fn rank(observation: &Observation) -> (u8, Reverse<usize>, bool) {
 
 type Done = (Option<String>, RestoreOutcome);
 
-/// Restore one resource. Both sides of the result are its outcome, and an error is one that ends
+/// Restore one resource, which the server puts where it wants if it is `auxiliary`, and which goes with
+/// the resource `needed`. Both sides of the result are its outcome, and an error is one that ends
 /// the work early.
 fn one<F: Fetch, C: Clock>(
     client: &Client<F, C>,
     places: &Places<'_>,
     observation: &Observation,
+    auxiliary: Option<&Auxiliary>,
+    needed: Option<&str>,
 ) -> Result<Done, Done> {
-    let Some(auxiliary) = placed(observation) else {
+    let Some(auxiliary) = auxiliary else {
         let target = places.below(&observation.resource);
         let target = target.ok_or((None, RestoreOutcome::Outside))?;
         if is_access_name(&target) {
             return Err((Some(target), RestoreOutcome::AccessName));
         }
-        let described = observation.auxiliary.as_ref().map(|place| &*place.subject);
         if places.existing == Existing::Leave
-            && described.is_some_and(|subject| !places.created.contains_key(subject))
+            && needed.is_some_and(|subject| !places.created.contains_key(subject))
         {
             return Err((Some(target), RestoreOutcome::NotCreated));
         }
@@ -480,6 +516,10 @@ mod tests {
             }),
             ..bytes(&format!("urn:x:auxiliary:{at}"))
         }));
+        archive(&found.iter().collect::<Vec<_>>())
+    }
+
+    fn archive(found: &[&Observation]) -> Archive {
         let facts = ExportFacts {
             export: "urn:x:forged",
             agent: "urn:x:agent",
@@ -488,7 +528,7 @@ mod tests {
             complete: true,
         };
         let mut archive = Vec::new();
-        append(&mut archive, facts, &found.iter().collect::<Vec<_>>()).expect("an archive");
+        append(&mut archive, facts, found).expect("an archive");
         Archive::read(&archive).expect("an archive")
     }
 
@@ -514,6 +554,41 @@ mod tests {
             assert!(refused && one.target.is_none(), "{one:?}");
         }
         assert_eq!(*server.0.borrow(), [NEW]);
+    }
+
+    #[test]
+    fn a_description_that_only_a_listing_names_as_a_member_keeps_its_name() {
+        let (photo, about) = (format!("{OLD}photo"), format!("{OLD}photo.ttl"));
+        let bytes = |url: &str| Observation {
+            media_type: Some(b"text/turtle".to_vec()),
+            content: Content::Bytes(Vec::new()),
+            ..Observation::new(url.to_owned(), Kind::NonRdf, 0)
+        };
+        let root = Observation {
+            contains: vec![photo.clone(), about.clone()],
+            content: Content::Graph(Vec::new()),
+            ..Observation::new(OLD.to_owned(), Kind::Container, 0)
+        };
+        let described = Observation {
+            auxiliary: Some(Auxiliary {
+                subject: photo.clone(),
+                relation: "describedby".to_owned(),
+            }),
+            ..bytes(&about)
+        };
+        let archive = archive(&[&root, &bytes(&photo), &described]);
+        for existing in [Existing::Leave, Existing::Complete] {
+            let server = Willing::default();
+            let client = Client::new(&server, Still);
+            let restored = restore(&client, &archive, NEW, existing).expect("a restore");
+            assert!(
+                restored
+                    .iter()
+                    .all(|one| matches!(one.outcome, RestoreOutcome::Written))
+            );
+            let names = ["", "photo", "photo.ttl"].map(|name| format!("{NEW}{name}"));
+            assert_eq!(*server.0.borrow(), names);
+        }
     }
 
     #[test]
