@@ -22,5 +22,8 @@ thin-rust-base64.workspace = true
 thin-rust-sha2.workspace = true
 thin-rust-x509.workspace = true
 
+[dev-dependencies]
+purrack-status = { path = "../purrack-status" }
+
 [lints]
 workspace = true

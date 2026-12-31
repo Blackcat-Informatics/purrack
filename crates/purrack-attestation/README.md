@@ -19,6 +19,7 @@ European Digital Identity Wallet, over the credentials of
 | Verifier | [`Attestation::pid`] | A [`Pid`] with a typed view of the claims that the holder shows |
 | Verifier | [`TrustedList::read`] | The signed list of the providers of PID, with its signature and scheme checked |
 | Verifier | [`TrustedList::provider`] | The provider whose service lists a certificate |
+| Verifier | [`TrustedList::may_state_status`] | Whether a certificate states the status of what another one signed |
 
 ## Sources
 
@@ -151,8 +152,28 @@ refusal is a [`TrustedListError`] of its own:
 - Each service is one for issuance or revocation of PID, and states no status.
 
 [`TrustedList::provider`] compares the bytes of a certificate with the listed ones. The list has
-no history, so it answers for the present only. A service without a type is refused, and so is a
-closed list, which has no next update. The crate fetches nothing.
+no history, so it answers for the present only, and nothing once `NextUpdate` passes. A service
+without a type is refused, and so is a closed list, which has no next update. The crate fetches
+nothing.
+
+## Revocation
+
+- **A credential.** Its claim `status` can name a status list, which
+  [`purrack-status`](../purrack-status/README.md) reads. In the check `Trust::issuer` of that
+  crate, accept the signer of the list only if [`TrustedList::may_state_status`] holds for the
+  certificate of the issuer of the credential and that of the signer, the certificate of the
+  signer is valid, and its key signed the list.
+  - Check the first two again at each use of a status list that is kept, with the newest trusted
+    list. `purrack-status` asks for the signer only when it reads the list.
+  - The name that links a status list to a credential, `Trust::credential_issuer`, is one that no
+    two issuers share, such as the SHA-256 digest of the certificate of the issuer. The name that
+    [`TrustedList::provider`] gives is not unique.
+  - A credential can have no claim `status`, or another mechanism in it. Neither says that the
+    credential is valid. The caller decides if it accepts such a credential.
+- **A certificate.** A provider of PID that is no longer one, or a certificate that it gave up,
+  is removed from the list. A list that is kept still has it until `NextUpdate`, which can be six
+  months, so fetch the list more often. Read the newer list with the sequence number that was
+  accepted before, so that an older one is not accepted again.
 
 Neither a CRL nor OCSP is checked, for the certificate that signs the list or for a listed one,
 because `thin-rust-x509` 0.1.0 does not decode distribution points.
