@@ -219,7 +219,8 @@ impl AclDocument {
     ///
     /// [`Error::NoControl`] if the target is a root container and no authorization
     /// gives an agent, a group or a known agent class `acl:Control` over it through
-    /// `acl:accessTo`. [`Error::Write`] if a term is not valid in RDF.
+    /// `acl:accessTo`. [`Error::TripleTerm`] if a statement has a triple term, and
+    /// [`Error::Write`] if a term is not valid in RDF.
     pub fn to_turtle(&self, target: Target<'_>) -> Result<Vec<u8>, Error> {
         if let Target::Root(root) = target {
             let controlled = self.authorizations().iter().any(|authorization| {

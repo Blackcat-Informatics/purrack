@@ -1,0 +1,214 @@
+{
+  "license": [
+    "SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.",
+    "SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<.acl>; rel=\"acl\""
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/.acl",
+        "headers": [
+          [
+            "accept",
+            "text/turtle"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": []
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/ana/",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<.acl>; rel=\"acl\""
+          ],
+          [
+            "Link",
+            "<http://www.w3.org/ns/pim/space#Storage>; rel=\"type\""
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/ana/.acl",
+        "headers": [
+          [
+            "accept",
+            "text/turtle"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle"
+          ],
+          [
+            "ETag",
+            "\"r1\""
+          ]
+        ],
+        "body": "@prefix acl: <http://www.w3.org/ns/auth/acl#> .\n<#old> a acl:Authorization ; acl:agent <https://ana.test/card#me> ; acl:accessTo <./> ; acl:mode acl:Control .\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/ana/",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<.acl>; rel=\"acl\""
+          ],
+          [
+            "Link",
+            "<http://www.w3.org/ns/pim/space#Storage>; rel=\"type\""
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/ana/.acl",
+        "headers": [
+          [
+            "accept",
+            "text/turtle"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Content-Type",
+            "text/turtle"
+          ],
+          [
+            "ETag",
+            "\"r1\""
+          ]
+        ],
+        "body": "@prefix acl: <http://www.w3.org/ns/auth/acl#> .\n<#old> a acl:Authorization ; acl:agent <https://ana.test/card#me> ; acl:accessTo <./> ; acl:mode acl:Control .\n"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "target": "https://pod.test/ana/.acl",
+        "headers": [
+          [
+            "content-type",
+            "text/turtle"
+          ],
+          [
+            "if-match",
+            "\"r1\""
+          ]
+        ],
+        "body": "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\n<https://pod.test/ana/.acl#owner> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/ns/auth/acl#Authorization> .\n<https://pod.test/ana/.acl#owner> <http://www.w3.org/ns/auth/acl#accessTo> <https://pod.test/ana/> .\n<https://pod.test/ana/.acl#owner> <http://www.w3.org/ns/auth/acl#agent> <https://ana.test/card#me> .\n<https://pod.test/ana/.acl#owner> <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Control> .\n"
+      },
+      "response": {
+        "status": 204,
+        "headers": [
+          [
+            "ETag",
+            "\"r2\""
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/garbled/",
+        "headers": [
+          [
+            "accept",
+            "*/*"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "Link",
+            "<.acl>; rel=\"acl\""
+          ],
+          [
+            "Link",
+            "<http://www.w3.org/ns/pim/space#Storage; rel=type"
+          ]
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "https://pod.test/garbled/.acl",
+        "headers": [
+          [
+            "accept",
+            "text/turtle"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": []
+      }
+    }
+  ]
+}

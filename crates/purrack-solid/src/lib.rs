@@ -17,7 +17,7 @@ mod vocab;
 mod write;
 
 pub use access::{AccessMode, WacAllow, wac_allow};
-pub use acl::{AccessControl, AccessDocument};
+pub use acl::{AccessControl, AccessDocument, AccessTarget, AccessWriteError};
 pub use client::{Client, DEFAULT_MAX_BODY, MAX_DOCUMENT_BODY, MAX_SMALL_BODY, MAX_WALK_REQUESTS};
 pub use container::{Container, Member};
 pub use error::ReadError;

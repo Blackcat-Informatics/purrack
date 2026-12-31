@@ -18,6 +18,7 @@ explains what a document says. The server alone decides access.
   authorizations that allow a mode, and says if the agent or the origin was refused.
 - `wac::AclDocument::to_turtle` refuses a document for the root container unless an
   authorization gives an agent, a group or a known agent class `acl:Control` over it.
+- A document with a triple term is read, and neither dialect writes it.
 - The `acp` module reads and adds access control resources, access controls, policies and
   matchers. `acp::resolve` gives the granted modes from the document of a resource and the
   documents of the containers above it.
