@@ -325,6 +325,34 @@ fn each_profile_accepts_its_own_list_and_refuses_the_others() {
     assert_eq!(list.profile(), ListProfile::Pid);
 }
 
+/// Annex I has one service type, which is no issuance and no revocation.
+#[test]
+fn a_list_of_registrars_names_the_registrar_of_a_register() {
+    let registrars = LIST
+        .replace("EUPIDProvidersList", "EURegistrarsAndRegistersList")
+        .replace(
+            "PIDProvidersList/StatusDetn",
+            "RegistrarsAndRegistersList/StatusDetn",
+        )
+        .replace(
+            "PIDProviders/schemerules",
+            "RegistrarsAndRegistersList/schemerules",
+        )
+        .replace("SvcType/PID/Issuance", "SvcType/Register")
+        .replace("SvcType/PID/Revocation", "SvcType/Register");
+    let list = read_as(&registrars, ListProfile::Registrar).unwrap();
+    let found = list.provider(&[1, 2, 3], ServiceType::Register, NOW);
+    assert_eq!(found, Ok(Some("Identity")));
+    let issued = list.provider(&[1, 2, 3], ServiceType::Issuance, NOW);
+    assert_eq!(issued, Ok(None));
+    let refused = read_as(&registrars, ListProfile::Pid).unwrap_err();
+    assert_eq!(refused, TrustedListError::Field("LoTEType"));
+    // Issuance of another profile is no service of this one.
+    let other = registrars.replace("SvcType/Register", "SvcType/PID/Issuance");
+    let refused = read_as(&other, ListProfile::Registrar).unwrap_err();
+    assert_eq!(refused, TrustedListError::ServiceType);
+}
+
 #[test]
 fn a_pointer_to_a_list_of_another_profile_is_refused() {
     let wallet = LIST.replace(
