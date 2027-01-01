@@ -110,8 +110,8 @@ pub enum RegistrationError {
     SignerPeriod,
     /// This claim is absent, or has a value that is refused.
     Field(&'static str),
-    /// The time of issue is in the future.
-    NotYetIssued,
+    /// The time in `iat` or in `nbf` has not come.
+    NotYetValid,
     /// The time in `exp` has come.
     Expired,
     /// The access certificate is unreadable.
@@ -135,7 +135,7 @@ impl fmt::Display for RegistrationError {
             Self::Signature => f.write_str("the provider did not sign this certificate"),
             Self::SignerPeriod => f.write_str("the certificate of the provider is not valid now"),
             Self::Field(name) => write!(f, "the claim `{name}` is absent or refused"),
-            Self::NotYetIssued => f.write_str("the time of issue is in the future"),
+            Self::NotYetValid => f.write_str("the registration certificate is not valid yet"),
             Self::Expired => f.write_str("the registration certificate has expired"),
             Self::Access(error) => error.fmt(f),
             Self::Requester => f.write_str("the access certificate is that of another party"),
@@ -215,8 +215,9 @@ impl RegistrationCertificate {
     /// - The first entry of `x5c` is `provider_der`, which is valid at `now` and whose key signed.
     /// - `sub` is a text that is not empty, and `status` has a `status_list` with `idx` and `uri`.
     ///   `idx` is a JSON number. The numeric string that clause 6.2.6.1 names is refused.
-    /// - `iat` and `exp` are whole seconds. `iat` is not after `now`. `exp` is optional. It is
-    ///   after `now`, and at most twelve calendar months after `iat`.
+    /// - `iat`, `nbf` and `exp` are whole seconds. `iat` is not after `now`. `nbf` is optional, by
+    ///   RFC 7519, section 4.1.5, and is not after `now`. `exp` is optional. It is after `now`, and
+    ///   at most twelve calendar months after `iat`.
     /// - `entitlements` has at least one of clause A.2. Others in it are ignored.
     /// - `intermediary`, if it is there, has a `sub`. Clause 5.2.4 also calls that member
     ///   `act.sub`, so an `act` must name the same party, and is refused alone.
@@ -480,7 +481,7 @@ fn text(value: Option<&Value>) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-/// Check `iat` and `exp`, by GEN-5.2.4-08.
+/// Check `iat` and `exp`, by GEN-5.2.4-08, and `nbf`, which any JSON Web Token can have.
 fn check_times(claims: &Object, now: UnixTime) -> Result<(), RegistrationError> {
     let time = |name| {
         let value = claims.get(name).and_then(Value::as_u64);
@@ -490,8 +491,9 @@ fn check_times(claims: &Object, now: UnixTime) -> Result<(), RegistrationError> 
     };
     let now = i64::try_from(now.seconds()).unwrap_or(i64::MAX);
     let issued = time("iat")?;
-    if issued > now {
-        return Err(RegistrationError::NotYetIssued);
+    let starts_later = claims.contains_key("nbf") && time("nbf")? > now;
+    if issued > now || starts_later {
+        return Err(RegistrationError::NotYetValid);
     }
     if claims.contains_key("exp") {
         let end = time("exp")?;

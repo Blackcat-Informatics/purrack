@@ -374,7 +374,7 @@ fn a_query_that_cannot_be_compared_is_refused() {
 fn a_registration_outside_its_time_is_refused() {
     let text = sign(&header("rc-wrp+jwt", PROVIDER), SHOP_REGISTRATION);
     let at = |seconds: u64| read_at(&text, UnixTime::from_micros(seconds * 1_000_000)).map(|_| ());
-    assert_eq!(at(1_788_220_799), Err(RegistrationError::NotYetIssued));
+    assert_eq!(at(1_788_220_799), Err(RegistrationError::NotYetValid));
     assert_eq!(at(1_788_220_800), Ok(()));
     assert_eq!(at(1_819_756_799), Ok(()));
     assert_eq!(at(1_819_756_800), Err(RegistrationError::Expired));
@@ -392,6 +392,10 @@ fn a_registration_outside_its_time_is_refused() {
             "{refused}"
         );
     }
+    let from = |nbf: &str| read(&changed(exp, &format!("{exp} \"nbf\": {nbf},"))).map(|_| ());
+    assert_eq!(from("1790000000"), Ok(()));
+    assert_eq!(from("1790000001"), Err(RegistrationError::NotYetValid));
+    assert_eq!(from("\"1790000000\""), Err(RegistrationError::Field("nbf")));
     // The certificate of the provider ends on 2028-02-29.
     let later = sign(&header("rc-wrp+jwt", PROVIDER), &changed(exp, ""));
     let found = read_at(&later, UnixTime::from_micros(1_840_000_000_000_000));
