@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
-//! The lists of providers of TS 119 602 V1.1.1, annexes D to F and I, with their signature by ETSI TS
-//! 119 182-1 V1.2.1. A [`ListProfile`] says which of them a list follows.
+//! The lists of providers of TS 119 602 V1.1.1, annexes D to F and I, with their signature by
+//! ETSI TS 119 182-1 V1.2.1. A [`ListProfile`] says which of them a list follows.
 
 use core::fmt;
 
@@ -249,9 +249,9 @@ impl TrustedList {
     /// - The header names `signer_der`, and its key signed the list.
     /// - The certificate is valid at `now`. Its country is `EU` and its organisation is a name
     ///   of the scheme operator, by TS 119 602, clause 6.8.0.
-    /// - The scheme has the values of the table of the profile: D.1, E.1, F.1 or I.1. A pointer to the
-    ///   list is one whose qualifier has the list type of the profile, since the crate does not
-    ///   know the address of the list.
+    /// - The scheme has the values of the table of the profile: D.1, E.1, F.1 or I.1. A pointer
+    ///   to the list is one whose qualifier has the list type of the profile, since the crate does
+    ///   not know the address of the list.
     ///   `SchemeInformationURI` has at least two entries, for the information about the list and
     ///   for its earlier instances. The crate does not compare them.
     /// - The scheme has no `SchemeExtensions`. TS 119 602, clause 6.3.17, asks to refuse a list
@@ -262,7 +262,7 @@ impl TrustedList {
     ///   `now` is not refused, and neither is such an `iat`.
     /// - `LoTESequenceNumber` is at least 1 and not below `last_accepted`.
     /// - Each service states a type of the profile's table (D.3, E.3, F.3 or I.3) and no status. A
-    ///   service without a type is refused, since its certificates could be for either purpose.
+    ///   service without a type is refused, since nothing says what its certificates are for.
     ///
     /// `profile` fixes the list type, the status approach, the scheme rules and the service types
     /// that the list must have, so a list of another profile is refused.
@@ -349,7 +349,8 @@ impl TrustedList {
     /// This is the certificate part of the check of a status list, which `purrack-status`
     /// reads. The caller also checks that `signer` is valid at `now` and that its key signed
     /// the status list, and asks again at each use of a status list that is kept. A provider
-    /// that signs both with one certificate lists it for both services.
+    /// that signs both with one certificate lists it for both services. A list of registrars has
+    /// neither service, so the answer for it is `false`.
     ///
     /// # Errors
     /// [`TrustedListError::Expired`], as [`TrustedList::provider`].

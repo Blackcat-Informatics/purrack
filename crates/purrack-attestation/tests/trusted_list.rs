@@ -347,7 +347,7 @@ fn a_list_of_registrars_names_the_registrar_of_a_register() {
     assert_eq!(issued, Ok(None));
     let refused = read_as(&registrars, ListProfile::Pid).unwrap_err();
     assert_eq!(refused, TrustedListError::Field("LoTEType"));
-    // A register is no service of another profile, and issuance is none of this one.
+    // Issuance of another profile is no service of this one.
     let other = registrars.replace("SvcType/Register", "SvcType/PID/Issuance");
     let refused = read_as(&other, ListProfile::Registrar).unwrap_err();
     assert_eq!(refused, TrustedListError::ServiceType);

@@ -190,9 +190,10 @@ because `thin-rust-x509` 0.1.0 does not decode distribution points.
 
 ## Limits
 
-The crate reads the lists of annexes D, E, F and I of TS 119 602. It reads no list of annex G (wallet
-relying party registration) or H (public sector bodies). A certificate that [`IssuerCertificate::read`] reads is not yet one
-to trust, and the crate leaves these rules to the caller:
+The crate reads the lists of annexes D, E, F and I of TS 119 602. It reads no list of annex G
+(wallet relying party registration) or H (public sector bodies). A certificate that
+[`IssuerCertificate::read`] reads is not yet one to trust, and the crate leaves these rules to the
+caller:
 
 - A certificate has a path to a trusted list, its signature holds, and nobody revoked it.
   [`TrustedList::provider`] matches a listed certificate only, not one that it issued. The
@@ -214,6 +215,8 @@ to trust, and the crate leaves these rules to the caller:
 - A list is checked for what [its section](#the-lists-of-ts-119-602) names, not against the JSON schema of ETSI.
 - `ServiceInformationExtensions` are not read, so the reference number of a wallet solution, which
   annex E puts in `ServiceUniqueIdentifier`, is neither checked nor given.
+- `ServiceName` and `ServiceSupplyPoint` are not read, so the name and the address of a register,
+  which annex I puts there, are neither checked nor given.
 - `status` is checked for its `status_list` only. Another mechanism is not checked. The form of
   `uri` is checked only as a non-empty text, not as a URI.
 - A non-qualified attestation signed with a qualified certificate cannot be told apart from one
