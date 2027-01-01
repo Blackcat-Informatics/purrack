@@ -438,3 +438,103 @@ fn verifier_info_that_does_not_carry_one_registration_certificate_is_refused() {
         assert_eq!(found(info.clone()), Err(refused), "{info}");
     }
 }
+
+/// A complete registrar-provided element of `verifier_info`.
+const REGISTRAR: &str = r#"{"format": "registrar_dataset", "data": {
+  "identifier": "VATDE-123456789",
+  "srvDescription": [{"lang": "en", "content": "Age check"}],
+  "registryURI": "https://registrar.test/api",
+  "intendedUseIdentifier": "use-1",
+  "purpose": [{"lang": "en", "content": "Verify age"}],
+  "policyURI": "https://shop.test/privacy"
+}}"#;
+
+#[test]
+fn registrar_dataset_in_verifier_info_is_read_as_the_registrar_gave_it() {
+    let request = with_verifier_info(&format!("[{REGISTRAR}]")).unwrap();
+    let data = request.registrar_dataset().unwrap().unwrap();
+    assert_eq!(
+        data.get("identifier").and_then(|v| v.as_str()),
+        Some("VATDE-123456789")
+    );
+    assert_eq!(request.registration_certificate(), Ok(None));
+    // A request with no registrar data carries none.
+    let plain = read_from(SHOP, LINK).unwrap();
+    assert_eq!(
+        plain.registrar_dataset().map(|data| data.is_none()),
+        Ok(true)
+    );
+}
+
+#[test]
+fn registrar_dataset_with_a_missing_or_refused_member_is_refused() {
+    let refusal = |old: &str, new: &str| {
+        let info = format!("[{}]", REGISTRAR.replacen(old, new, 1));
+        with_verifier_info(&info)
+            .unwrap()
+            .registrar_dataset()
+            .map(|_| ())
+    };
+    let cases = [
+        (
+            "\"identifier\": \"VATDE-123456789\"",
+            "\"identifier\": 7",
+            "identifier",
+        ),
+        (
+            "\"registryURI\": \"https://registrar.test/api\"",
+            "\"registryURI\": \"\"",
+            "registryURI",
+        ),
+        (
+            "\"intendedUseIdentifier\": \"use-1\"",
+            "\"other\": \"use-1\"",
+            "intendedUseIdentifier",
+        ),
+        (
+            "\"policyURI\": \"https://shop.test/privacy\"",
+            "\"policyURI\": 1",
+            "policyURI",
+        ),
+        (
+            "[{\"lang\": \"en\", \"content\": \"Age check\"}]",
+            "[]",
+            "srvDescription",
+        ),
+        (
+            "\"lang\": \"en\", \"content\": \"Verify age\"",
+            "\"lang\": \"eng\", \"content\": \"Verify age\"",
+            "purpose",
+        ),
+        (
+            "\"content\": \"Verify age\"",
+            "\"text\": \"Verify age\"",
+            "purpose",
+        ),
+        (
+            "\"intendedUseIdentifier\": \"use-1\"",
+            "\"intendedUseIdentifier\": \"use-1\", \"credential\": {}",
+            "credential",
+        ),
+    ];
+    for (old, new, name) in cases {
+        assert_eq!(refusal(old, new), Err(RequestError::Field(name)), "{new}");
+    }
+    // The element that names credentials, or a second one, or empty data, is refused as a whole.
+    let with_ids = REGISTRAR.replacen(
+        "\"format\": \"registrar_dataset\"",
+        "\"format\": \"registrar_dataset\", \"credential_ids\": [\"pid\"]",
+        1,
+    );
+    for info in [
+        format!("[{with_ids}]"),
+        format!("[{REGISTRAR}, {REGISTRAR}]"),
+        r#"[{"format": "registrar_dataset", "data": {}}]"#.to_owned(),
+    ] {
+        let found = with_verifier_info(&info)
+            .unwrap()
+            .registrar_dataset()
+            .map(|_| ());
+        assert_eq!(found, Err(RequestError::Field("verifier_info")), "{info}");
+    }
+}
