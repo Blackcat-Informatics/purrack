@@ -531,6 +531,16 @@ HQ8BAf8EBAMCAgQwCgYIKoZIzj0EAwIDaAAwZQIxAOJDWDIcgADwW3oI+XgTQ7HR9zzqyZ6r6XabQWcO
 agmDXcEFEQBBhDztmwIwMfh2WOR2wxfnrgqFs/Qs7LmxC93jFgXrEX+amm8G01qr9vGwHh3Ay10hqtAEaVVd\
 ";
 
+const OTHER_UNIT: &str = "\
+MIIBuzCCAWGgAwIBAgIBATAKBggqhkjOPQQDAjBTMQswCQYDVQQGEwJERTEZMBcGA1UECgwQQWNjZXNzIEF1dGhv\
+cml0eTEVMBMGA1UECwwMQW5vdGhlciBVbml0MRIwEAYDVQQDDAlBY2Nlc3MgQ0EwHhcNMjYwMTAxMDAwMDAwWhcN\
+MzAwMTAxMDAwMDAwWjBTMQswCQYDVQQGEwJERTEZMBcGA1UECgwQQWNjZXNzIEF1dGhvcml0eTEVMBMGA1UECwwM\
+QW5vdGhlciBVbml0MRIwEAYDVQQDDAlBY2Nlc3MgQ0EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQDkBskxXOR\
+RyBRXwnJ6bGuKkyst58zQT+d3Rxsm/tFwuOzDBjTMgGGrb1dzv9LFablw5DOrCseuFeYast+I/YboyYwJDASBgNV\
+HRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwICBDAKBggqhkjOPQQDAgNIADBFAiEApqkXXv1vNOPLG8ZkDb12\
+UsiUmJ+d/1Zf19Vk2cSKSn8CIElA2s2+UpZh4vIglj+DhqH4tEFBYR2nBOTgVi4LTAvD\
+";
+
 const ACCESS: &str = "\
 MIIBejCCASGgAwIBAgIBBzAKBggqhkjOPQQDAjA8MQswCQYDVQQGEwJERTEZMBcGA1UECgwQQWNjZXNzIEF1dGhv\
 cml0eTESMBAGA1UEAwwJQWNjZXNzIENBMB4XDTI2MDkwMTAwMDAwMFoXDTI2MTAwMTAwMDAwMFowMDELMAkGA1UE\
@@ -640,6 +650,7 @@ fn a_certificate_that_no_listed_authority_issued_has_no_provider() {
         ("no right to sign certificates", NO_SIGN, ACCESS),
         ("no authority", NO_CA, ACCESS),
         ("the same key with another name", RENAMED, ACCESS),
+        ("a name with another unit", OTHER_UNIT, ACCESS),
         ("an authority below the listed one", AUTHORITY, BELOW),
         ("a key on another curve", BIG_AUTHORITY, BIG_ACCESS),
         ("the authority itself", AUTHORITY, AUTHORITY),

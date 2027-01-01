@@ -175,11 +175,11 @@ fetches nothing.
 [`TrustedList::issuer_of`] finds a listed authority from a certificate that it signed directly. The
 list of annex F names the authorities that sign access certificates, so an access certificate itself
 is not in it. The authority must have the CA flag and the key usage `keyCertSign`, both certificates
-must be valid, and the signature must be ECDSA on P-256 with SHA-256. An answer says who issued the
-certificate. It does not say that the certificate is not revoked, that it is an access certificate,
-or that its holder made a request. The list can carry information that tells access certificates
-from others, and the crate does not read it. A certificate with an RSA key or signature is refused
-as unreadable.
+must be valid, and the signature must be ECDSA on P-256 with SHA-256. The issuer name must have the
+same bytes as the subject name of the authority. An answer says who issued the certificate. It does
+not say that the certificate is not revoked, that it is an access certificate, or that its holder
+made a request. The list can carry information that tells access certificates from others, and the
+crate does not read it. A certificate with an RSA key or signature is refused as unreadable.
 
 ## Revocation
 

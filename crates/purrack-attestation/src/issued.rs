@@ -5,9 +5,9 @@
 
 use purrack_exchange::UnixTime;
 use thin_rust_ecdsa::p256::{Signature, VerifyingKey};
-use thin_rust_x509::{Certificate, Name, PublicKey, SignatureAlgorithm};
+use thin_rust_x509::{Certificate, PublicKey, SignatureAlgorithm};
 
-use crate::certificate::is_valid_at;
+use crate::certificate::{is_valid_at, names};
 
 /// Whether `authority` is an authority that signed `certificate`, which is none itself, and
 /// both are valid at `now`. The signature is ECDSA on P-256 with SHA-256.
@@ -25,14 +25,18 @@ pub(crate) fn has_issued(
         && !is_ca(certificate)
         && is_valid_at(authority, now)
         && is_valid_at(certificate, now)
-        && is_same_name(authority.subject(), certificate.issuer())
+        && is_named_by(authority, certificate)
         && has_signed(authority, certificate)
 }
 
-/// Whether two names have the same attributes of the kinds that `thin-rust-x509` gives. `==` on [`Name`] also compares the place of the
-/// name in its certificate.
-fn is_same_name(one: Name<'_>, other: Name<'_>) -> bool {
-    one.attributes().eq(other.attributes())
+/// Whether the issuer name of `certificate` has the same bytes as the subject name of
+/// `authority`. The attributes that `thin-rust-x509` gives leave out other types, such as an
+/// organizational unit, and the grouping of the attributes.
+fn is_named_by(authority: &Certificate<'_>, certificate: &Certificate<'_>) -> bool {
+    match (names(authority), names(certificate)) {
+        (Some((_, subject)), Some((issuer, _))) => subject == issuer,
+        _ => false,
+    }
 }
 
 fn has_signed(authority: &Certificate<'_>, certificate: &Certificate<'_>) -> bool {

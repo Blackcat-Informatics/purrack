@@ -413,9 +413,9 @@ impl TrustedList {
     ///
     /// The signature is ECDSA on P-256 with SHA-256. A listed certificate that
     /// `thin-rust-x509` does not read, or that has a key on another curve, matches nothing. The
-    /// names are compared by country, organisation, organisation identifier and common name, in
-    /// their order, and other attributes are ignored. A path with an authority in between is not
-    /// followed.
+    /// issuer name and the subject name are the same only if their bytes are, so names that
+    /// differ only in case, spacing or the type of a string do not match. A path with an
+    /// authority in between is not followed.
     ///
     /// The answer says who issued the certificate, and not that it is an access certificate.
     /// Revocation, signed certificate timestamps, certificate policies and what the list says to

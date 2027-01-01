@@ -338,6 +338,9 @@ const QC_TYPE_SEAL: &[u8] = &[0x04, 0x00, 0x8e, 0x46, 0x01, 0x06, 0x02];
 const QC_PUBLIC_BODY: &[u8] = &[0x04, 0x00, 0x8b, 0xec, 0x4e, 0x01, 0x03];
 
 const SEQUENCE: u8 = 0x30;
+const INTEGER: u8 = 0x02;
+/// The explicit tag `[0]` of the version.
+const VERSION: u8 = 0xa0;
 const PRINTABLE_STRING: u8 = 0x13;
 const UTF8_STRING: u8 = 0x0c;
 
@@ -359,6 +362,24 @@ fn element<'a>(rest: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
     let (content, after) = after.split_at_checked(length)?;
     *rest = after;
     Some(content)
+}
+
+/// The whole content of the names of the issuer and of the subject, in that order, from the
+/// signed part of `certificate`, by RFC 5280, section 4.1.
+pub(crate) fn names<'a>(certificate: &Certificate<'a>) -> Option<(&'a [u8], &'a [u8])> {
+    let mut signed = certificate.tbs();
+    let mut fields = element(&mut signed, SEQUENCE)?;
+    if fields.first() == Some(&VERSION) {
+        element(&mut fields, VERSION)?;
+    }
+    element(&mut fields, INTEGER)?;
+    // The signature algorithm.
+    element(&mut fields, SEQUENCE)?;
+    let issuer = element(&mut fields, SEQUENCE)?;
+    // The validity period.
+    element(&mut fields, SEQUENCE)?;
+    let subject = element(&mut fields, SEQUENCE)?;
+    Some((issuer, subject))
 }
 
 /// The digest of the certificate, by RFC 7515, section 4.1.8.
