@@ -249,6 +249,10 @@ fn a_request_over_a_link_is_for_this_wallet_and_exchange() {
         wallet: Some("https://wallet.test"),
     };
     assert!(PresentationRequest::read(&known, channel, NOW).is_ok());
+    // Without a mode the answer goes in the fragment of the address.
+    let plain = LINK.replace("\"response_mode\"", "\"other\"");
+    let plain = sign(&header(SHOP), &plain.replace("CLIENT", &client));
+    assert!(PresentationRequest::read(&plain, link(&client), NOW).is_ok());
     for (old, new, name) in [
         ("\"aud\"", "\"other\"", "aud"),
         ("\"wallet_nonce\"", "\"other\"", "wallet_nonce"),

@@ -139,7 +139,8 @@ impl PresentationRequest {
     /// - For [`RequestChannel::Link`], `client_id` is the one beside the request, `aud` is the
     ///   audience of this wallet, and `wallet_nonce` is the one that the wallet sent. It is
     ///   absent if the wallet sent none, since the request is for another exchange otherwise.
-    ///   `response_mode` is there, and is not one of the Digital Credentials API.
+    ///   `response_mode` is a text that is not a mode of the Digital Credentials API. It can be
+    ///   absent, and the mode is `fragment` then, by section 5.6.
     /// - For [`RequestChannel::Browser`], `expected_origins` has the origin, and `response_mode` is
     ///   `dc_api` or `dc_api.jwt`. An `aud` can be absent, and is
     ///   `https://self-issued.me/v2` otherwise.
@@ -296,7 +297,9 @@ fn check_channel(parameters: &Object, channel: RequestChannel<'_>) -> Result<(),
                     None => !parameters.contains_key("wallet_nonce"),
                 },
             )?;
-            if text(parameters, "response_mode").is_none() {
+            // Section 5.6 gives `fragment` as the mode of a request that states none.
+            let mode = parameters.get("response_mode");
+            if mode.is_some_and(|mode| mode.as_str().is_none()) {
                 return Err(RequestError::Field("response_mode"));
             }
             require("response_mode", !is_browser_mode)
