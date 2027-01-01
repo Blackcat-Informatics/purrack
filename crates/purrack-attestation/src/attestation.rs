@@ -138,10 +138,10 @@ impl Attestation {
 /// # Errors
 /// As for [`Attestation::new`], and also for a mandatory claim that is absent, for a claim
 /// whose hiding breaks a rule, and for person identification data of the common type with a
-/// claim that needs a domestic type. [`AttestationError::Missing`] of `status` for person
+/// claim that needs a domestic type. [`AttestationError::Missing`] of `status.status_list` for person
 /// identification data and for a qualified or public-sector attestation that has no
 /// `status_list` and whose `exp` is more than 24 hours after its `nbf`, by ARF 3.0.0, Annex 2,
-/// `VCR_01b`. [`Attestation::new`] does not check this, which binds the issuer.
+/// `VCR_01b`. [`Attestation::new`] does not check this, since the rule binds the issuer.
 pub fn check_issuance(kind: Kind, issuance: &Issuance<'_>) -> Result<(), AttestationError> {
     let typ = Some(issuance.kind);
     let Issuance {
@@ -244,7 +244,7 @@ fn check_complete(
     if kind != Kind::NonQualified && !has_status_list(claims) {
         let time = |name| claims.get(name).and_then(Value::as_u64).unwrap_or_default();
         if time("exp").saturating_sub(time("nbf")) > SHORT_LIVED {
-            return Err(AttestationError::Missing("status"));
+            return Err(AttestationError::Missing("status.status_list"));
         }
     }
     if kind == Kind::Pid {

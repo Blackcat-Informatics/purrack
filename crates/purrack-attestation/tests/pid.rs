@@ -394,7 +394,7 @@ fn an_attestation_without_a_status_list_lasts_a_day_at_most() {
     let qualified = r#","sub":"s","shortLived":null,"category":"urn:etsi:esi:eaa:eu:qualified""#;
     let public = r#","sub":"s","shortLived":null,"category":"urn:etsi:esi:eaa:eu:pub",
         "issuing_authority":"DE","issuing_country":"DE""#;
-    let refused = Err(AttestationError::Missing("status"));
+    let refused = Err(AttestationError::Missing("status.status_list"));
     for (kind, claims) in [
         (Kind::Pid, object(PERSON)),
         (Kind::Qualified, age(qualified)),
@@ -413,6 +413,13 @@ fn an_attestation_without_a_status_list_lasts_a_day_at_most() {
     assert_eq!(
         check_issuance(Kind::Pid, &issuance(until(claims, day + 1))),
         Ok(())
+    );
+    // Another mechanism is no status list.
+    let mut claims = object(PERSON);
+    claims.push("status".to_owned(), json::read(r#"{"other":{}}"#).unwrap());
+    assert_eq!(
+        check_issuance(Kind::Pid, &issuance(until(claims, day + 1))),
+        refused
     );
     let other = until(age(""), day + 1);
     assert_eq!(check_issuance(Kind::NonQualified, &issuance(other)), Ok(()));
