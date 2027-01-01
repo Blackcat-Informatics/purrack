@@ -141,7 +141,7 @@ impl Attestation {
 /// claim that needs a domestic type. [`AttestationError::Missing`] of `status` for person
 /// identification data and for a qualified or public-sector attestation that has no
 /// `status_list` and whose `exp` is more than 24 hours after its `nbf`, by ARF 3.0.0, Annex 2,
-/// VCR_01b. [`Attestation::new`] does not check this, which binds the issuer.
+/// `VCR_01b`. [`Attestation::new`] does not check this, which binds the issuer.
 pub fn check_issuance(kind: Kind, issuance: &Issuance<'_>) -> Result<(), AttestationError> {
     let typ = Some(issuance.kind);
     let Issuance {
