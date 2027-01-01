@@ -17,7 +17,7 @@ European Digital Identity Wallet, over the credentials of
 | Issuer, wallet | [`IssuerCertificate::check_issuer`] | The certificate or the claims state the name and the country of the issuer |
 | Verifier | [`Attestation::new`] | A verified credential as an attestation of one [`Kind`] |
 | Verifier | [`Attestation::pid`] | A [`Pid`] with a typed view of the claims that the holder shows |
-| Verifier | [`TrustedList::read`] | The signed list of the providers of PID, with its signature and scheme checked |
+| Verifier | [`TrustedList::read`] | A signed list of providers of PID, wallets or wallet relying party access certificates, with its signature and scheme checked |
 | Verifier | [`TrustedList::provider`] | The provider whose service lists a certificate |
 | Verifier | [`TrustedList::may_state_status`] | Whether a certificate states the status of what another one signed |
 
@@ -132,6 +132,12 @@ claims `trust_anchor`, `attestation_legal_category` and `address.house_number`. 
 domestic type for each claim that it does not name. [`check_published_text`] refuses the three in
 the common type, and nothing else does.
 
+## The lists of TS 119 602
+
+`ListProfile` says which profile a list follows: `Pid` by annex D, `Wallet` by annex E, `WrpAc` by
+annex F. Each fixes the list type, the status approach, the scheme rules and the two service types,
+so a list of one profile is refused under another.
+
 ## The list of the providers of PID
 
 [`TrustedList::read`] takes the compact `JAdES` baseline B signature of the list, the DER bytes
@@ -180,8 +186,8 @@ because `thin-rust-x509` 0.1.0 does not decode distribution points.
 
 ## Limits
 
-The crate reads one trusted list, that of the providers of PID. It reads no list of the providers
-of wallets or of attestations. A certificate that [`IssuerCertificate::read`] reads is not yet one
+The crate reads the lists of annexes D, E and F of TS 119 602. It reads no list of annex G (wallet
+relying party registration), H (public sector bodies) or I (registrars). A certificate that [`IssuerCertificate::read`] reads is not yet one
 to trust, and the crate leaves these rules to the caller:
 
 - A certificate has a path to a trusted list, its signature holds, and nobody revoked it.

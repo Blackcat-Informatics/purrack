@@ -13,4 +13,4 @@ pub use attestation::{
 };
 pub use certificate::{IssuerCertificate, IssuerCertificateError, PublicBody};
 pub use pid::{PID_TYPE, Picture, Pid, PidText, Sex, check_picture};
-pub use trusted_list::{MAX_LIST_BYTES, ServiceType, TrustedList, TrustedListError};
+pub use trusted_list::{ListProfile, MAX_LIST_BYTES, ServiceType, TrustedList, TrustedListError};

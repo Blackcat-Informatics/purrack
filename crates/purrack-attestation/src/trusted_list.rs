@@ -18,15 +18,57 @@ use crate::certificate::{IssuerCertificate, IssuerCertificateError, decode_certi
 /// The most bytes that [`TrustedList::read`] takes.
 pub const MAX_LIST_BYTES: usize = 4 * 1024 * 1024;
 
-/// The values of table D.1.
-const LIST_TYPE: &str = "http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList";
-const APPROACH: &str = "http://uri.etsi.org/19602/PIDProvidersList/StatusDetn/EU";
-const RULES: &str = "http://uri.etsi.org/19602/PIDProviders/schemerules/EU";
 const TERRITORY: &str = "EU";
 
-/// The service types of table D.3.
-const ISSUANCE: &str = "http://uri.etsi.org/19602/SvcType/PID/Issuance";
-const REVOCATION: &str = "http://uri.etsi.org/19602/SvcType/PID/Revocation";
+/// Which profile of TS 119 602 a list follows. Each profile fixes the values of its scheme
+/// and its service types, so a list of one profile is refused under another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ListProfile {
+    /// The providers of person identification data, by annex D.
+    Pid,
+    /// The providers of wallet solutions, by annex E.
+    Wallet,
+    /// The providers of access certificates of wallet relying parties, by annex F.
+    WrpAc,
+}
+
+/// The values that one profile fixes: the list type, the status approach, the scheme rules and the
+/// two service types.
+struct Values {
+    list_type: &'static str,
+    approach: &'static str,
+    rules: &'static str,
+    issuance: &'static str,
+    revocation: &'static str,
+}
+
+impl ListProfile {
+    const fn values(self) -> Values {
+        match self {
+            Self::Pid => Values {
+                list_type: "http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList",
+                approach: "http://uri.etsi.org/19602/PIDProvidersList/StatusDetn/EU",
+                rules: "http://uri.etsi.org/19602/PIDProviders/schemerules/EU",
+                issuance: "http://uri.etsi.org/19602/SvcType/PID/Issuance",
+                revocation: "http://uri.etsi.org/19602/SvcType/PID/Revocation",
+            },
+            Self::Wallet => Values {
+                list_type: "http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList",
+                approach: "http://uri.etsi.org/19602/WalletProvidersList/StatusDetn/EU",
+                rules: "http://uri.etsi.org/19602/WalletProvidersList/schemerules/EU",
+                issuance: "http://uri.etsi.org/19602/SvcType/WalletSolution/Issuance",
+                revocation: "http://uri.etsi.org/19602/SvcType/WalletSolution/Revocation",
+            },
+            Self::WrpAc => Values {
+                list_type: "http://uri.etsi.org/19602/LoTEType/EUWRPACProvidersList",
+                approach: "http://uri.etsi.org/19602/WRPACProvidersList/StatusDetn/EU",
+                rules: "http://uri.etsi.org/19602/WRPACProvidersList/schemerules/EU",
+                issuance: "http://uri.etsi.org/19602/SvcType/WRPAC/Issuance",
+                revocation: "http://uri.etsi.org/19602/SvcType/WRPAC/Revocation",
+            },
+        }
+    }
+}
 
 const SECONDS_PER_DAY: i64 = 86_400;
 
@@ -186,6 +228,7 @@ impl TrustedList {
     /// The [`TrustedListError`] of the first check that fails.
     pub fn read(
         compact: &str,
+        profile: ListProfile,
         signer_der: &[u8],
         now: UnixTime,
         last_accepted: Option<u64>,
@@ -202,7 +245,8 @@ impl TrustedList {
             .and_then(Value::as_object)
             .ok_or(TrustedListError::Field("ListAndSchemeInformation"))?;
         check_signer(&signer, scheme, now)?;
-        check_scheme(scheme)?;
+        let values = profile.values();
+        check_scheme(scheme, &values)?;
         if scheme.contains_key("SchemeExtensions") {
             return Err(TrustedListError::SchemeExtension);
         }
@@ -211,7 +255,7 @@ impl TrustedList {
         Ok(Self {
             sequence_number,
             next_update,
-            providers: read_providers(list)?,
+            providers: read_providers(list, &values)?,
         })
     }
 
@@ -329,13 +373,13 @@ fn check_signer(
 }
 
 /// Check the values of table D.1 that are fixed.
-fn check_scheme(scheme: &Object) -> Result<(), TrustedListError> {
+fn check_scheme(scheme: &Object, values: &Values) -> Result<(), TrustedListError> {
     let require = |name, holds: bool| holds.then_some(()).ok_or(TrustedListError::Field(name));
     let version = scheme.get("LoTEVersionIdentifier").and_then(Value::as_u64);
     require("LoTEVersionIdentifier", version == Some(1))?;
     for (name, value) in [
-        ("LoTEType", LIST_TYPE),
-        ("StatusDeterminationApproach", APPROACH),
+        ("LoTEType", values.list_type),
+        ("StatusDeterminationApproach", values.approach),
         ("SchemeTerritory", TERRITORY),
     ] {
         require(
@@ -356,7 +400,10 @@ fn check_scheme(scheme: &Object) -> Result<(), TrustedListError> {
     let rules = entries("SchemeTypeCommunityRules");
     require(
         "SchemeTypeCommunityRules",
-        !rules.is_empty() && rules.iter().all(|rule| uri(rule).as_deref() == Some(RULES)),
+        !rules.is_empty()
+            && rules
+                .iter()
+                .all(|rule| uri(rule).as_deref() == Some(values.rules)),
     )?;
     require(
         "HistoricalInformationPeriod",
@@ -368,8 +415,9 @@ fn check_scheme(scheme: &Object) -> Result<(), TrustedListError> {
         "SchemeInformationURI",
         information.len() >= 2 && information.iter().all(|entry| uri(entry).is_some()),
     )?;
-    let is_of_this_type =
-        |qualifier: &Value| qualifier.get("LoTEType").and_then(Value::as_str) == Some(LIST_TYPE);
+    let is_of_this_type = |qualifier: &Value| {
+        qualifier.get("LoTEType").and_then(Value::as_str) == Some(values.list_type)
+    };
     let points_to_itself = entries("PointersToOtherLoTE").iter().any(|pointer| {
         let qualifiers = pointer.get("LoTEQualifiers").and_then(Value::as_array);
         qualifiers.is_some_and(|all| all.iter().any(is_of_this_type))
@@ -430,16 +478,19 @@ fn check_sequence(scheme: &Object, last_accepted: Option<u64>) -> Result<u64, Tr
 }
 
 /// The providers. A list with none has no `TrustedEntitiesList`.
-fn read_providers(list: &Value) -> Result<Vec<Provider>, TrustedListError> {
+fn read_providers(list: &Value, values: &Values) -> Result<Vec<Provider>, TrustedListError> {
     let Some(entities) = list.get("TrustedEntitiesList") else {
         return Ok(Vec::new());
     };
     let entities = entities.as_array();
     let entities = entities.ok_or(TrustedListError::Field("TrustedEntitiesList"))?;
-    entities.iter().map(read_provider).collect()
+    entities
+        .iter()
+        .map(|entity| read_provider(entity, values))
+        .collect()
 }
 
-fn read_provider(entity: &Value) -> Result<Provider, TrustedListError> {
+fn read_provider(entity: &Value, values: &Values) -> Result<Provider, TrustedListError> {
     let names = entity
         .get("TrustedEntityInformation")
         .and_then(|information| information.get("TEName"))
@@ -465,14 +516,15 @@ fn read_provider(entity: &Value) -> Result<Provider, TrustedListError> {
         services: Vec::new(),
     };
     for service in services {
-        read_service(service, &mut provider.services)?;
+        read_service(service, values, &mut provider.services)?;
     }
     Ok(provider)
 }
 
-/// Add each certificate of `service` to `into`.
+/// Add each certificate of `service` to `into`, for a service of the profile `values`.
 fn read_service(
     service: &Value,
+    values: &Values,
     into: &mut Vec<(ServiceType, Vec<u8>)>,
 ) -> Result<(), TrustedListError> {
     let information = service.get("ServiceInformation").and_then(Value::as_object);
@@ -484,8 +536,8 @@ fn read_service(
         .get("ServiceTypeIdentifier")
         .and_then(Value::as_str)
     {
-        Some(ISSUANCE) => ServiceType::Issuance,
-        Some(REVOCATION) => ServiceType::Revocation,
+        Some(found) if found == values.issuance => ServiceType::Issuance,
+        Some(found) if found == values.revocation => ServiceType::Revocation,
         _ => return Err(TrustedListError::ServiceType),
     };
     let certificates = information
