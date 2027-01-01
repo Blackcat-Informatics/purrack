@@ -9,6 +9,7 @@ use core::fmt;
 use purrack_exchange::UnixTime;
 use purrack_sdjwt::{Jws, SdJwtError};
 use purrdf_lex::json::{Object, Value};
+use thin_rust_base64::{decode_url_to_slice, decoded_url_len};
 use thin_rust_sha2::Sha256;
 
 use crate::certificate::{
@@ -207,6 +208,63 @@ impl PresentationRequest {
     pub const fn parameters(&self) -> &Object {
         &self.parameters
     }
+
+    /// The compact registration certificate that `verifier_info` carries, or `None` if the request
+    /// carries none.
+    ///
+    /// The element that carries it has the format `registration_cert` and no `credential_ids`. Its
+    /// `data` is the base64url encoding of the compact form, which this crate reads and no other
+    /// form. The caller reads it with
+    /// [`RegistrationCertificate::read`](crate::RegistrationCertificate::read), which decides
+    /// which provider to trust. Nothing here checks its signature.
+    ///
+    /// Elements of any other text format are ignored. Two registration certificates are refused,
+    /// since the request then names no one of them.
+    ///
+    /// # Errors
+    /// [`RequestError::Field`] of `verifier_info` if it is not a non-empty list of objects, if an
+    /// element has no text `format`, if the element with a registration certificate has
+    /// `credential_ids` or two such elements exist, or if `data` is not base64url of UTF-8 text.
+    pub fn registration_certificate(&self) -> Result<Option<String>, RequestError> {
+        let refused = RequestError::Field("verifier_info");
+        let Some(info) = self.parameters.get("verifier_info") else {
+            return Ok(None);
+        };
+        let elements = info
+            .as_array()
+            .filter(|list| !list.is_empty())
+            .ok_or(refused)?;
+        let mut found = None;
+        for element in elements {
+            let element = element.as_object().ok_or(refused)?;
+            let format = element
+                .get("format")
+                .and_then(Value::as_str)
+                .ok_or(refused)?;
+            if format != REGISTRATION_FORMAT {
+                continue;
+            }
+            if found.is_some() || element.contains_key("credential_ids") {
+                return Err(refused);
+            }
+            let data = element.get("data").and_then(Value::as_str).ok_or(refused)?;
+            let compact = decode_url(data)
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .ok_or(refused)?;
+            found = Some(compact);
+        }
+        Ok(found)
+    }
+}
+
+/// The `format` of the element of `verifier_info` that carries a registration certificate.
+const REGISTRATION_FORMAT: &str = "registration_cert";
+
+/// The bytes of the base64url text, or `None` if it is not one.
+fn decode_url(text: &str) -> Option<Vec<u8>> {
+    let mut bytes = vec![0; decoded_url_len(text.as_bytes()).ok()?];
+    decode_url_to_slice(text.as_bytes(), &mut bytes).ok()?;
+    Some(bytes)
 }
 
 fn text<'a>(parameters: &'a Object, name: &str) -> Option<&'a str> {

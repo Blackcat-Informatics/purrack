@@ -21,6 +21,7 @@ European Digital Identity Wallet, over the credentials of
 | Verifier | [`TrustedList::provider`] | The provider whose service lists a certificate |
 | Wallet, verifier | [`TrustedList::issuer_of`] | The provider whose listed authority signed a certificate, such as the access certificate of a wallet relying party |
 | Wallet | [`PresentationRequest::read`] | The signed request of a wallet relying party, with its signature, audience and times checked |
+| Wallet | [`PresentationRequest::registration_certificate`] | The compact registration certificate in the `verifier_info` of the request, decoded and not checked |
 | Wallet | [`RegistrationCertificate::read`] | The signed registration of a wallet relying party, with its signature, times and form checked |
 | Wallet | [`RegistrationCertificate::check_requester`] | The access certificate is that of the registered party, or of its intermediary |
 | Wallet | [`RegistrationCertificate::excess`] | What a request asks for beyond the registration |
@@ -41,6 +42,7 @@ European Digital Identity Wallet, over the credentials of
 | [ETSI TS 119 182-1 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119100_119199/11918201/01.02.01_60/ts_11918201v010201p.pdf), clauses 5 and 6.3 | The header of the signature of that list and of a registration certificate |
 | [ETSI TS 119 475 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119400_119499/119475/01.02.01_60/ts_119475v010201p.pdf), clauses 5.1, 5.2 and 6.2.6 and annex A | The registration certificate of a wallet relying party |
 | [OpenID4VP 1.0](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html), sections 5 to 7 and annexes A and B | The signed request, its credential queries and the paths of claims |
+| [ETSI TS 119 472-2 V1.3.1](https://www.etsi.org/deliver/etsi_ts/119400_119499/11947202/01.03.01_60/ts_11947202v010301p.pdf), clause 6.3.2.2 | The registration certificate in the `verifier_info` of a request, with the format `registration_cert` and its base64url data |
 | [ARF 3.0.0, Annex 2](https://eudi.dev/3.0.0/annexes/annex-2/annex-2.02-high-level-requirements-by-topic/#VCR_01b), `VCR_01b` | The longest validity without a status list |
 | [Errata of the Commission](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications) to these texts, as published on 17 December 2026 | How its conformance tests read them. See [Errata](#errata) |
 
@@ -192,7 +194,8 @@ crate does not read it. A certificate with an RSA key or signature is refused as
 A wallet relying party has two certificates. The access certificate authenticates it. The
 registration certificate states what it is registered to ask for. [`RegistrationCertificate::read`]
 takes the second one as a JSON Web Token, with the certificate of its provider that the caller
-trusts. The wallet does these steps:
+trusts. A request carries it in `verifier_info`, and [`PresentationRequest::registration_certificate`]
+returns it in that form. The wallet does these steps:
 
 1. Read the request, with [`PresentationRequest::read`]. It checks that the key of the access
    certificate signed it, and that it is for this wallet and this exchange. [`RequestChannel`] says
@@ -267,8 +270,10 @@ one to trust, and the crate leaves these rules to the caller:
 - `ServiceName` and `ServiceSupplyPoint` are not read, so the name and the address of a register,
   which annex I puts there, are neither checked nor given.
 - A request is accepted only with the client identifier prefix `x509_hash`, in the compact form and
-  with a `dcql_query`. One that also has a `scope` is refused. `verifier_info`, in which a request can
-  carry registration certificates, is not read. The caller checks the other parameters, and refuses a
+  with a `dcql_query`. One that also has a `scope` is refused. Of `verifier_info`, only the `registration_cert`
+  element is read, by [`PresentationRequest::registration_certificate`]. Its `registrar_dataset`
+  element is not read, and a request without `verifier_info` is accepted although clause 6.3.2.2
+  requires one. The caller checks the other parameters, and refuses a
   `transaction_data` that it does not know. The crate keeps no `nonce`, so it accepts the same
   request again until `exp`, or until the access certificate ends if the request has none. The caller
   decrypts an encrypted request first.
