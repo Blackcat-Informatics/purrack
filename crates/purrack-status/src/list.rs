@@ -77,6 +77,14 @@ impl StatusList {
         Ok(Self { bits, bytes })
     }
 
+    pub(crate) const fn bits(&self) -> u8 {
+        self.bits
+    }
+
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
     /// The status at `index`.
     ///
     /// The list has whole bytes, so it can reach a few indexes further than its issuer

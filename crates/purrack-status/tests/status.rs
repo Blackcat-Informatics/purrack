@@ -297,16 +297,41 @@ fn an_older_list_cannot_take_a_revocation_back() {
         newest: Some(newest),
         ..fresh(NOW)
     };
-    let newest = new.issued_at();
-    assert_eq!(
-        old.status(&reference, &seen(old.issued_at())),
-        Ok(Status::Valid)
-    );
+    let newest = new.head();
+    assert_eq!(old.status(&reference, &seen(old.head())), Ok(Status::Valid));
     assert_eq!(new.status(&reference, &seen(newest)), Ok(Status::Valid));
     assert_eq!(
         old.status(&reference, &seen(newest)),
         Err(StatusError::Superseded)
     );
+}
+
+#[test]
+fn another_list_of_the_same_second_cannot_take_a_revocation_back() {
+    let reference = reference(URI, 1);
+    let read = |bits: u8, list: &[u8], more: &str| {
+        let claims = format!(
+            r#"{{"sub":"{URI}","status_list":{{"bits":{bits},"lst":"{}"}},"iat":1790000000{more}}}"#,
+            pack(list)
+        );
+        StatusListToken::read(&signed(HEADER, &claims), &TRUST).unwrap()
+    };
+    let revoked = read(1, &[0b10, 0], "");
+    let seen = Freshness {
+        newest: Some(revoked.head()),
+        ..fresh(NOW)
+    };
+    // The same list again, also with another end.
+    let again = read(1, &[0b10, 0], r#","exp":1790000100"#);
+    assert_eq!(again.head(), revoked.head());
+    assert_eq!(again.status(&reference, &seen), Ok(Status::Invalid));
+    // Other bytes, and the same bytes as statuses of two bits, where the index is not revoked.
+    for other in [read(1, &[0, 0], ""), read(2, &[0b10, 0], "")] {
+        assert_eq!(
+            other.status(&reference, &seen),
+            Err(StatusError::Inconsistent)
+        );
+    }
 }
 
 #[test]

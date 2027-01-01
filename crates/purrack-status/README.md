@@ -25,7 +25,7 @@ list and an index in it. A verifier fetches the list, checks it and reads the bi
 | The issuer of the credential | A name that the caller gives to the issuer whose signature it checked, the same in [`Reference::of`] and [`Trust`] |
 | The time | [`Freshness::now`]. A verifier without a network needs a clock that the presenter cannot set |
 | The greatest age | [`Freshness::max_age`]. It holds even if the issuer gives the list a later end. [`Freshness::leeway`] is added to it |
-| The newest list seen | [`Freshness::newest`]. The crate keeps nothing, so the caller keeps [`StatusListToken::issued_at`] for each address and issuer of credentials, where a restored backup does not reset it |
+| The newest list seen | [`Freshness::newest`]. The crate keeps nothing, so the caller keeps the [`Head`] of the latest list for each address and issuer of credentials, where a restored backup does not reset it. Keep it after each answer with a status, also `Invalid`, and after `NoSuchIndex` |
 
 ## Rules
 
@@ -42,7 +42,10 @@ list and an index in it. A verifier fetches the list, checks it and reads the bi
 - A time is a whole number of seconds. A fraction is refused, and so is a `ttl` of 0.
 - No `Debug` output shows an address, an index or a status.
 
-Two lists with the same `iat` cannot be put in order, and both are accepted.
+Two lists with the same `iat` cannot be put in order. With the head of one, the other is refused
+unless its statuses are the same. Either can be the one with the later revocation, so after
+`Inconsistent` fetch again, and do not take the kept list as confirmed. A caller that keeps no head
+accepts both.
 
 ## Limits
 
