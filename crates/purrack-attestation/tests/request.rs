@@ -161,15 +161,8 @@ fn a_signed_request_is_compared_with_the_registration_of_its_sender() {
     let request = read_from(SHOP, LINK).unwrap();
     assert_eq!(request.access_certificate(), der(SHOP));
     // `SHOP` is also the provider of its own registration here.
-    let registration = r#"{"sub": "VATDE-123456789", "iat": 1788220800,
-        "entitlements": ["https://uri.etsi.org/19475/Entitlement/Service_Provider"],
-        "status": {"status_list": {"idx": 4, "uri": "https://provider.test/status/1"}},
-        "credentials": [{"format": "dc+sd-jwt", "meta": {"vct_values": ["urn:eudi:pid:1"]},
-          "claim": [{"path": ["age_equal_or_over", "18"]}]}]}"#;
-    let header = header(SHOP).replace("oauth-authz-req+jwt", "rc-wrp+jwt");
-    let header = header.replacen('{', r#"{"iat":1788220800,"#, 1);
     let registration =
-        RegistrationCertificate::read(&sign(&header, registration), &der(SHOP), NOW).unwrap();
+        RegistrationCertificate::read(&registration_text(), &der(SHOP), NOW).unwrap();
     let access = request.access_certificate();
     assert_eq!(registration.check_requester(access), Ok(()));
     assert_eq!(
@@ -361,5 +354,87 @@ fn a_request_outside_its_time_or_without_a_parameter_is_refused() {
     ] {
         let payload = LINK.replace("CLIENT", &client);
         assert_eq!(refusal(&payload, old, new, link(&client)), error, "{old}");
+    }
+}
+
+/// The registration certificate of `SHOP`, in compact form.
+fn registration_text() -> String {
+    let header = header(SHOP).replace("oauth-authz-req+jwt", "rc-wrp+jwt");
+    let header = header.replacen('{', r#"{"iat":1788220800,"#, 1);
+    sign(&header, REGISTRATION)
+}
+
+const REGISTRATION: &str = r#"{"sub": "VATDE-123456789", "iat": 1788220800,
+    "entitlements": ["https://uri.etsi.org/19475/Entitlement/Service_Provider"],
+    "status": {"status_list": {"idx": 4, "uri": "https://provider.test/status/1"}},
+    "credentials": [{"format": "dc+sd-jwt", "meta": {"vct_values": ["urn:eudi:pid:1"]},
+      "claim": [{"path": ["age_equal_or_over", "18"]}]}]}"#;
+
+/// The request over a link, with `verifier_info` set to the JSON list `info`.
+fn with_verifier_info(info: &str) -> Result<PresentationRequest, RequestError> {
+    let client = client(SHOP);
+    let payload =
+        LINK.replace("CLIENT", &client)
+            .replacen('{', &format!(r#"{{"verifier_info": {info},"#), 1);
+    PresentationRequest::read(&sign(&header(SHOP), &payload), link(&client), NOW)
+}
+
+#[test]
+fn a_registration_certificate_in_verifier_info_is_the_one_the_request_carries() {
+    let compact = registration_text();
+    // The registrar's element comes first, as a conforming request carries both.
+    let info = format!(
+        r#"[{{"format": "registrar_dataset", "data": {{"identifier": "VATDE-123456789"}}}},
+            {{"format": "registration_cert", "data": "{}"}}]"#,
+        url(compact.as_bytes())
+    );
+    let found = with_verifier_info(&info)
+        .unwrap()
+        .registration_certificate();
+    assert_eq!(found, Ok(Some(compact)));
+    let read = RegistrationCertificate::read(&found.unwrap().unwrap(), &der(SHOP), NOW);
+    assert!(read.is_ok());
+}
+
+#[test]
+fn a_request_without_a_registration_certificate_carries_none() {
+    let plain = read_from(SHOP, LINK).unwrap();
+    assert_eq!(plain.registration_certificate(), Ok(None));
+    // Another format is not the registration of the relying party.
+    let other = r#"[{"format": "registrar_dataset", "data": {"identifier": "VATDE-123456789"}}]"#;
+    let other = with_verifier_info(other).unwrap();
+    assert_eq!(other.registration_certificate(), Ok(None));
+}
+
+#[test]
+fn verifier_info_that_does_not_carry_one_registration_certificate_is_refused() {
+    let compact = url(registration_text().as_bytes());
+    let refused = RequestError::Field("verifier_info");
+    let found = |info: String| {
+        with_verifier_info(&info)
+            .unwrap()
+            .registration_certificate()
+    };
+    for info in [
+        "{}".to_owned(),
+        "[]".to_owned(),
+        "[1]".to_owned(),
+        r#"[{"data": "x"}]"#.to_owned(),
+        r#"[{"format": 7, "data": "x"}]"#.to_owned(),
+        format!(
+            r#"[{{"format": "registration_cert", "data": "{compact}", "credential_ids": ["pid"]}}]"#
+        ),
+        format!(
+            r#"[{{"format": "registration_cert", "data": "{compact}"}},
+                {{"format": "registration_cert", "data": "{compact}"}}]"#
+        ),
+        format!(r#"[{{"format": "registration_cert", "data": "{compact}+"}}]"#),
+        format!(
+            r#"[{{"format": "registration_cert", "data": "{}"}}]"#,
+            url(&[0xff])
+        ),
+        r#"[{"format": "registration_cert", "data": 7}]"#.to_owned(),
+    ] {
+        assert_eq!(found(info.clone()), Err(refused), "{info}");
     }
 }
