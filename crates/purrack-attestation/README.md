@@ -19,6 +19,7 @@ European Digital Identity Wallet, over the credentials of
 | Verifier | [`Attestation::pid`] | A [`Pid`] with a typed view of the claims that the holder shows |
 | Verifier | [`TrustedList::read`] | A signed list of providers of one [`ListProfile`], with its signature and scheme checked |
 | Verifier | [`TrustedList::provider`] | The provider whose service lists a certificate |
+| Wallet, verifier | [`TrustedList::issuer_of`] | The provider whose listed authority signed a certificate, such as the access certificate of a wallet relying party |
 | Verifier | [`TrustedList::may_state_status`] | Whether a certificate states the status of what another one signed |
 
 ## Sources
@@ -171,6 +172,15 @@ no history, so the list answers for the present only, and nothing once `NextUpda
 service without a type is refused, and so is a closed list, which has no next update. The crate
 fetches nothing.
 
+[`TrustedList::issuer_of`] finds a listed authority from a certificate that it signed directly. The
+list of annex F names the authorities that sign access certificates, so an access certificate itself
+is not in it. The authority must have the CA flag and the key usage `keyCertSign`, both certificates
+must be valid, and the signature must be ECDSA on P-256 with SHA-256. The issuer name must have the
+same bytes as the subject name of the authority. An answer says who issued the certificate. It does
+not say that the certificate is not revoked, that it is an access certificate, or that its holder
+made a request. The list can carry information that tells access certificates from others, and the
+crate does not read it. A certificate with an RSA key or signature is refused as unreadable.
+
 ## Revocation
 
 - **A credential.** Its claim `status` can name a status list, which
@@ -200,8 +210,10 @@ The crate reads the lists of annexes D, E, F, H and I of TS 119 602. It reads no
 one to trust, and the crate leaves these rules to the caller:
 
 - A certificate has a path to a trusted list, its signature holds, and nobody revoked it.
-  [`TrustedList::provider`] matches a listed certificate only, not one that it issued. The
-  signature on the credential is a qualified one where the kind needs that.
+  [`TrustedList::provider`] matches a listed certificate only, not one that it issued.
+  [`TrustedList::issuer_of`] follows one step and no longer path, and checks no certificate policy
+  and no signed certificate timestamp. The signature on the credential is a qualified one where the
+  kind needs that.
 - A role that a certificate states is the claim of whoever issued it, so
   [`IssuerCertificate::check_role`] does not replace the trusted list. It does not ask if the key
   is in a qualified device, which the statement `QcSSCD` claims.

@@ -19,6 +19,7 @@ purrdf-iri.workspace = true
 purrdf-lex.workspace = true
 purrdf-xsd.workspace = true
 thin-rust-base64.workspace = true
+thin-rust-ecdsa.workspace = true
 thin-rust-sha2.workspace = true
 thin-rust-x509.workspace = true
 

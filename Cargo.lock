@@ -81,6 +81,7 @@ dependencies = [
  "purrdf-lex",
  "purrdf-xsd",
  "thin-rust-base64",
+ "thin-rust-ecdsa",
  "thin-rust-sha2",
  "thin-rust-x509",
 ]

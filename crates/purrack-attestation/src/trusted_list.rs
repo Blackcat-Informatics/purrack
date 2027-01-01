@@ -11,9 +11,10 @@ use purrack_sdjwt::{Jws, SdJwtError};
 use purrdf_lex::json::{Object, Value};
 use purrdf_xsd::rfc3339::{LeapSecond, Separator, parse};
 use purrdf_xsd::temporal::{civil_from_days, days_from_civil, days_in_month};
-use thin_rust_x509::AttributeKind;
+use thin_rust_x509::{AttributeKind, Certificate, CertificateError};
 
 use crate::certificate::{IssuerCertificate, IssuerCertificateError, decode_certificate};
+use crate::issued::has_issued;
 
 /// The most bytes that [`TrustedList::read`] takes.
 pub const MAX_LIST_BYTES: usize = 4 * 1024 * 1024;
@@ -196,6 +197,8 @@ pub enum TrustedListError {
     ServiceStatus,
     /// A listed certificate is not base64.
     Certificate,
+    /// The certificate that the caller asks about cannot be read.
+    Unreadable(CertificateError),
 }
 
 impl fmt::Display for TrustedListError {
@@ -223,6 +226,7 @@ impl fmt::Display for TrustedListError {
                 f.write_str("the status of a service is not as the profile asks")
             }
             Self::Certificate => f.write_str("a listed certificate is not base64"),
+            Self::Unreadable(_) => f.write_str("the certificate cannot be read"),
         }
     }
 }
@@ -232,6 +236,7 @@ impl core::error::Error for TrustedListError {
         match self {
             Self::Form(error) => Some(error),
             Self::Signer(error) => Some(error),
+            Self::Unreadable(error) => Some(error),
             _ => None,
         }
     }
@@ -271,7 +276,8 @@ impl Provider {
 ///
 /// Neither a CRL nor OCSP is checked, for the certificate of the signer or for a listed one,
 /// because `thin-rust-x509` 0.1.0 does not decode distribution points. Nothing is fetched, and
-/// no path between certificates is built. The list is not validated against the JSON schema
+/// no path between certificates is built beyond the one step of [`TrustedList::issuer_of`]. The
+/// list is not validated against the JSON schema
 /// beyond the members that [`TrustedList::read`] checks. The header parameters `x5t#o` and
 /// `sigX5ts` are not read, so the header names the signer by `x5t#S256` or `x5c`.
 #[derive(Clone, Debug)]
@@ -394,6 +400,49 @@ impl TrustedList {
         self.check_current(now)?;
         let mut providers = self.providers.iter();
         let provider = providers.find(|provider| provider.lists(service, certificate, now));
+        Ok(provider.map(|provider| provider.name.as_str()))
+    }
+
+    /// The name of the provider whose `service` lists the authority that signed the DER
+    /// certificate `certificate` directly, or `None` if no provider does.
+    ///
+    /// This is how an access certificate of a wallet relying party matches the list of annex F,
+    /// which lists the authorities. The authority has the CA flag and the key usage
+    /// `keyCertSign`, its subject is the issuer of `certificate`, its key signed it, both are
+    /// valid at `now`, and `certificate` is no authority itself.
+    ///
+    /// The signature is ECDSA on P-256 with SHA-256. A listed certificate that
+    /// `thin-rust-x509` does not read, or that has a key on another curve, matches nothing. The
+    /// issuer name and the subject name are the same only if their bytes are, so names that
+    /// differ only in case, spacing or the type of a string do not match. A path with an
+    /// authority in between is not followed.
+    ///
+    /// The answer says who issued the certificate, and not that it is an access certificate.
+    /// Revocation, signed certificate timestamps, certificate policies and what the list says to
+    /// tell access certificates from others are not checked.
+    ///
+    /// # Errors
+    /// [`TrustedListError::Expired`], as [`TrustedList::provider`], and
+    /// [`TrustedListError::Unreadable`] if `thin-rust-x509` does not read `certificate`. That
+    /// includes one with an RSA key or signature, or with a critical extension that it does not
+    /// know.
+    pub fn issuer_of(
+        &self,
+        certificate: &[u8],
+        service: ServiceType,
+        now: UnixTime,
+    ) -> Result<Option<&str>, TrustedListError> {
+        self.check_current(now)?;
+        let certificate = Certificate::parse(certificate).map_err(TrustedListError::Unreadable)?;
+        let mut providers = self.providers.iter();
+        let provider = providers.find(|provider| {
+            provider.services.iter().any(|listed| {
+                listed.service == service
+                    && listed.since <= now.micros()
+                    && Certificate::parse(&listed.der)
+                        .is_ok_and(|authority| has_issued(&authority, &certificate, now))
+            })
+        });
         Ok(provider.map(|provider| provider.name.as_str()))
     }
 

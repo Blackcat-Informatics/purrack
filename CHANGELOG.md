@@ -36,10 +36,12 @@
   wallets, of wallet relying party access certificates, of public-sector
   attestations, and the list of registrars, by ETSI TS 119 602, annexes D to F,
   H and I, and checks their signature, scheme, next update and sequence number.
-  It names whose certificate may state the status of a provider's data, and
-  answers nothing past the next update. It checks neither a CRL nor OCSP. An
-  issuer and a wallet are refused PID and a qualified or public-sector
-  attestation that has no status list and is valid for more than 24 hours.
+  It finds the listed authority that signed a certificate, such as the access
+  certificate of a wallet relying party. It names whose certificate may state
+  the status of a provider's data, and answers nothing past the next update. It
+  checks neither a CRL nor OCSP. An issuer and a wallet are refused PID and a
+  qualified or public-sector attestation that has no status list and is valid
+  for more than 24 hours.
 - Add `purrack-solid`: a Solid client that reads a WebID profile, its storage,
   containers, type indexes, the field `WAC-Allow` and the access control document
   that a resource's `acl` link names, and the walk to the WAC document that
