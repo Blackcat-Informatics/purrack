@@ -215,8 +215,9 @@ impl PresentationRequest {
     /// The element that carries it has the format `registration_cert` and no `credential_ids`. Its
     /// `data` is the base64url encoding of the compact form, which this crate reads and no other
     /// form. The caller reads it with
-    /// [`RegistrationCertificate::read`](crate::RegistrationCertificate::read), which decides
-    /// which provider to trust. Nothing here checks its signature.
+    /// [`RegistrationCertificate::read`](crate::RegistrationCertificate::read), and passes the
+    /// certificate of a provider that the caller has selected itself. Nothing here checks its
+    /// signature, and the request does not name the provider to trust.
     ///
     /// Elements of any other text format are ignored. Two registration certificates are refused,
     /// since the request then names no one of them.
