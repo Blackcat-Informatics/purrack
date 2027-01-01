@@ -267,10 +267,11 @@ one to trust, and the crate leaves these rules to the caller:
 - `ServiceName` and `ServiceSupplyPoint` are not read, so the name and the address of a register,
   which annex I puts there, are neither checked nor given.
 - A request is accepted only with the client identifier prefix `x509_hash`, in the compact form and
-  with a `dcql_query`. `scope` is not read, and neither is `verifier_info`, in which a request can
-  carry registration certificates. The caller checks the other parameters, and refuses a
+  with a `dcql_query`. One that also has a `scope` is refused. `verifier_info`, in which a request can
+  carry registration certificates, is not read. The caller checks the other parameters, and refuses a
   `transaction_data` that it does not know. The crate keeps no `nonce`, so it accepts the same
-  request again until `exp`, or without an end if the request has none.
+  request again until `exp`, or until the access certificate ends if the request has none. The caller
+  decrypts an encrypted request first.
 - The `idx` in the `status` of a registration certificate is a JSON number, as in annex C of TS 119
   475 and in RFC 10100. The numeric string that its clause 6.2.6.1 names is refused.
 - A registration certificate in the form of a CBOR Web Token is not read. `status`, `policy_id` and

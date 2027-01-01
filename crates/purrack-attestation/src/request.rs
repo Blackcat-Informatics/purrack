@@ -111,10 +111,11 @@ impl core::error::Error for RequestError {
 /// # Limits
 ///
 /// Only the client identifier prefix `x509_hash` is accepted, and only a request in the compact
-/// form with a `dcql_query`. The caller checks the parameters that it acts on, in
+/// form with a `dcql_query`. The caller decrypts an encrypted request first. The caller checks the parameters that it acts on, in
 /// [`PresentationRequest::parameters`]. Among them are `response_type` and `response_uri`, and
 /// `transaction_data`, which a wallet that does not know it must refuse. The wallet keeps no
-/// `nonce` here, so the same request is accepted again until it expires.
+/// `nonce` here, so the same request is accepted again until it or its access certificate
+/// expires.
 #[derive(Clone, Debug)]
 pub struct PresentationRequest {
     parameters: Object,
@@ -131,14 +132,17 @@ impl PresentationRequest {
     /// - The first entry of `x5c` is a certificate that is valid at `now` and whose key signed the
     ///   request. Its key usage, if it states one, permits a signature.
     /// - `client_id` is `x509_hash:` and the SHA-256 digest of that certificate in base64url.
-    /// - `nonce` is a text that is not empty, and `dcql_query` has at least one credential query.
+    /// - `nonce` is a text of the characters of section 5.2, and `credentials` of `dcql_query` is a
+    ///   list that is not empty. There is no `scope`, `request` or `request_uri`.
     /// - `iat`, `nbf` and `exp` are optional whole seconds. Neither `iat` nor `nbf` is after `now`,
     ///   and `exp` is.
     /// - For [`RequestChannel::Link`], `client_id` is the one beside the request, `aud` is the
-    ///   audience of this wallet, and `wallet_nonce` is the one that the wallet sent, if it sent
-    ///   one. `response_mode` is not one of the Digital Credentials API.
+    ///   audience of this wallet, and `wallet_nonce` is the one that the wallet sent. It is
+    ///   absent if the wallet sent none, since the request is for another exchange otherwise.
+    ///   `response_mode` is there, and is not one of the Digital Credentials API.
     /// - For [`RequestChannel::Browser`], `expected_origins` has the origin, and `response_mode` is
-    ///   `dc_api` or `dc_api.jwt`. An `aud` is checked only if it is there.
+    ///   `dc_api` or `dc_api.jwt`. An `aud` can be absent, and is
+    ///   `https://self-issued.me/v2` otherwise.
     ///
     /// `iss` is ignored, by section 5.
     ///
@@ -161,8 +165,17 @@ impl PresentationRequest {
         check_client(parameters, &access)?;
         check_times(parameters, now)?;
         check_channel(parameters, channel)?;
-        if text(parameters, "nonce").is_none_or(str::is_empty) {
+        // Section 5.2 permits these characters.
+        let is_url_safe =
+            |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~');
+        let nonce = text(parameters, "nonce").filter(|nonce| !nonce.is_empty());
+        if !nonce.is_some_and(|nonce| nonce.bytes().all(is_url_safe)) {
             return Err(RequestError::Field("nonce"));
+        }
+        for name in ["scope", "request", "request_uri"] {
+            if parameters.contains_key(name) {
+                return Err(RequestError::Field(name));
+            }
         }
         if queries(parameters).is_empty() {
             return Err(RequestError::Field("dcql_query"));
@@ -181,7 +194,8 @@ impl PresentationRequest {
 
     /// The credential queries, for
     /// [`RegistrationCertificate::excess`](crate::RegistrationCertificate::excess). No name stands
-    /// twice in the request.
+    /// twice in the request. The form of each query is not checked here, and neither is a repeated
+    /// `id` nor `credential_sets`.
     #[must_use]
     pub fn credentials(&self) -> &[Value] {
         queries(&self.parameters)
@@ -277,8 +291,14 @@ fn check_channel(parameters: &Object, channel: RequestChannel<'_>) -> Result<(),
             require("aud", is_for(wallet.unwrap_or(ANY_WALLET)))?;
             require(
                 "wallet_nonce",
-                wallet_nonce.is_none_or(|sent| text(parameters, "wallet_nonce") == Some(sent)),
+                match wallet_nonce {
+                    Some(sent) => text(parameters, "wallet_nonce") == Some(sent),
+                    None => !parameters.contains_key("wallet_nonce"),
+                },
             )?;
+            if text(parameters, "response_mode").is_none() {
+                return Err(RequestError::Field("response_mode"));
+            }
             require("response_mode", !is_browser_mode)
         }
         RequestChannel::Browser { origin } => {

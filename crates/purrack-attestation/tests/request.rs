@@ -193,7 +193,12 @@ fn a_request_over_the_browser_is_for_its_origin() {
         read(link(&client(SHOP))),
         Err(RequestError::Replayed("aud"))
     );
-    assert_eq!(refusal(LINK, "nonce", "nonce", SHOP_ORIGIN), replayed);
+    let linked = sign(&header(SHOP), &LINK.replace("CLIENT", &client(SHOP)));
+    let linked = PresentationRequest::read(&linked, SHOP_ORIGIN, NOW);
+    assert_eq!(linked.unwrap_err(), replayed);
+    let aud = BROWSER.replacen('{', r#"{"aud": "https://self-issued.me/v2","#, 1);
+    let aud = sign(&header(SHOP), &aud.replace("CLIENT", &client(SHOP)));
+    assert!(PresentationRequest::read(&aud, SHOP_ORIGIN, NOW).is_ok());
     for (old, new, name) in [
         ("dc_api.jwt", "direct_post", "response_mode"),
         (
@@ -224,12 +229,15 @@ fn a_request_over_a_link_is_for_this_wallet_and_exchange() {
         };
         PresentationRequest::read(&text, channel, NOW).map(|_| ())
     };
-    assert_eq!(read(&client, None, None), Ok(()));
+    let sent = Some("qPmxiNFCR3QTm19POc8u");
+    assert_eq!(read(&client, sent, None), Ok(()));
     let replayed = |name| Err(RequestError::Replayed(name));
-    assert_eq!(read("x509_hash:other", None, None), replayed("client_id"));
+    assert_eq!(read("x509_hash:other", sent, None), replayed("client_id"));
     assert_eq!(read(&client, Some("other"), None), replayed("wallet_nonce"));
+    // A nonce that the wallet did not send is that of another exchange.
+    assert_eq!(read(&client, None, None), replayed("wallet_nonce"));
     assert_eq!(
-        read(&client, None, Some("https://wallet.test")),
+        read(&client, sent, Some("https://wallet.test")),
         replayed("aud")
     );
 
@@ -237,7 +245,7 @@ fn a_request_over_a_link_is_for_this_wallet_and_exchange() {
     let known = sign(&header(SHOP), &known.replace("CLIENT", &client));
     let channel = RequestChannel::Link {
         client_id: &client,
-        wallet_nonce: None,
+        wallet_nonce: sent,
         wallet: Some("https://wallet.test"),
     };
     assert!(PresentationRequest::read(&known, channel, NOW).is_ok());
@@ -320,6 +328,22 @@ fn a_request_outside_its_time_or_without_a_parameter_is_refused() {
             RequestError::Field("client_id"),
         ),
         ("\"n-0S6_WzA2Mj\"", "\"\"", RequestError::Field("nonce")),
+        ("n-0S6_WzA2Mj", "n 0", RequestError::Field("nonce")),
+        (
+            "\"nonce\"",
+            "\"scope\": \"openid\", \"nonce\"",
+            RequestError::Field("scope"),
+        ),
+        (
+            "\"nonce\"",
+            "\"request_uri\": \"https://a.test\", \"nonce\"",
+            RequestError::Field("request_uri"),
+        ),
+        (
+            "\"direct_post.jwt\"",
+            "[\"dc_api\"]",
+            RequestError::Field("response_mode"),
+        ),
         (
             "\"credentials\"",
             "\"other\"",
