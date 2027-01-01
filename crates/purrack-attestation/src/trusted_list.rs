@@ -10,11 +10,12 @@ use purrack_exchange::UnixTime;
 use purrack_sdjwt::{Jws, SdJwtError};
 use purrdf_lex::json::{Object, Value};
 use purrdf_xsd::rfc3339::{LeapSecond, Separator, parse};
-use purrdf_xsd::temporal::{civil_from_days, days_from_civil, days_in_month};
 use thin_rust_x509::{AttributeKind, Certificate, CertificateError};
 
+use crate::calendar::months_after;
 use crate::certificate::{IssuerCertificate, IssuerCertificateError, decode_certificate};
 use crate::issued::has_issued;
+use crate::jades::{JadesError, check_signature};
 
 /// The most bytes that [`TrustedList::read`] takes.
 pub const MAX_LIST_BYTES: usize = 4 * 1024 * 1024;
@@ -134,8 +135,6 @@ impl ListProfile {
     }
 }
 
-const SECONDS_PER_DAY: i64 = 86_400;
-
 /// The historical information period of a list that keeps all of its history.
 const WHOLE_HISTORY: u64 = 65_535;
 
@@ -238,6 +237,18 @@ impl core::error::Error for TrustedListError {
             Self::Signer(error) => Some(error),
             Self::Unreadable(error) => Some(error),
             _ => None,
+        }
+    }
+}
+
+impl From<JadesError> for TrustedListError {
+    fn from(error: JadesError) -> Self {
+        match error {
+            JadesError::SigningTime => Self::SigningTime,
+            JadesError::Header(name) => Self::Header(name),
+            JadesError::Signer(error) => Self::Signer(error),
+            JadesError::SignerKey => Self::SignerKey,
+            JadesError::Signature => Self::Signature,
         }
     }
 }
@@ -477,30 +488,6 @@ impl TrustedList {
     }
 }
 
-/// Check the header and the signature, and give the certificate of the signer.
-fn check_signature<'a>(
-    jws: &Jws<'_>,
-    der: &'a [u8],
-) -> Result<IssuerCertificate<'a>, TrustedListError> {
-    let header = jws.protected_header();
-    // The claimed time of signing is `iat` from 15 July 2025 on, which is before the profile.
-    if header.get("iat").and_then(Value::as_u64).is_none() {
-        return Err(TrustedListError::SigningTime);
-    }
-    // `sigD` and `b64` need `crit`, which the reader refuses, so they stand alone here.
-    for name in ["sigT", "sigD", "b64", "x5t"] {
-        if header.contains_key(name) {
-            return Err(TrustedListError::Header(name));
-        }
-    }
-    let signer = IssuerCertificate::read(header, der).map_err(TrustedListError::Signer)?;
-    let key = signer.key().ok_or(TrustedListError::SignerKey)?;
-    if !key.has_signed(jws) {
-        return Err(TrustedListError::Signature);
-    }
-    Ok(signer)
-}
-
 fn check_signer(
     signer: &IssuerCertificate<'_>,
     scheme: &Object,
@@ -597,7 +584,7 @@ fn check_scheme(scheme: &Object, values: &Values) -> Result<(), TrustedListError
 fn check_times(scheme: &Object, now: UnixTime) -> Result<UnixTime, TrustedListError> {
     let issued = date(scheme, "ListIssueDateTime")?;
     let next = date(scheme, "NextUpdate")?;
-    if next < issued || i128::from(next) > six_months_after(issued) {
+    if next < issued || i128::from(next) > months_after(issued, 6) {
         return Err(TrustedListError::Field("NextUpdate"));
     }
     // A four-digit year from 1970 on has a count of microseconds that fits.
@@ -619,19 +606,6 @@ fn date(scheme: &Object, name: &'static str) -> Result<i64, TrustedListError> {
         Some((seconds, _)) if seconds >= 0 => Ok(seconds),
         _ => Err(TrustedListError::Field(name)),
     }
-}
-
-/// The same time of day six calendar months later, or on the last day of that month if it has
-/// no such day.
-fn six_months_after(seconds: i64) -> i128 {
-    let (year, month, day) = civil_from_days(i128::from(seconds.div_euclid(SECONDS_PER_DAY)));
-    let months = month + 5;
-    // A year of a date that was read has four digits.
-    let year = i64::try_from(year).unwrap_or(i64::MAX - 1) + i64::from(months / 12);
-    let month = months % 12 + 1;
-    let day = day.min(days_in_month(year, month));
-    days_from_civil(year, month, day) * i128::from(SECONDS_PER_DAY)
-        + i128::from(seconds.rem_euclid(SECONDS_PER_DAY))
 }
 
 fn check_sequence(scheme: &Object, last_accepted: Option<u64>) -> Result<u64, TrustedListError> {

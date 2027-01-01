@@ -4,9 +4,12 @@
 #![doc = include_str!("../README.md")]
 
 mod attestation;
+mod calendar;
 mod certificate;
 mod issued;
+mod jades;
 mod pid;
+mod registration;
 mod trusted_list;
 
 pub use attestation::{
@@ -14,4 +17,7 @@ pub use attestation::{
 };
 pub use certificate::{IssuerCertificate, IssuerCertificateError, PublicBody};
 pub use pid::{PID_TYPE, Picture, Pid, PidText, Sex, check_picture};
+pub use registration::{
+    Entitlement, Excess, MAX_REGISTRATION_BYTES, RegistrationCertificate, RegistrationError,
+};
 pub use trusted_list::{ListProfile, MAX_LIST_BYTES, ServiceType, TrustedList, TrustedListError};
