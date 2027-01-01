@@ -22,6 +22,7 @@ European Digital Identity Wallet, over the credentials of
 | Wallet, verifier | [`TrustedList::issuer_of`] | The provider whose listed authority signed a certificate, such as the access certificate of a wallet relying party |
 | Wallet | [`PresentationRequest::read`] | The signed request of a wallet relying party, with its signature, audience and times checked |
 | Wallet | [`PresentationRequest::registration_certificate`] | The compact registration certificate in the `verifier_info` of the request, decoded and not checked |
+| Wallet | [`PresentationRequest::registrar_dataset`] | The registrar-provided data in the `verifier_info` of the request, with its required members checked |
 | Wallet | [`RegistrationCertificate::read`] | The signed registration of a wallet relying party, with its signature, times and form checked |
 | Wallet | [`RegistrationCertificate::check_requester`] | The access certificate is that of the registered party, or of its intermediary |
 | Wallet | [`RegistrationCertificate::excess`] | What a request asks for beyond the registration |
@@ -270,10 +271,12 @@ one to trust, and the crate leaves these rules to the caller:
 - `ServiceName` and `ServiceSupplyPoint` are not read, so the name and the address of a register,
   which annex I puts there, are neither checked nor given.
 - A request is accepted only with the client identifier prefix `x509_hash`, in the compact form and
-  with a `dcql_query`. One that also has a `scope` is refused. Of `verifier_info`, only the `registration_cert`
-  element is read, by [`PresentationRequest::registration_certificate`]. Its `registrar_dataset`
-  element is not read, and a request without `verifier_info` is accepted although clause 6.3.2.2
-  requires one. The caller checks the other parameters, and refuses a
+  with a `dcql_query`. One that also has a `scope` is refused. The `registration_cert` and
+  `registrar_dataset` elements of `verifier_info` are read by
+  [`PresentationRequest::registration_certificate`] and [`PresentationRequest::registrar_dataset`],
+  with their required members checked but not their content against the registrar's API. A request
+  without `verifier_info` is accepted although clause 6.3.2.2 requires one. The caller checks the
+  other parameters, and refuses a
   `transaction_data` that it does not know. The crate keeps no `nonce`, so it accepts the same
   request again until `exp`, or until the access certificate ends if the request has none. The caller
   decrypts an encrypted request first.

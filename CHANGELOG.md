@@ -46,7 +46,7 @@
   what a request asks for beyond the registration. It reads the signed request by
   OpenID4VP 1.0, and checks that the key of the access certificate signed it for
   this wallet and this exchange. It reads the registration certificate that the request
-  carries in `verifier_info`.
+  carries in `verifier_info`, and the registrar-provided data beside it.
 - Add `purrack-solid`: a Solid client that reads a WebID profile, its storage,
   containers, type indexes, the field `WAC-Allow` and the access control document
   that a resource's `acl` link names, and the walk to the WAC document that

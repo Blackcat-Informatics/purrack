@@ -228,21 +228,9 @@ impl PresentationRequest {
     /// `credential_ids` or two such elements exist, or if `data` is not base64url of UTF-8 text.
     pub fn registration_certificate(&self) -> Result<Option<String>, RequestError> {
         let refused = RequestError::Field("verifier_info");
-        let Some(info) = self.parameters.get("verifier_info") else {
-            return Ok(None);
-        };
-        let elements = info
-            .as_array()
-            .filter(|list| !list.is_empty())
-            .ok_or(refused)?;
         let mut found = None;
-        for element in elements {
-            let element = element.as_object().ok_or(refused)?;
-            let format = element
-                .get("format")
-                .and_then(Value::as_str)
-                .ok_or(refused)?;
-            if format != REGISTRATION_FORMAT {
+        for element in self.verifier_info()? {
+            if format_of(element) != REGISTRATION_FORMAT {
                 continue;
             }
             if found.is_some() || element.contains_key("credential_ids") {
@@ -256,10 +244,128 @@ impl PresentationRequest {
         }
         Ok(found)
     }
+
+    /// The registrar-provided data that `verifier_info` carries, or `None` if the request carries
+    /// none. The data is the object of the element whose `format` is `registrar_dataset`.
+    ///
+    /// The element has no `credential_ids`, and its `data` is a non-empty object with these
+    /// members, by ETSI TS 119 472-2 clause 6.3.2.2 and annex B.2 of ETSI TS 119 475:
+    ///
+    /// - `identifier`, `registryURI`, `intendedUseIdentifier` and `policyURI`: non-empty texts.
+    /// - `srvDescription` and `purpose`: non-empty lists of localized texts, each with a `lang` of
+    ///   two ASCII letters and a `content` text.
+    /// - `credential`, if present: a list of objects.
+    ///
+    /// The data is read as the registrar gave it. Nothing here checks it against the registrar's
+    /// API, which the caller uses to verify it.
+    ///
+    /// # Errors
+    /// [`RequestError::Field`] of `verifier_info` if the element has `credential_ids`, if two such
+    /// elements exist, or if `data` is not a non-empty object. Otherwise it is the name of the
+    /// member that is missing or refused.
+    pub fn registrar_dataset(&self) -> Result<Option<&Object>, RequestError> {
+        let refused = RequestError::Field("verifier_info");
+        let mut found = None;
+        for element in self.verifier_info()? {
+            if format_of(element) != REGISTRAR_FORMAT {
+                continue;
+            }
+            if found.is_some() || element.contains_key("credential_ids") {
+                return Err(refused);
+            }
+            let data = element
+                .get("data")
+                .and_then(Value::as_object)
+                .filter(|data| !data.is_empty())
+                .ok_or(refused)?;
+            check_registrar(data)?;
+            found = Some(data);
+        }
+        Ok(found)
+    }
+
+    /// The objects of `verifier_info`, each with a text `format`. It is empty if the request has
+    /// none. The list must not be empty, and it must be a list.
+    fn verifier_info(&self) -> Result<Vec<&Object>, RequestError> {
+        let refused = RequestError::Field("verifier_info");
+        let Some(info) = self.parameters.get("verifier_info") else {
+            return Ok(Vec::new());
+        };
+        let list = info
+            .as_array()
+            .filter(|list| !list.is_empty())
+            .ok_or(refused)?;
+        list.iter()
+            .map(|element| {
+                let element = element.as_object().ok_or(refused)?;
+                element
+                    .get("format")
+                    .and_then(Value::as_str)
+                    .ok_or(refused)?;
+                Ok(element)
+            })
+            .collect()
+    }
 }
 
 /// The `format` of the element of `verifier_info` that carries a registration certificate.
 const REGISTRATION_FORMAT: &str = "registration_cert";
+
+/// The `format` of the element of `verifier_info` that carries the registrar-provided data.
+const REGISTRAR_FORMAT: &str = "registrar_dataset";
+
+/// The text `format` of an element that [`PresentationRequest::verifier_info`] has checked.
+fn format_of(element: &Object) -> &str {
+    element
+        .get("format")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+/// Check the members of the registrar-provided data that are required, by
+/// [`PresentationRequest::registrar_dataset`].
+fn check_registrar(data: &Object) -> Result<(), RequestError> {
+    for name in [
+        "identifier",
+        "registryURI",
+        "intendedUseIdentifier",
+        "policyURI",
+    ] {
+        data.get(name)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .ok_or(RequestError::Field(name))?;
+    }
+    for name in ["srvDescription", "purpose"] {
+        check_localized(data, name)?;
+    }
+    if let Some(credential) = data.get("credential") {
+        credential
+            .as_array()
+            .filter(|list| list.iter().all(|one| one.as_object().is_some()))
+            .ok_or(RequestError::Field("credential"))?;
+    }
+    Ok(())
+}
+
+/// Check that the member `name` is a non-empty list of localized texts.
+fn check_localized(data: &Object, name: &'static str) -> Result<(), RequestError> {
+    let refused = RequestError::Field(name);
+    let list = data
+        .get(name)
+        .and_then(Value::as_array)
+        .filter(|list| !list.is_empty())
+        .ok_or(refused)?;
+    for one in list {
+        let one = one.as_object().ok_or(refused)?;
+        one.get("lang")
+            .and_then(Value::as_str)
+            .filter(|lang| lang.len() == 2 && lang.bytes().all(|byte| byte.is_ascii_alphabetic()))
+            .ok_or(refused)?;
+        one.get("content").and_then(Value::as_str).ok_or(refused)?;
+    }
+    Ok(())
+}
 
 /// The bytes of the base64url text, or `None` if it is not one.
 fn decode_url(text: &str) -> Option<Vec<u8>> {
