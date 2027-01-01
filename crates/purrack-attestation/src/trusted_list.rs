@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
-//! The lists of providers of TS 119 602 V1.1.1, annexes D to F and I, with their signature by
+//! The lists of providers of TS 119 602 V1.1.1, annexes D to F, H and I, with their signature by
 //! ETSI TS 119 182-1 V1.2.1. A [`ListProfile`] says which of them a list follows.
 
 use core::fmt;
@@ -32,6 +32,9 @@ pub enum ListProfile {
     WrpAc,
     /// The registrars of wallet relying parties and their registers, by annex I.
     Registrar,
+    /// The providers of attestations issued by or for a public sector body, by annex H. Each
+    /// service of this list states a status.
+    PubEaa,
 }
 
 /// The values that one profile fixes: the list type, the status approach, the scheme rules and the
@@ -41,6 +44,9 @@ struct Values {
     approach: &'static str,
     rules: &'static str,
     services: &'static [(&'static str, ServiceType)],
+    /// The statuses `notified` and `withdrawn`, for a profile whose services state one. Such a
+    /// list keeps a history and has no pointer to itself.
+    statuses: Option<(&'static str, &'static str)>,
 }
 
 impl ListProfile {
@@ -60,6 +66,7 @@ impl ListProfile {
                         ServiceType::Revocation,
                     ),
                 ],
+                statuses: None,
             },
             Self::Wallet => Values {
                 list_type: "http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList",
@@ -75,6 +82,7 @@ impl ListProfile {
                         ServiceType::Revocation,
                     ),
                 ],
+                statuses: None,
             },
             Self::WrpAc => Values {
                 list_type: "http://uri.etsi.org/19602/LoTEType/EUWRPACProvidersList",
@@ -90,6 +98,7 @@ impl ListProfile {
                         ServiceType::Revocation,
                     ),
                 ],
+                statuses: None,
             },
             Self::Registrar => Values {
                 list_type: "http://uri.etsi.org/19602/LoTEType/EURegistrarsAndRegistersList",
@@ -99,12 +108,35 @@ impl ListProfile {
                     "http://uri.etsi.org/19602/SvcType/Register",
                     ServiceType::Register,
                 )],
+                statuses: None,
+            },
+            Self::PubEaa => Values {
+                list_type: "http://uri.etsi.org/19602/LoTEType/EUPubEAAProvidersList",
+                approach: "http://uri.etsi.org/19602/PubEAAProvidersList/StatusDetn/EU",
+                rules: "http://uri.etsi.org/19602/PubEAAProvidersList/schemerules/EU",
+                services: &[
+                    (
+                        "http://uri.etsi.org/19602/SvcType/PubEAA/Issuance",
+                        ServiceType::Issuance,
+                    ),
+                    (
+                        "http://uri.etsi.org/19602/SvcType/PubEAA/Revocation",
+                        ServiceType::Revocation,
+                    ),
+                ],
+                statuses: Some((
+                    "http://uri.etsi.org/19602/PubEAAProvidersList/SvcStatus/notified",
+                    "http://uri.etsi.org/19602/PubEAAProvidersList/SvcStatus/withdrawn",
+                )),
             },
         }
     }
 }
 
 const SECONDS_PER_DAY: i64 = 86_400;
+
+/// The historical information period of a list that keeps all of its history.
+const WHOLE_HISTORY: u64 = 65_535;
 
 /// What a listed certificate is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -158,7 +190,8 @@ pub enum TrustedListError {
     },
     /// A service states no type, or one that the profile does not have.
     ServiceType,
-    /// A service states a status or the time that one began, which the profile does not use.
+    /// A service states a status or its time where the profile uses none, or where it uses
+    /// one, the status is absent or not of the profile.
     ServiceStatus,
     /// A listed certificate is not base64.
     Certificate,
@@ -185,7 +218,9 @@ impl fmt::Display for TrustedListError {
                 write!(f, "the sequence number {stated} is below {least}")
             }
             Self::ServiceType => f.write_str("a service has no type of the profile"),
-            Self::ServiceStatus => f.write_str("a service states a status"),
+            Self::ServiceStatus => {
+                f.write_str("the status of a service is not as the profile asks")
+            }
             Self::Certificate => f.write_str("a listed certificate is not base64"),
         }
     }
@@ -249,11 +284,12 @@ impl TrustedList {
     /// - The header names `signer_der`, and its key signed the list.
     /// - The certificate is valid at `now`. Its country is `EU` and its organisation is a name
     ///   of the scheme operator, by TS 119 602, clause 6.8.0.
-    /// - The scheme has the values of the table of the profile: D.1, E.1, F.1 or I.1. A pointer
-    ///   to the list is one whose qualifier has the list type of the profile, since the crate does
-    ///   not know the address of the list.
-    ///   `SchemeInformationURI` has at least two entries, for the information about the list and
-    ///   for its earlier instances. The crate does not compare them.
+    /// - The scheme has the values of the table of the profile: D.1, E.1, F.1, H.1 or I.1.
+    /// - Except under annex H, there is no `HistoricalInformationPeriod`, `SchemeInformationURI`
+    ///   has at least two entries, and a pointer in `PointersToOtherLoTE` has a qualifier with
+    ///   the list type of the profile, since the crate does not know the address of the list.
+    /// - Under annex H, `HistoricalInformationPeriod` is 65535, `SchemeInformationURI` has at
+    ///   least one entry and there is no `PointersToOtherLoTE`.
     /// - The scheme has no `SchemeExtensions`. TS 119 602, clause 6.3.17, asks to refuse a list
     ///   with a critical extension that is not known, and the JSON form does not say how an
     ///   extension states that it is critical.
@@ -261,8 +297,11 @@ impl TrustedList {
     ///   months after it. A closed list, with no next update, is refused. A date of issue after
     ///   `now` is not refused, and neither is such an `iat`.
     /// - `LoTESequenceNumber` is at least 1 and not below `last_accepted`.
-    /// - Each service states a type of the profile's table (D.3, E.3, F.3 or I.3) and no status. A
+    /// - Each service states a type of the profile's table (D.3, E.3, F.3, H.3 or I.3). A
     ///   service without a type is refused, since nothing says what its certificates are for.
+    /// - Except under annex H, no service states a status. Under annex H each states `notified`
+    ///   or `withdrawn` and a `StatusStartingTime`. Only a service that is `notified`, with that
+    ///   time not after `now`, lists its certificates. History entries are not read.
     ///
     /// `profile` fixes the list type, the status approach, the scheme rules and the service types
     /// that the list must have, so a list of another profile is refused.
@@ -299,7 +338,7 @@ impl TrustedList {
             sequence_number,
             profile,
             next_update,
-            providers: read_providers(list, &values)?,
+            providers: read_providers(list, &values, now)?,
         })
     }
 
@@ -456,16 +495,30 @@ fn check_scheme(scheme: &Object, values: &Values) -> Result<(), TrustedListError
                 .iter()
                 .all(|rule| uri(rule).as_deref() == Some(values.rules)),
     )?;
+    let history = scheme.get("HistoricalInformationPeriod");
+    // A profile with statuses keeps all of the history, and the others keep none.
+    let keeps_history = values.statuses.is_some();
     require(
         "HistoricalInformationPeriod",
-        !scheme.contains_key("HistoricalInformationPeriod"),
+        if keeps_history {
+            history.and_then(Value::as_u64) == Some(WHOLE_HISTORY)
+        } else {
+            history.is_none()
+        },
     )?;
-    // One address for information and one for the earlier lists.
+    // One address for information, and without a history one for the earlier lists too.
     let information = entries("SchemeInformationURI");
+    let least = if keeps_history { 1 } else { 2 };
     require(
         "SchemeInformationURI",
-        information.len() >= 2 && information.iter().all(|entry| uri(entry).is_some()),
+        information.len() >= least && information.iter().all(|entry| uri(entry).is_some()),
     )?;
+    if keeps_history {
+        return require(
+            "PointersToOtherLoTE",
+            !scheme.contains_key("PointersToOtherLoTE"),
+        );
+    }
     let is_of_this_type = |qualifier: &Value| {
         qualifier.get("LoTEType").and_then(Value::as_str) == Some(values.list_type)
     };
@@ -529,7 +582,11 @@ fn check_sequence(scheme: &Object, last_accepted: Option<u64>) -> Result<u64, Tr
 }
 
 /// The providers. A list with none has no `TrustedEntitiesList`.
-fn read_providers(list: &Value, values: &Values) -> Result<Vec<Provider>, TrustedListError> {
+fn read_providers(
+    list: &Value,
+    values: &Values,
+    now: UnixTime,
+) -> Result<Vec<Provider>, TrustedListError> {
     let Some(entities) = list.get("TrustedEntitiesList") else {
         return Ok(Vec::new());
     };
@@ -537,11 +594,15 @@ fn read_providers(list: &Value, values: &Values) -> Result<Vec<Provider>, Truste
     let entities = entities.ok_or(TrustedListError::Field("TrustedEntitiesList"))?;
     entities
         .iter()
-        .map(|entity| read_provider(entity, values))
+        .map(|entity| read_provider(entity, values, now))
         .collect()
 }
 
-fn read_provider(entity: &Value, values: &Values) -> Result<Provider, TrustedListError> {
+fn read_provider(
+    entity: &Value,
+    values: &Values,
+    now: UnixTime,
+) -> Result<Provider, TrustedListError> {
     let names = entity
         .get("TrustedEntityInformation")
         .and_then(|information| information.get("TEName"))
@@ -567,32 +628,55 @@ fn read_provider(entity: &Value, values: &Values) -> Result<Provider, TrustedLis
         services: Vec::new(),
     };
     for service in services {
-        read_service(service, values, &mut provider.services)?;
+        read_service(service, values, now, &mut provider.services)?;
     }
     Ok(provider)
 }
 
-/// Add each certificate of `service` to `into`, for a service of the profile `values`.
+/// Add each certificate of `service` to `into`, for a service of the profile `values` that is
+/// in force at `now`.
 fn read_service(
     service: &Value,
     values: &Values,
+    now: UnixTime,
     into: &mut Vec<(ServiceType, Vec<u8>)>,
 ) -> Result<(), TrustedListError> {
     let information = service.get("ServiceInformation").and_then(Value::as_object);
     let information = information.ok_or(TrustedListError::Field("ServiceInformation"))?;
-    if information.contains_key("ServiceStatus") || information.contains_key("StatusStartingTime") {
-        return Err(TrustedListError::ServiceStatus);
-    }
     let stated = information
         .get("ServiceTypeIdentifier")
         .and_then(Value::as_str);
     let mut known = values.services.iter();
     let kind = known.find(|(name, _)| stated == Some(*name));
     let kind = kind.ok_or(TrustedListError::ServiceType)?.1;
+    let in_force = match values.statuses {
+        None if information.contains_key("ServiceStatus")
+            || information.contains_key("StatusStartingTime") =>
+        {
+            return Err(TrustedListError::ServiceStatus);
+        }
+        None => true,
+        Some((notified, withdrawn)) => {
+            let status = information.get("ServiceStatus").and_then(Value::as_str);
+            if status != Some(notified) && status != Some(withdrawn) {
+                return Err(TrustedListError::ServiceStatus);
+            }
+            let start = date(information, "StatusStartingTime")?;
+            let start = u64::try_from(start).map_or(0, |start| start.saturating_mul(1_000_000));
+            status == Some(notified) && start <= now.micros()
+        }
+    };
+    if !in_force {
+        return Ok(());
+    }
     let certificates = information
         .get("ServiceDigitalIdentity")
         .and_then(|identity| identity.get("X509Certificates"))
         .and_then(Value::as_array);
+    // A profile with statuses lets a service name its key in another way, which lists nothing.
+    if certificates.is_none() && values.statuses.is_some() {
+        return Ok(());
+    }
     let certificates = certificates
         .filter(|certificates| !certificates.is_empty())
         .ok_or(TrustedListError::Field("X509Certificates"))?;
