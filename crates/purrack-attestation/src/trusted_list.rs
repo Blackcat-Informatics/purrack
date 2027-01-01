@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
-//! The lists of providers of TS 119 602 V1.1.1, annexes D to F, with their signature by ETSI TS
-//! 119 182-1 V1.2.1. A [`ListProfile`] says which of the three a list follows.
+//! The lists of providers of TS 119 602 V1.1.1, annexes D to F and I, with their signature by ETSI TS
+//! 119 182-1 V1.2.1. A [`ListProfile`] says which of them a list follows.
 
 use core::fmt;
 
@@ -30,16 +30,17 @@ pub enum ListProfile {
     Wallet,
     /// The providers of access certificates of wallet relying parties, by annex F.
     WrpAc,
+    /// The registrars of wallet relying parties and their registers, by annex I.
+    Registrar,
 }
 
 /// The values that one profile fixes: the list type, the status approach, the scheme rules and the
-/// two service types.
+/// service types.
 struct Values {
     list_type: &'static str,
     approach: &'static str,
     rules: &'static str,
-    issuance: &'static str,
-    revocation: &'static str,
+    services: &'static [(&'static str, ServiceType)],
 }
 
 impl ListProfile {
@@ -49,22 +50,55 @@ impl ListProfile {
                 list_type: "http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList",
                 approach: "http://uri.etsi.org/19602/PIDProvidersList/StatusDetn/EU",
                 rules: "http://uri.etsi.org/19602/PIDProviders/schemerules/EU",
-                issuance: "http://uri.etsi.org/19602/SvcType/PID/Issuance",
-                revocation: "http://uri.etsi.org/19602/SvcType/PID/Revocation",
+                services: &[
+                    (
+                        "http://uri.etsi.org/19602/SvcType/PID/Issuance",
+                        ServiceType::Issuance,
+                    ),
+                    (
+                        "http://uri.etsi.org/19602/SvcType/PID/Revocation",
+                        ServiceType::Revocation,
+                    ),
+                ],
             },
             Self::Wallet => Values {
                 list_type: "http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList",
                 approach: "http://uri.etsi.org/19602/WalletProvidersList/StatusDetn/EU",
                 rules: "http://uri.etsi.org/19602/WalletProvidersList/schemerules/EU",
-                issuance: "http://uri.etsi.org/19602/SvcType/WalletSolution/Issuance",
-                revocation: "http://uri.etsi.org/19602/SvcType/WalletSolution/Revocation",
+                services: &[
+                    (
+                        "http://uri.etsi.org/19602/SvcType/WalletSolution/Issuance",
+                        ServiceType::Issuance,
+                    ),
+                    (
+                        "http://uri.etsi.org/19602/SvcType/WalletSolution/Revocation",
+                        ServiceType::Revocation,
+                    ),
+                ],
             },
             Self::WrpAc => Values {
                 list_type: "http://uri.etsi.org/19602/LoTEType/EUWRPACProvidersList",
                 approach: "http://uri.etsi.org/19602/WRPACProvidersList/StatusDetn/EU",
                 rules: "http://uri.etsi.org/19602/WRPACProvidersList/schemerules/EU",
-                issuance: "http://uri.etsi.org/19602/SvcType/WRPAC/Issuance",
-                revocation: "http://uri.etsi.org/19602/SvcType/WRPAC/Revocation",
+                services: &[
+                    (
+                        "http://uri.etsi.org/19602/SvcType/WRPAC/Issuance",
+                        ServiceType::Issuance,
+                    ),
+                    (
+                        "http://uri.etsi.org/19602/SvcType/WRPAC/Revocation",
+                        ServiceType::Revocation,
+                    ),
+                ],
+            },
+            Self::Registrar => Values {
+                list_type: "http://uri.etsi.org/19602/LoTEType/EURegistrarsAndRegistersList",
+                approach: "http://uri.etsi.org/19602/RegistrarsAndRegistersList/StatusDetn/EU",
+                rules: "http://uri.etsi.org/19602/RegistrarsAndRegistersList/schemerules/EU",
+                services: &[(
+                    "http://uri.etsi.org/19602/SvcType/Register",
+                    ServiceType::Register,
+                )],
             },
         }
     }
@@ -80,6 +114,9 @@ pub enum ServiceType {
     Issuance,
     /// The service states the validity of what the list's provider issues, by the profile.
     Revocation,
+    /// A register of wallet relying parties. Its certificate verifies the signature or seal of
+    /// the registrar on the register data.
+    Register,
 }
 
 /// Why a list of providers is not accepted.
@@ -212,7 +249,7 @@ impl TrustedList {
     /// - The header names `signer_der`, and its key signed the list.
     /// - The certificate is valid at `now`. Its country is `EU` and its organisation is a name
     ///   of the scheme operator, by TS 119 602, clause 6.8.0.
-    /// - The scheme has the values of the table of the profile: D.1, E.1 or F.1. A pointer to the
+    /// - The scheme has the values of the table of the profile: D.1, E.1, F.1 or I.1. A pointer to the
     ///   list is one whose qualifier has the list type of the profile, since the crate does not
     ///   know the address of the list.
     ///   `SchemeInformationURI` has at least two entries, for the information about the list and
@@ -224,7 +261,7 @@ impl TrustedList {
     ///   months after it. A closed list, with no next update, is refused. A date of issue after
     ///   `now` is not refused, and neither is such an `iat`.
     /// - `LoTESequenceNumber` is at least 1 and not below `last_accepted`.
-    /// - Each service states a type of the profile's table (D.3, E.3 or F.3) and no status. A
+    /// - Each service states a type of the profile's table (D.3, E.3, F.3 or I.3) and no status. A
     ///   service without a type is refused, since its certificates could be for either purpose.
     ///
     /// `profile` fixes the list type, the status approach, the scheme rules and the service types
@@ -385,7 +422,7 @@ fn check_signer(
     Ok(())
 }
 
-/// Check the fixed values of the profile's table: D.1, E.1 or F.1.
+/// Check the fixed values of the profile's table: D.1, E.1, F.1 or I.1.
 fn check_scheme(scheme: &Object, values: &Values) -> Result<(), TrustedListError> {
     let require = |name, holds: bool| holds.then_some(()).ok_or(TrustedListError::Field(name));
     let version = scheme.get("LoTEVersionIdentifier").and_then(Value::as_u64);
@@ -545,14 +582,12 @@ fn read_service(
     if information.contains_key("ServiceStatus") || information.contains_key("StatusStartingTime") {
         return Err(TrustedListError::ServiceStatus);
     }
-    let kind = match information
+    let stated = information
         .get("ServiceTypeIdentifier")
-        .and_then(Value::as_str)
-    {
-        Some(found) if found == values.issuance => ServiceType::Issuance,
-        Some(found) if found == values.revocation => ServiceType::Revocation,
-        _ => return Err(TrustedListError::ServiceType),
-    };
+        .and_then(Value::as_str);
+    let mut known = values.services.iter();
+    let kind = known.find(|(name, _)| stated == Some(*name));
+    let kind = kind.ok_or(TrustedListError::ServiceType)?.1;
     let certificates = information
         .get("ServiceDigitalIdentity")
         .and_then(|identity| identity.get("X509Certificates"))
