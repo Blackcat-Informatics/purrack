@@ -178,6 +178,7 @@ dependencies = [
  "purrdf-lex",
  "thin-rust-base64",
  "thin-rust-deflate",
+ "thin-rust-sha2",
 ]
 
 [[package]]

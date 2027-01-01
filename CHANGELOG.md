@@ -24,7 +24,8 @@
 - Add `purrack-status`: the status of a credential from a Token Status List by RFC
   10100, in the form of a JSON Web Token. It checks the signature before it
   decompresses the list, and the address, the times, the greatest age and the
-  newest list seen at each use. The host fetches the list.
+  newest list seen at each use. It refuses another list of the same second as the
+  one seen. The host fetches the list.
 - Add `purrack-attestation`: person identification data of the EUDI Wallet as
   SD-JWT credentials, by Implementing Regulation (EU) 2024/2977 and PID Rulebook
   1.7, and the kinds of attestations by ETSI TS 119 472-1. A check of its own

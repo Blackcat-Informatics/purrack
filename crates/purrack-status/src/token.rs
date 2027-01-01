@@ -8,6 +8,7 @@ use core::fmt;
 use purrack_exchange::UnixTime;
 use purrack_sdjwt::{IssuerCheck, Jws, SdJwtError};
 use purrdf_lex::json::{Object, Value};
+use thin_rust_sha2::Sha256;
 
 use crate::error::StatusError;
 use crate::list::{Status, StatusList};
@@ -41,6 +42,20 @@ impl fmt::Debug for Trust<'_> {
     }
 }
 
+/// What a caller keeps of a list that it accepted, so that no other list takes its place.
+///
+/// Keep the head of the latest list for each address and issuer of credentials, where a
+/// restored backup does not reset it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Head {
+    /// When the issuer signed the list, its claim `iat`.
+    pub issued_at: u64,
+    /// The SHA-256 digest of the number of bits of a status, as one byte, and the bytes of the
+    /// decompressed list. The signature is no part of it, so the same list signed again has
+    /// the same head.
+    pub digest: [u8; 32],
+}
+
 /// How recent a list must be at the moment of its use.
 #[derive(Clone, Copy, Debug)]
 pub struct Freshness {
@@ -51,11 +66,11 @@ pub struct Freshness {
     /// The greatest age of the list since its issuer signed it, in seconds. `leeway` is added
     /// to it. It applies even if the token says that it is valid for longer.
     pub max_age: u64,
-    /// The greatest [`issued_at`](StatusListToken::issued_at) that the caller has accepted
-    /// for this address and this issuer of credentials. An older list is refused, since it can lack a later revocation. Keep
-    /// this value where a restored backup does not reset it. `None` means that the caller has
-    /// seen no such list.
-    pub newest: Option<u64>,
+    /// The [`head`](StatusListToken::head) of the latest list that the caller has accepted for
+    /// this address and this issuer of credentials. An older list is refused, and so is another
+    /// list with the same `iat`, since either can lack a revocation. `None` means that the
+    /// caller has seen no such list.
+    pub newest: Option<Head>,
 }
 
 /// A list whose signature holds, for the credentials of one issuer.
@@ -71,6 +86,7 @@ pub struct StatusListToken {
     expires: Option<u64>,
     ttl: Option<u64>,
     list: StatusList,
+    digest: [u8; 32],
 }
 
 /// Shows no address and no status.
@@ -129,14 +145,19 @@ impl StatusListToken {
         let bits = u8::try_from(bits).map_err(|_too_many| StatusError::Bits)?;
         let packed = list.get("lst").and_then(Value::as_str);
         let packed = packed.ok_or(StatusError::Claim { name })?;
+        let list = StatusList::read(bits, packed, trust.max_list_bytes)?;
+        let mut content = Sha256::new();
+        content.update(&[list.bits()]);
+        content.update(list.bytes());
         Ok(Self {
+            digest: content.finalize(),
             credential_issuer: trust.credential_issuer.to_owned(),
             subject,
             issued,
             starts,
             expires,
             ttl,
-            list: StatusList::read(bits, packed, trust.max_list_bytes)?,
+            list,
         })
     }
 
@@ -169,8 +190,13 @@ impl StatusListToken {
         {
             return Err(StatusError::Expired);
         }
-        if freshness.newest.is_some_and(|newest| self.issued < newest) {
-            return Err(StatusError::Superseded);
+        if let Some(newest) = freshness.newest {
+            if self.issued < newest.issued_at {
+                return Err(StatusError::Superseded);
+            }
+            if self.issued == newest.issued_at && self.digest != newest.digest {
+                return Err(StatusError::Inconsistent);
+            }
         }
         if now.saturating_sub(self.issued) > freshness.max_age.saturating_add(leeway) {
             return Err(StatusError::Stale);
@@ -178,10 +204,17 @@ impl StatusListToken {
         self.list.status(reference.index())
     }
 
+    /// What to keep of this list after [`status`](Self::status) accepts it, and to pass as
+    /// [`Freshness::newest`].
+    #[must_use]
+    pub const fn head(&self) -> Head {
+        Head {
+            issued_at: self.issued,
+            digest: self.digest,
+        }
+    }
+
     /// When the issuer signed the list, in seconds since the Unix epoch.
-    ///
-    /// Keep the greatest value for each address and issuer of credentials after [`status`](Self::status) accepts the
-    /// list, and pass it as [`Freshness::newest`].
     #[must_use]
     pub const fn issued_at(&self) -> u64 {
         self.issued

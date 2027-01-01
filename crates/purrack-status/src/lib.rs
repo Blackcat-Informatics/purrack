@@ -11,4 +11,4 @@ mod token;
 pub use error::StatusError;
 pub use list::{Status, StatusList};
 pub use reference::Reference;
-pub use token::{Freshness, StatusListToken, Trust};
+pub use token::{Freshness, Head, StatusListToken, Trust};

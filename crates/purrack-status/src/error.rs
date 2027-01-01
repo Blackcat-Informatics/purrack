@@ -51,6 +51,9 @@ pub enum StatusError {
     Stale,
     /// The caller has seen a newer list for this address.
     Superseded,
+    /// The caller has seen another list of the same second for this address, so the two
+    /// cannot be put in order.
+    Inconsistent,
     /// The list has no status for the index of the credential. Draft 20 of the RFC says that
     /// a verifier must reject the credential in this case.
     NoSuchIndex,
@@ -77,6 +80,7 @@ impl fmt::Display for StatusError {
             Self::NotYetValid => "the time of the status list has not come",
             Self::Stale => "the status list is too old",
             Self::Superseded => "there is a newer status list",
+            Self::Inconsistent => "another status list has the same time",
             Self::NoSuchIndex => "the status list does not reach the index",
         })
     }
