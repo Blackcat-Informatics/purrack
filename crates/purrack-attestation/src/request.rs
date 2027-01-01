@@ -251,23 +251,24 @@ impl PresentationRequest {
     /// The element has no `credential_ids`, and its `data` is a non-empty object with these
     /// members, by ETSI TS 119 472-2 clause 6.3.2.2 and annex B.2 of ETSI TS 119 475:
     ///
-    /// - `identifier`: a non-empty list of objects, each with a text `type` and a text
-    ///   `identifier`, by annex B.2.5 of ETSI TS 119 475.
-    /// - `registryURI`, `intendedUseIdentifier` and `policyURI`: non-empty texts. They are not
-    ///   checked as URIs.
+    /// - `identifier`: a non-empty list of objects, each with a non-empty text `type` and a
+    ///   non-empty text `identifier`, by annex B.2.5 of ETSI TS 119 475.
+    /// - `registryURI`, `intendedUseIdentifier` and `policyURI`: non-empty texts.
     /// - `srvDescription` and `purpose`: non-empty lists of localized texts, each with a `lang` of
-    ///   two ASCII letters and a `content` text.
-    /// - `credential`, if present: a non-empty list of objects, each with a text `format` and a
-    ///   `meta`.
+    ///   two ASCII letters and a non-empty `content` text.
+    /// - `credential`, if present: a non-empty list of objects, each with a non-empty text
+    ///   `format` and a `meta` object.
     ///
-    /// The data is returned as the request carries it. Nothing here checks it against the
-    /// registrar's API, which the caller uses to verify it.
+    /// Not checked: the `type` of an identifier as a URI, the `registryURI` and `policyURI` as
+    /// URIs, the `lang` against ISO 639, and the `claim` of a credential. The data is returned as
+    /// the request carries it. Nothing here checks it against the registrar's API, which the caller
+    /// uses to verify it.
     ///
     /// # Errors
-    /// [`RequestError::Field`] of `verifier_info` if the element has `credential_ids`, if two such
-    /// elements exist, or if `data` is not a non-empty object. Otherwise it is the name of the
-    /// member that is missing or refused, and for `identifier` or `credential` it names that
-    /// member.
+    /// [`RequestError::Field`] of `verifier_info` if `verifier_info` is not a non-empty list of
+    /// objects, if an element has no text `format`, if the registrar element has `credential_ids`,
+    /// if two such elements exist, or if its `data` is not a non-empty object. Otherwise it is the
+    /// name of the member of `data` that is missing or refused.
     pub fn registrar_dataset(&self) -> Result<Option<&Object>, RequestError> {
         let refused = RequestError::Field("verifier_info");
         let mut found = None;
@@ -366,7 +367,7 @@ fn check_registrar(data: &Object) -> Result<(), RequestError> {
                 .and_then(Value::as_str)
                 .filter(|text| !text.is_empty())
                 .ok_or(refused)?;
-            one.get("meta").ok_or(refused)?;
+            one.get("meta").and_then(Value::as_object).ok_or(refused)?;
         }
     }
     Ok(())
@@ -386,7 +387,10 @@ fn check_localized(data: &Object, name: &'static str) -> Result<(), RequestError
             .and_then(Value::as_str)
             .filter(|lang| lang.len() == 2 && lang.bytes().all(|byte| byte.is_ascii_alphabetic()))
             .ok_or(refused)?;
-        one.get("content").and_then(Value::as_str).ok_or(refused)?;
+        one.get("content")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .ok_or(refused)?;
     }
     Ok(())
 }
