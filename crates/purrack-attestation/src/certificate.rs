@@ -388,7 +388,7 @@ const DIGEST: &str = "x5t#S256";
 /// The certificate and its path, by RFC 7515, section 4.1.6.
 const CHAIN: &str = "x5c";
 
-fn decode_digest(text: &str) -> Option<[u8; 32]> {
+pub(crate) fn decode_digest(text: &str) -> Option<[u8; 32]> {
     let mut digest = [0; 32];
     if decoded_url_len(text.as_bytes()).ok()? != digest.len() {
         return None;
