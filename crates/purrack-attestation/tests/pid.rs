@@ -54,7 +54,7 @@ const POLICY: Policy<'static> = Policy {
 
 const PERSON: &str = r#"{
     "iss": "https://provider.test", "vct": "urn:eudi:pid:1", "vct#integrity": "sha256-AA==",
-    "nbf": 1789000000, "exp": 1790600000, "cnf": {"jwk": {"kty": "EC"}},
+    "nbf": 1789990000, "exp": 1790076400, "cnf": {"jwk": {"kty": "EC"}},
     "family_name": "Šimić", "given_name": "Zoë 春",
     "birthdate": "1980-02-29", "place_of_birth": {"country": "DD", "locality": "Jena"},
     "nationalities": ["FR", "QU"], "picture": "data:image/jpeg;base64,/9j/4A==",
@@ -332,7 +332,7 @@ fn domestic(mut claims: Object, types: &str) -> Object {
 fn age(more: &str) -> Object {
     object(&format!(
         r#"{{"iss":"https://ages.test","vct":"urn:test:age:1","vct#integrity":"sha256-AA==",
-            "nbf":1789000000,"exp":1790600000,"age_over_18":true{more}}}"#
+            "nbf":1789990000,"exp":1790076400,"age_over_18":true{more}}}"#
     ))
 }
 
@@ -381,6 +381,41 @@ fn an_age_that_the_wallet_computes_is_no_claim_of_the_provider() {
         verify(&own.to_text()).unwrap_err(),
         SdJwtError::IssuerSignature
     );
+}
+
+#[test]
+fn an_attestation_without_a_status_list_lasts_a_day_at_most() {
+    let until = |mut claims: Object, end: u64| {
+        claims.remove("exp");
+        claims.push("exp".to_owned(), Value::from(end));
+        claims
+    };
+    let day = 1_790_076_400;
+    let qualified = r#","sub":"s","shortLived":null,"category":"urn:etsi:esi:eaa:eu:qualified""#;
+    let public = r#","sub":"s","shortLived":null,"category":"urn:etsi:esi:eaa:eu:pub",
+        "issuing_authority":"DE","issuing_country":"DE""#;
+    let refused = Err(AttestationError::Missing("status"));
+    for (kind, claims) in [
+        (Kind::Pid, object(PERSON)),
+        (Kind::Qualified, age(qualified)),
+        (Kind::PublicSector, age(public)),
+    ] {
+        let check = |claims| check_issuance(kind, &issuance(claims));
+        assert_eq!(check(until(claims.clone(), day)), Ok(()), "{kind:?}");
+        assert_eq!(check(until(claims, day + 1)), refused, "{kind:?}");
+    }
+    // A list can revoke it, and a rulebook rules the others.
+    let mut claims = object(PERSON);
+    claims.push(
+        "status".to_owned(),
+        json::read(r#"{"status_list":{"idx":0,"uri":"https://provider.test/1"}}"#).unwrap(),
+    );
+    assert_eq!(
+        check_issuance(Kind::Pid, &issuance(until(claims, day + 1))),
+        Ok(())
+    );
+    let other = until(age(""), day + 1);
+    assert_eq!(check_issuance(Kind::NonQualified, &issuance(other)), Ok(()));
 }
 
 #[test]
