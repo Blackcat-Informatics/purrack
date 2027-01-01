@@ -404,6 +404,11 @@ fn an_attestation_without_a_status_list_lasts_a_day_at_most() {
         assert_eq!(check(until(claims.clone(), day)), Ok(()), "{kind:?}");
         assert_eq!(check(until(claims, day + 1)), refused, "{kind:?}");
     }
+    // A wallet refuses it too. The rule binds the issuer, so a verifier takes it.
+    let long = until(object(PERSON), day + 1);
+    let held = issue(long.clone(), b"provider").accept(&POLICY).unwrap();
+    assert_eq!(check_credential(Kind::Pid, &held), refused);
+    assert_eq!(take(Kind::Pid, long), Ok(Kind::Pid));
     // A list can revoke it, and a rulebook rules the others.
     let mut claims = object(PERSON);
     claims.push(
