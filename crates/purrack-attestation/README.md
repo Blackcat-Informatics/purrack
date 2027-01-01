@@ -20,6 +20,9 @@ European Digital Identity Wallet, over the credentials of
 | Verifier | [`TrustedList::read`] | A signed list of providers of one [`ListProfile`], with its signature and scheme checked |
 | Verifier | [`TrustedList::provider`] | The provider whose service lists a certificate |
 | Wallet, verifier | [`TrustedList::issuer_of`] | The provider whose listed authority signed a certificate, such as the access certificate of a wallet relying party |
+| Wallet | [`RegistrationCertificate::read`] | The signed registration of a wallet relying party, with its signature, times and form checked |
+| Wallet | [`RegistrationCertificate::check_requester`] | The access certificate is that of the registered party, or of its intermediary |
+| Wallet | [`RegistrationCertificate::excess`] | What a request asks for beyond the registration |
 | Verifier | [`TrustedList::may_state_status`] | Whether a certificate states the status of what another one signed |
 
 ## Sources
@@ -34,7 +37,9 @@ European Digital Identity Wallet, over the credentials of
 | [ETSI EN 319 412-1 V1.6.1](https://www.etsi.org/deliver/etsi_en/319400_319499/31941201/01.06.01_60/en_31941201v010601p.pdf), clause 5.1.4 | The structure of `iss_reg_id` |
 | [PID Rulebook 1.7](https://github.com/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog/blob/288d7b5d0cf6688a844bf596935fd2ae359fc9ba/rulebooks/pid/pid-rulebook.md), chapters 2 and 4 | The claims `address.house_number`, `trust_anchor` and `attestation_legal_category` |
 | [ETSI TS 119 602 V1.1.1](https://www.etsi.org/deliver/etsi_ts/119600_119699/119602/01.01.01_60/ts_119602v010101p.pdf), clause 6 and annexes D to F, H and I | The lists of the providers of PID, of wallets, of wallet relying party access certificates and of public-sector attestations, the list of registrars, and their profiles |
-| [ETSI TS 119 182-1 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119100_119199/11918201/01.02.01_60/ts_11918201v010201p.pdf), clauses 5 and 6.3 | The header of the signature of that list |
+| [ETSI TS 119 182-1 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119100_119199/11918201/01.02.01_60/ts_11918201v010201p.pdf), clauses 5 and 6.3 | The header of the signature of that list and of a registration certificate |
+| [ETSI TS 119 475 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119400_119499/119475/01.02.01_60/ts_119475v010201p.pdf), clauses 5.1, 5.2 and 6.2.6 and annex A | The registration certificate of a wallet relying party |
+| [OpenID4VP 1.0](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html), sections 6 and 7 and annex B | The credential queries of a request, and the paths of claims |
 | [ARF 3.0.0, Annex 2](https://eudi.dev/3.0.0/annexes/annex-2/annex-2.02-high-level-requirements-by-topic/#VCR_01b), `VCR_01b` | The longest validity without a status list |
 | [Errata of the Commission](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications) to these texts, as published on 17 December 2026 | How its conformance tests read them. See [Errata](#errata) |
 
@@ -181,6 +186,29 @@ not say that the certificate is not revoked, that it is an access certificate, o
 made a request. The list can carry information that tells access certificates from others, and the
 crate does not read it. A certificate with an RSA key or signature is refused as unreadable.
 
+## The registration certificate of a relying party
+
+A wallet relying party has two certificates. The access certificate authenticates it. The
+registration certificate states what it is registered to ask for. [`RegistrationCertificate::read`]
+takes the second one as a JSON Web Token, with the certificate of its provider that the caller
+trusts. The wallet then does these steps:
+
+1. Find the authority that issued the access certificate, with [`TrustedList::issuer_of`], and check
+   that the key of the access certificate signed the request. The crate does not do the second part.
+2. Link the two certificates, with [`RegistrationCertificate::check_requester`]. The identifier of
+   the organisation decides, and a different name does not matter. If the registration names an
+   intermediary, the access certificate is that of the intermediary.
+3. Compare the request, with [`RegistrationCertificate::excess`]. The answer names each credential
+   query and each claim that is not registered. The crate does not decide what the wallet does then.
+4. Read the status list that `status` names, with [`purrack-status`](../purrack-status/README.md).
+
+A registered credential without `claim` declares no claim, so each claim that a request names there
+is too much. A query that accepts several types needs the claim registered for each of them.
+
+Clause 5.2.4 names the intermediary in two ways, `intermediary.sub` and `act.sub`. The crate reads
+the first. It refuses a certificate whose `act` names another party or stands alone, so that it never
+takes a request through an intermediary for a direct one.
+
 ## Revocation
 
 - **A credential.** Its claim `status` can name a status list, which
@@ -206,7 +234,8 @@ because `thin-rust-x509` 0.1.0 does not decode distribution points.
 ## Limits
 
 The crate reads the lists of annexes D, E, F, H and I of TS 119 602. It reads no list of annex G
-(wallet relying party registration). A certificate that [`IssuerCertificate::read`] reads is not yet
+(wallet relying party registration), so the caller decides which provider of registration
+certificates to trust. A certificate that [`IssuerCertificate::read`] reads is not yet
 one to trust, and the crate leaves these rules to the caller:
 
 - A certificate has a path to a trusted list, its signature holds, and nobody revoked it.
@@ -233,6 +262,10 @@ one to trust, and the crate leaves these rules to the caller:
   annex E puts in `ServiceUniqueIdentifier`, is neither checked nor given.
 - `ServiceName` and `ServiceSupplyPoint` are not read, so the name and the address of a register,
   which annex I puts there, are neither checked nor given.
+- A registration certificate in the form of a CBOR Web Token is not read. `status`, `policy_id` and
+  the texts for display are not checked beyond the place in the status list. A relying party that is
+  a natural person is refused by [`RegistrationCertificate::check_requester`], since the reader of
+  certificates does not give the `serialNumber` that identifies it.
 - `status` is checked for its `status_list` only. Another mechanism is not checked. The form of
   `uri` is checked only as a non-empty text, not as a URI.
 - A non-qualified attestation signed with a qualified certificate cannot be told apart from one

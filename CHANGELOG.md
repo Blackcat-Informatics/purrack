@@ -41,7 +41,9 @@
   the status of a provider's data, and answers nothing past the next update. It
   checks neither a CRL nor OCSP. An issuer and a wallet are refused PID and a
   qualified or public-sector attestation that has no status list and is valid
-  for more than 24 hours.
+  for more than 24 hours. A wallet reads the registration certificate of a
+  relying party by ETSI TS 119 475, links it to the access certificate, and learns
+  what a request asks for beyond the registration.
 - Add `purrack-solid`: a Solid client that reads a WebID profile, its storage,
   containers, type indexes, the field `WAC-Allow` and the access control document
   that a resource's `acl` link names, and the walk to the WAC document that

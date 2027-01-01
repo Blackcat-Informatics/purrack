@@ -45,7 +45,7 @@ states what the work aims for.
 | [`purrack-acl`](crates/purrack-acl/README.md) | Solid access control documents, WAC and ACP, read, written and evaluated locally |
 | [`purrack-write`](crates/purrack-write/README.md) | The requests that write to a Solid pod, N3 Patch documents and the checks made before a request is sent |
 | [`purrack-sdjwt`](crates/purrack-sdjwt/README.md) | SD-JWT credentials with selective disclosure (RFC 9901): issued, held, presented and verified, with ES256 or signatures from the host, and checked against the metadata of their type |
-| [`purrack-attestation`](crates/purrack-attestation/README.md) | Attestations and person identification data of the EUDI Wallet, as SD-JWT credentials, and the signed trusted lists of TS 119 602 |
+| [`purrack-attestation`](crates/purrack-attestation/README.md) | Attestations and person identification data of the EUDI Wallet, as SD-JWT credentials, the signed trusted lists of TS 119 602, and the registration certificate of a relying party |
 | [`purrack-status`](crates/purrack-status/README.md) | The status of a credential from a signed Token Status List (RFC 10100): its signature, address, age, order and range |
 
 ## Roadmap
