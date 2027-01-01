@@ -138,7 +138,10 @@ impl Attestation {
 /// # Errors
 /// As for [`Attestation::new`], and also for a mandatory claim that is absent, for a claim
 /// whose hiding breaks a rule, and for person identification data of the common type with a
-/// claim that needs a domestic type.
+/// claim that needs a domestic type. [`AttestationError::Missing`] of `status.status_list` for person
+/// identification data and for a qualified or public-sector attestation that has no
+/// `status_list` and whose `exp` is more than 24 hours after its `nbf`, by ARF 3.0.0, Annex 2,
+/// `VCR_01b`. [`Attestation::new`] does not check this, since the rule binds the issuer.
 pub fn check_issuance(kind: Kind, issuance: &Issuance<'_>) -> Result<(), AttestationError> {
     let typ = Some(issuance.kind);
     let Issuance {
@@ -195,6 +198,9 @@ pub fn check_published_text(
     Ok(())
 }
 
+/// The longest validity, in seconds, of an attestation that no list can revoke.
+const SHORT_LIVED: u64 = 24 * 60 * 60;
+
 /// The header parameters that name the certificate of the issuer.
 const CERTIFICATE: [&str; 2] = ["x5u", "x5t#S256"];
 
@@ -234,6 +240,13 @@ fn check_complete(
             return Err(AttestationError::Missing("subAttrs.attrs"));
         }
     }
+    // A rulebook says this for a non-qualified attestation.
+    if kind != Kind::NonQualified && !has_status_list(claims) {
+        let time = |name| claims.get(name).and_then(Value::as_u64).unwrap_or_default();
+        if time("exp").saturating_sub(time("nbf")) > SHORT_LIVED {
+            return Err(AttestationError::Missing("status.status_list"));
+        }
+    }
     if kind == Kind::Pid {
         // `date_of_issuance` and `date_of_expiry` say this for a person.
         for name in ["adm_nbf", "adm_exp"] {
@@ -242,6 +255,12 @@ fn check_complete(
         pid::check_complete(claims, hideable)?;
     }
     Ok(())
+}
+
+fn has_status_list(claims: &Object) -> bool {
+    claims
+        .get("status")
+        .is_some_and(|status| status.get("status_list").is_some())
 }
 
 /// Check what an issuer and a verifier can both see.

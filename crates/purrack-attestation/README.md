@@ -34,6 +34,7 @@ European Digital Identity Wallet, over the credentials of
 | [PID Rulebook 1.7](https://github.com/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog/blob/288d7b5d0cf6688a844bf596935fd2ae359fc9ba/rulebooks/pid/pid-rulebook.md), chapters 2 and 4 | The claims `address.house_number`, `trust_anchor` and `attestation_legal_category` |
 | [ETSI TS 119 602 V1.1.1](https://www.etsi.org/deliver/etsi_ts/119600_119699/119602/01.01.01_60/ts_119602v010101p.pdf), clause 6 and annexes D to F | The lists of the providers of PID, of wallets and of wallet relying party access certificates, and their profiles |
 | [ETSI TS 119 182-1 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119100_119199/11918201/01.02.01_60/ts_11918201v010201p.pdf), clauses 5 and 6.3 | The header of the signature of that list |
+| [ARF 3.0.0, Annex 2](https://eudi.dev/3.0.0/annexes/annex-2/annex-2.02-high-level-requirements-by-topic/#VCR_01b), `VCR_01b` | The longest validity without a status list |
 | [Errata of the Commission](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications) to these texts, as published on 17 December 2026 | How its conformance tests read them. See [Errata](#errata) |
 
 ## Rules for every kind
@@ -46,6 +47,9 @@ European Digital Identity Wallet, over the credentials of
 - `nbf` and `exp` are mandatory. `aud` is not allowed.
 - `oneTime` and `shortLived` have the value null. No attestation has both `status` and
   `shortLived`. A qualified or public-sector one has one of them.
+- PID and a qualified or public-sector attestation without `status_list` are valid for at most 24
+  hours, from `nbf` to `exp`, by `VCR_01b` of ARF 3.0.0. [`check_issuance`] and [`check_credential`]
+  ask for this. [`Attestation::new`] does not, since the rule binds the issuer.
 - The holder cannot hide a claim of [`NEVER_HIDEABLE`](purrack_sdjwt::NEVER_HIDEABLE). The rule
   that the holder cannot hide `oneTime` or `shortLived` is the crate's own, since each states the
   issuer's choice of use.
@@ -214,7 +218,7 @@ to trust, and the crate leaves these rules to the caller:
   signed with another, so its `x5c` rule is not applied.
 
 It also does not check the content of `evidence`, whether every attribute is about the subject, or
-the duration of a short-lived attestation. It does not read a status list, which
+the duration of a non-qualified short-lived attestation. It does not read a status list, which
 `purrack-status` does. It also does not read the mdoc encoding of PID
 or a mobile driving licence. Type metadata is checked by
 [`TypeMetadata`](purrack_sdjwt::TypeMetadata).
