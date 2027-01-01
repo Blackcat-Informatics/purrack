@@ -4,9 +4,11 @@
 //! A synthetic list of providers of person identification data, and what a verifier does not
 //! accept.
 //!
-//! OpenSSL 4.1.1 made the certificates below for synthetic subjects. Each is valid from
-//! 2026-01-01 00:00:00 to 2028-02-29 23:59:59. Except for `CURVE`, their key is that of
-//! appendix A.3 of RFC 7515.
+//! OpenSSL 4.1.1 made the certificates below for synthetic subjects. `SEAL`, `CURVE`,
+//! `PERSON` and `COMMISSION` are valid from 2026-01-01 00:00:00 to 2028-02-29 23:59:59,
+//! and except for `CURVE` their key is that of appendix A.3 of RFC 7515. The authorities for
+//! access certificates and what they issued have keys made for them. Those authorities are valid
+//! from 2026 to 2030, except `ENDED`, and the certificates that they issued in September 2026.
 
 #![expect(clippy::unwrap_used, reason = "a failed step fails its test")]
 
@@ -79,7 +81,8 @@ const NOW: UnixTime = UnixTime::from_micros(1_790_000_000_000_000);
 /// 2027-03-01T00:00:00Z, the next update of `LIST`.
 const NEXT: u64 = 1_803_859_200_000_000;
 
-/// The certificates of the two services are only bytes, since a listed one is not read.
+/// The certificates of the two services are only bytes, since a match of bytes does
+/// not read a listed one.
 const LIST: &str = r#"{"LoTE": {
   "ListAndSchemeInformation": {
     "LoTEVersionIdentifier": 1,
@@ -556,6 +559,25 @@ S09JxoIVscYrn8p8PGtCUsSLfsFykaqfX6WWxVdbaD5N3oQCMQCOAxhGoedmfJi9R6o1Go/M/ZsoJS8o
 rh9FoxUja8zftyP7Uch/MVvr/TU=\
 ";
 
+const ENDED: &str = "\
+MIIBjTCCATOgAwIBAgIBATAKBggqhkjOPQQDAjA8MQswCQYDVQQGEwJERTEZMBcGA1UECgwQQWNjZXNzIEF1dGhv\
+cml0eTESMBAGA1UEAwwJQWNjZXNzIENBMB4XDTI2MDEwMTAwMDAwMFoXDTI2MDkxNTAwMDAwMFowPDELMAkGA1UE\
+BhMCREUxGTAXBgNVBAoMEEFjY2VzcyBBdXRob3JpdHkxEjAQBgNVBAMMCUFjY2VzcyBDQTBZMBMGByqGSM49AgEG\
+CCqGSM49AwEHA0IABAOQGyTFc5FHIFFfCcnpsa4qTKy3nzNBP53dHGyb+0XC47MMGNMyAYatvV3O/0sVpuXDkM6s\
+Kx64V5hqy34j9hujJjAkMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49BAMCA0gA\
+MEUCIG2IdftIopm6AzsJDMbPR7MTaeMnGzdc5LopOZcJ6Yx4AiEAjL4Dc/7mGv+vG9KM32tK7nMu2dx0kW33z66B\
+QfB/5bw=\
+";
+
+const PADDED: &str = "\
+MIIBfDCCASGgAwIBAgIBBzAKBggqhkjOPQQDAjA8MQswCQYDVQQGEwJERTEZMBcGA1UECgwQQWNjZXNzIEF1dGhv\
+cml0eTESMBAGA1UEAwwJQWNjZXNzIENBMB4XDTI2MDkwMTAwMDAwMFoXDTI2MTAwMTAwMDAwMFowMDELMAkGA1UE\
+BhMCREUxDTALBgNVBAoMBFNob3AxEjAQBgNVBAMMCXNob3AudGVzdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IA\
+BIReXDH2FV2YmjfCHBZZPr4BVVb+EEBNiJpDUNiR5RUltRek9lfsRJWf9AfXvNv/EWBQ8lFdoycsPjA1g5D2Giij\
+IDAeMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMAoGCCqGSM49BAMCA0kAMEYCIQDO5sW20OyeI3+Opukw\
+vJQQwecs5sqqE9GjZzbe7IoiOAIhAJIIrMjV9V+P5r4HnQDEvkRDRy2haa0iYtxgyeXfO6mn\
+";
+
 /// `LIST` in the form of annex F, whose provider issues with this certificate.
 fn access_list(authority: &str) -> TrustedList {
     let list = LIST
@@ -578,6 +600,9 @@ fn a_listed_authority_is_found_from_the_certificate_that_it_issued() {
     assert_eq!(find(ServiceType::Issuance, NOW), Ok(Some("Identity")));
     assert_eq!(list.provider(&access, ServiceType::Issuance, NOW), Ok(None));
     assert_eq!(find(ServiceType::Revocation, NOW), Ok(None));
+    // Here `r` and `s` each have a zero in front.
+    let padded = list.issuer_of(&der(PADDED), ServiceType::Issuance, NOW);
+    assert_eq!(padded, Ok(Some("Identity")));
     // The access certificate ends before the list does.
     let ended = UnixTime::from_micros(1_791_000_000_000_000);
     assert_eq!(find(ServiceType::Issuance, ended), Ok(None));
@@ -587,6 +612,20 @@ fn a_listed_authority_is_found_from_the_certificate_that_it_issued() {
     );
     let unread = list.issuer_of(&[1, 2, 3], ServiceType::Issuance, NOW);
     assert!(matches!(unread, Err(TrustedListError::Unreadable(_))));
+}
+
+#[test]
+fn a_listed_authority_counts_from_the_start_of_its_status() {
+    let list = pub_eaa_list().replace("AQID", AUTHORITY);
+    let find = |list: &str| {
+        let list = read_as(list, ListProfile::PubEaa).unwrap();
+        let found = list.issuer_of(&der(ACCESS), ServiceType::Issuance, NOW);
+        found.unwrap().map(str::to_owned)
+    };
+    assert_eq!(find(&list).as_deref(), Some("Identity"));
+    let start = r#""StatusStartingTime": "2026-09-01T00:00:00Z""#;
+    let later = list.replacen(start, r#""StatusStartingTime": "2027-01-01T00:00:00Z""#, 1);
+    assert_eq!(find(&later), None);
 }
 
 #[test]
@@ -604,6 +643,7 @@ fn a_certificate_that_no_listed_authority_issued_has_no_provider() {
         ("an authority below the listed one", AUTHORITY, BELOW),
         ("a key on another curve", BIG_AUTHORITY, BIG_ACCESS),
         ("the authority itself", AUTHORITY, AUTHORITY),
+        ("an authority whose period is over", ENDED, ACCESS),
     ] {
         assert_eq!(find(authority, &der(certificate)), None, "{name}");
     }

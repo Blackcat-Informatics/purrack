@@ -276,7 +276,8 @@ impl Provider {
 ///
 /// Neither a CRL nor OCSP is checked, for the certificate of the signer or for a listed one,
 /// because `thin-rust-x509` 0.1.0 does not decode distribution points. Nothing is fetched, and
-/// no path between certificates is built. The list is not validated against the JSON schema
+/// no path between certificates is built beyond the one step of [`TrustedList::issuer_of`]. The
+/// list is not validated against the JSON schema
 /// beyond the members that [`TrustedList::read`] checks. The header parameters `x5t#o` and
 /// `sigX5ts` are not read, so the header names the signer by `x5t#S256` or `x5c`.
 #[derive(Clone, Debug)]
@@ -412,13 +413,19 @@ impl TrustedList {
     ///
     /// The signature is ECDSA on P-256 with SHA-256. A listed certificate that
     /// `thin-rust-x509` does not read, or that has a key on another curve, matches nothing. The
-    /// names are compared by the attributes that `thin-rust-x509` gives. Revocation, signed
-    /// certificate timestamps and certificate policies are not checked, and a path with an
-    /// authority in between is not followed.
+    /// names are compared by country, organisation, organisation identifier and common name, in
+    /// their order, and other attributes are ignored. A path with an authority in between is not
+    /// followed.
+    ///
+    /// The answer says who issued the certificate, and not that it is an access certificate.
+    /// Revocation, signed certificate timestamps, certificate policies and what the list says to
+    /// tell access certificates from others are not checked.
     ///
     /// # Errors
     /// [`TrustedListError::Expired`], as [`TrustedList::provider`], and
-    /// [`TrustedListError::Unreadable`] if `certificate` cannot be read.
+    /// [`TrustedListError::Unreadable`] if `thin-rust-x509` does not read `certificate`. That
+    /// includes one with an RSA key or signature, or with a critical extension that it does not
+    /// know.
     pub fn issuer_of(
         &self,
         certificate: &[u8],

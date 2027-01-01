@@ -5,7 +5,7 @@
 
 use purrack_exchange::UnixTime;
 use thin_rust_ecdsa::p256::{Signature, VerifyingKey};
-use thin_rust_x509::{Certificate, Name, PublicKey};
+use thin_rust_x509::{Certificate, Name, PublicKey, SignatureAlgorithm};
 
 use crate::certificate::is_valid_at;
 
@@ -29,13 +29,16 @@ pub(crate) fn has_issued(
         && has_signed(authority, certificate)
 }
 
-/// Whether two names have the same attributes. `==` on [`Name`] also compares the place of the
+/// Whether two names have the same attributes of the kinds that `thin-rust-x509` gives. `==` on [`Name`] also compares the place of the
 /// name in its certificate.
 fn is_same_name(one: Name<'_>, other: Name<'_>) -> bool {
     one.attributes().eq(other.attributes())
 }
 
 fn has_signed(authority: &Certificate<'_>, certificate: &Certificate<'_>) -> bool {
+    if certificate.signature_algorithm() != SignatureAlgorithm::EcdsaSha256 {
+        return false;
+    }
     let Some(key) = key(authority.public_key()) else {
         return false;
     };
