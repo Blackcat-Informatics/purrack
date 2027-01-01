@@ -20,6 +20,7 @@ European Digital Identity Wallet, over the credentials of
 | Verifier | [`TrustedList::read`] | A signed list of providers of one [`ListProfile`], with its signature and scheme checked |
 | Verifier | [`TrustedList::provider`] | The provider whose service lists a certificate |
 | Wallet, verifier | [`TrustedList::issuer_of`] | The provider whose listed authority signed a certificate, such as the access certificate of a wallet relying party |
+| Wallet | [`PresentationRequest::read`] | The signed request of a wallet relying party, with its signature, audience and times checked |
 | Wallet | [`RegistrationCertificate::read`] | The signed registration of a wallet relying party, with its signature, times and form checked |
 | Wallet | [`RegistrationCertificate::check_requester`] | The access certificate is that of the registered party, or of its intermediary |
 | Wallet | [`RegistrationCertificate::excess`] | What a request asks for beyond the registration |
@@ -39,7 +40,7 @@ European Digital Identity Wallet, over the credentials of
 | [ETSI TS 119 602 V1.1.1](https://www.etsi.org/deliver/etsi_ts/119600_119699/119602/01.01.01_60/ts_119602v010101p.pdf), clause 6 and annexes D to F, H and I | The lists of the providers of PID, of wallets, of wallet relying party access certificates and of public-sector attestations, the list of registrars, and their profiles |
 | [ETSI TS 119 182-1 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119100_119199/11918201/01.02.01_60/ts_11918201v010201p.pdf), clauses 5 and 6.3 | The header of the signature of that list and of a registration certificate |
 | [ETSI TS 119 475 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119400_119499/119475/01.02.01_60/ts_119475v010201p.pdf), clauses 5.1, 5.2 and 6.2.6 and annex A | The registration certificate of a wallet relying party |
-| [OpenID4VP 1.0](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html), sections 6 and 7 and annex B | The credential queries of a request, and the paths of claims |
+| [OpenID4VP 1.0](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html), sections 5 to 7 and annexes A and B | The signed request, its credential queries and the paths of claims |
 | [ARF 3.0.0, Annex 2](https://eudi.dev/3.0.0/annexes/annex-2/annex-2.02-high-level-requirements-by-topic/#VCR_01b), `VCR_01b` | The longest validity without a status list |
 | [Errata of the Commission](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications) to these texts, as published on 17 December 2026 | How its conformance tests read them. See [Errata](#errata) |
 
@@ -186,21 +187,23 @@ not say that the certificate is not revoked, that it is an access certificate, o
 made a request. The list can carry information that tells access certificates from others, and the
 crate does not read it. A certificate with an RSA key or signature is refused as unreadable.
 
-## The registration certificate of a relying party
+## The request of a relying party and its registration
 
 A wallet relying party has two certificates. The access certificate authenticates it. The
 registration certificate states what it is registered to ask for. [`RegistrationCertificate::read`]
 takes the second one as a JSON Web Token, with the certificate of its provider that the caller
-trusts. The wallet then does these steps:
+trusts. The wallet does these steps:
 
-1. Find the authority that issued the access certificate, with [`TrustedList::issuer_of`], and check
-   that the key of the access certificate signed the request. The crate does not do the second part.
-2. Link the two certificates, with [`RegistrationCertificate::check_requester`]. The identifier of
+1. Read the request, with [`PresentationRequest::read`]. It checks that the key of the access
+   certificate signed it, and that it is for this wallet and this exchange. [`RequestChannel`] says
+   how the request came, since a link and the Digital Credentials API have different checks.
+2. Find the authority that issued the access certificate, with [`TrustedList::issuer_of`].
+3. Link the two certificates, with [`RegistrationCertificate::check_requester`]. The identifier of
    the organisation decides, and a different name does not matter. If the registration names an
    intermediary, the access certificate is that of the intermediary.
-3. Compare the request, with [`RegistrationCertificate::excess`]. The answer names each credential
+4. Compare the request, with [`RegistrationCertificate::excess`]. The answer names each credential
    query and each claim that is not registered. The crate does not decide what the wallet does then.
-4. Read the status list that `status` names, with [`purrack-status`](../purrack-status/README.md).
+5. Read the status list that `status` names, with [`purrack-status`](../purrack-status/README.md).
 
 A registered credential without `claim` declares no claim, so each claim that a request names there
 is too much. A query that accepts several types needs the claim registered for each of them. A query
@@ -263,6 +266,12 @@ one to trust, and the crate leaves these rules to the caller:
   annex E puts in `ServiceUniqueIdentifier`, is neither checked nor given.
 - `ServiceName` and `ServiceSupplyPoint` are not read, so the name and the address of a register,
   which annex I puts there, are neither checked nor given.
+- A request is accepted only with the client identifier prefix `x509_hash`, in the compact form and
+  with a `dcql_query`. One that also has a `scope` is refused. `verifier_info`, in which a request can
+  carry registration certificates, is not read. The caller checks the other parameters, and refuses a
+  `transaction_data` that it does not know. The crate keeps no `nonce`, so it accepts the same
+  request again until `exp`, or until the access certificate ends if the request has none. The caller
+  decrypts an encrypted request first.
 - The `idx` in the `status` of a registration certificate is a JSON number, as in annex C of TS 119
   475 and in RFC 10100. The numeric string that its clause 6.2.6.1 names is refused.
 - A registration certificate in the form of a CBOR Web Token is not read. `status`, `policy_id` and
