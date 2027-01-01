@@ -251,18 +251,23 @@ impl PresentationRequest {
     /// The element has no `credential_ids`, and its `data` is a non-empty object with these
     /// members, by ETSI TS 119 472-2 clause 6.3.2.2 and annex B.2 of ETSI TS 119 475:
     ///
-    /// - `identifier`, `registryURI`, `intendedUseIdentifier` and `policyURI`: non-empty texts.
+    /// - `identifier`: a non-empty list of objects, each with a text `type` and a text
+    ///   `identifier`, by annex B.2.5 of ETSI TS 119 475.
+    /// - `registryURI`, `intendedUseIdentifier` and `policyURI`: non-empty texts. They are not
+    ///   checked as URIs.
     /// - `srvDescription` and `purpose`: non-empty lists of localized texts, each with a `lang` of
     ///   two ASCII letters and a `content` text.
-    /// - `credential`, if present: a list of objects.
+    /// - `credential`, if present: a non-empty list of objects, each with a text `format` and a
+    ///   `meta`.
     ///
-    /// The data is read as the registrar gave it. Nothing here checks it against the registrar's
-    /// API, which the caller uses to verify it.
+    /// The data is returned as the request carries it. Nothing here checks it against the
+    /// registrar's API, which the caller uses to verify it.
     ///
     /// # Errors
     /// [`RequestError::Field`] of `verifier_info` if the element has `credential_ids`, if two such
     /// elements exist, or if `data` is not a non-empty object. Otherwise it is the name of the
-    /// member that is missing or refused.
+    /// member that is missing or refused, and for `identifier` or `credential` it names that
+    /// member.
     pub fn registrar_dataset(&self) -> Result<Option<&Object>, RequestError> {
         let refused = RequestError::Field("verifier_info");
         let mut found = None;
@@ -325,12 +330,22 @@ fn format_of(element: &Object) -> &str {
 /// Check the members of the registrar-provided data that are required, by
 /// [`PresentationRequest::registrar_dataset`].
 fn check_registrar(data: &Object) -> Result<(), RequestError> {
-    for name in [
-        "identifier",
-        "registryURI",
-        "intendedUseIdentifier",
-        "policyURI",
-    ] {
+    let refused = RequestError::Field("identifier");
+    let identifiers = data
+        .get("identifier")
+        .and_then(Value::as_array)
+        .filter(|list| !list.is_empty())
+        .ok_or(refused)?;
+    for one in identifiers {
+        let one = one.as_object().ok_or(refused)?;
+        for name in ["type", "identifier"] {
+            one.get(name)
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .ok_or(refused)?;
+        }
+    }
+    for name in ["registryURI", "intendedUseIdentifier", "policyURI"] {
         data.get(name)
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty())
@@ -340,10 +355,19 @@ fn check_registrar(data: &Object) -> Result<(), RequestError> {
         check_localized(data, name)?;
     }
     if let Some(credential) = data.get("credential") {
-        credential
+        let refused = RequestError::Field("credential");
+        let list = credential
             .as_array()
-            .filter(|list| list.iter().all(|one| one.as_object().is_some()))
-            .ok_or(RequestError::Field("credential"))?;
+            .filter(|list| !list.is_empty())
+            .ok_or(refused)?;
+        for one in list {
+            let one = one.as_object().ok_or(refused)?;
+            one.get("format")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .ok_or(refused)?;
+            one.get("meta").ok_or(refused)?;
+        }
     }
     Ok(())
 }

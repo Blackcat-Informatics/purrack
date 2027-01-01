@@ -441,7 +441,7 @@ fn verifier_info_that_does_not_carry_one_registration_certificate_is_refused() {
 
 /// A complete registrar-provided element of `verifier_info`.
 const REGISTRAR: &str = r#"{"format": "registrar_dataset", "data": {
-  "identifier": "VATDE-123456789",
+  "identifier": [{"type": "http://data.europa.eu/eudi/id/VATIN", "identifier": "DE123456789"}],
   "srvDescription": [{"lang": "en", "content": "Age check"}],
   "registryURI": "https://registrar.test/api",
   "intendedUseIdentifier": "use-1",
@@ -450,13 +450,20 @@ const REGISTRAR: &str = r#"{"format": "registrar_dataset", "data": {
 }}"#;
 
 #[test]
-fn registrar_dataset_in_verifier_info_is_read_as_the_registrar_gave_it() {
+fn registrar_dataset_in_verifier_info_is_read_as_the_request_carries_it() {
     let request = with_verifier_info(&format!("[{REGISTRAR}]")).unwrap();
     let data = request.registrar_dataset().unwrap().unwrap();
-    assert_eq!(
-        data.get("identifier").and_then(|v| v.as_str()),
-        Some("VATDE-123456789")
+    let identifiers = data.get("identifier").and_then(|v| v.as_array()).unwrap();
+    assert_eq!(identifiers.len(), 1);
+    assert_eq!(request.registration_certificate(), Ok(None));
+    // A credential with its format and meta is accepted.
+    let with_credential = REGISTRAR.replacen(
+        "\"policyURI\"",
+        "\"credential\": [{\"format\": \"dc+sd-jwt\", \"meta\": {}}], \"policyURI\"",
+        1,
     );
+    let request = with_verifier_info(&format!("[{with_credential}]")).unwrap();
+    assert!(request.registrar_dataset().unwrap().is_some());
     assert_eq!(request.registration_certificate(), Ok(None));
     // A request with no registrar data carries none.
     let plain = read_from(SHOP, LINK).unwrap();
@@ -477,9 +484,34 @@ fn registrar_dataset_with_a_missing_or_refused_member_is_refused() {
     };
     let cases = [
         (
+            "\"identifier\": [{\"type\": \"http://data.europa.eu/eudi/id/VATIN\", \"identifier\": \"DE123456789\"}]",
             "\"identifier\": \"VATDE-123456789\"",
-            "\"identifier\": 7",
             "identifier",
+        ),
+        (
+            "\"identifier\": [{\"type\": \"http://data.europa.eu/eudi/id/VATIN\", \"identifier\": \"DE123456789\"}]",
+            "\"identifier\": [{\"type\": \"http://data.europa.eu/eudi/id/VATIN\"}]",
+            "identifier",
+        ),
+        (
+            "\"lang\": \"en\", \"content\": \"Verify age\"",
+            "\"lang\": \"e1\", \"content\": \"Verify age\"",
+            "purpose",
+        ),
+        (
+            "\"intendedUseIdentifier\": \"use-1\"",
+            "\"intendedUseIdentifier\": \"use-1\", \"credential\": []",
+            "credential",
+        ),
+        (
+            "\"intendedUseIdentifier\": \"use-1\"",
+            "\"intendedUseIdentifier\": \"use-1\", \"credential\": [{\"format\": \"dc+sd-jwt\"}]",
+            "credential",
+        ),
+        (
+            "\"intendedUseIdentifier\": \"use-1\"",
+            "\"intendedUseIdentifier\": \"use-1\", \"credential\": [{\"meta\": {}}]",
+            "credential",
         ),
         (
             "\"registryURI\": \"https://registrar.test/api\"",
