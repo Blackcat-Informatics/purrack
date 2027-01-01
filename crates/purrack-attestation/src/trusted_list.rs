@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Blackcat Informatics® Inc.
 // SPDX-License-Identifier: MIT OR Apache-2.0 OR MulanPSL-2.0
 
-//! The list of the providers of person identification data, by ETSI TS 119 602 V1.1.1, annex
-//! D, with its signature by ETSI TS 119 182-1 V1.2.1.
+//! The lists of providers of TS 119 602 V1.1.1, annexes D to F, with their signature by ETSI TS
+//! 119 182-1 V1.2.1. A [`ListProfile`] says which of the three a list follows.
 
 use core::fmt;
 
@@ -75,9 +75,10 @@ const SECONDS_PER_DAY: i64 = 86_400;
 /// What a listed certificate is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ServiceType {
-    /// The provider issues person identification data.
+    /// The service issues what the list's provider issues: person identification data, a wallet
+    /// solution or a wallet relying party access certificate, by the profile.
     Issuance,
-    /// The provider states which of its person identification data is still valid.
+    /// The service states the validity of what the list's provider issues, by the profile.
     Revocation,
 }
 
@@ -177,7 +178,7 @@ impl Provider {
     }
 }
 
-/// A list of providers of person identification data whose signature and scheme were checked.
+/// A list of providers whose signature and scheme were checked, for one [`ListProfile`].
 ///
 /// It answers for the present and no earlier time, since the profile has no history. Once
 /// [`TrustedList::next_update`] passes it answers nothing, and the caller reads a newer list.
@@ -191,6 +192,7 @@ impl Provider {
 /// `sigX5ts` are not read, so the header names the signer by `x5t#S256` or `x5c`.
 #[derive(Clone, Debug)]
 pub struct TrustedList {
+    profile: ListProfile,
     sequence_number: u64,
     next_update: UnixTime,
     providers: Vec<Provider>,
@@ -210,8 +212,9 @@ impl TrustedList {
     /// - The header names `signer_der`, and its key signed the list.
     /// - The certificate is valid at `now`. Its country is `EU` and its organisation is a name
     ///   of the scheme operator, by TS 119 602, clause 6.8.0.
-    /// - The scheme has the values of table D.1. A pointer to the list is one whose qualifier
-    ///   has the type of this list, since the crate does not know the address of the list.
+    /// - The scheme has the values of the table of the profile: D.1, E.1 or F.1. A pointer to the
+    ///   list is one whose qualifier has the list type of the profile, since the crate does not
+    ///   know the address of the list.
     ///   `SchemeInformationURI` has at least two entries, for the information about the list and
     ///   for its earlier instances. The crate does not compare them.
     /// - The scheme has no `SchemeExtensions`. TS 119 602, clause 6.3.17, asks to refuse a list
@@ -221,8 +224,11 @@ impl TrustedList {
     ///   months after it. A closed list, with no next update, is refused. A date of issue after
     ///   `now` is not refused, and neither is such an `iat`.
     /// - `LoTESequenceNumber` is at least 1 and not below `last_accepted`.
-    /// - Each service states a type of table D.3 and no status. A service without a type is
-    ///   refused, since its certificates could be for either purpose.
+    /// - Each service states a type of the profile's table (D.3, E.3 or F.3) and no status. A
+    ///   service without a type is refused, since its certificates could be for either purpose.
+    ///
+    /// `profile` fixes the list type, the status approach, the scheme rules and the service types
+    /// that the list must have, so a list of another profile is refused.
     ///
     /// # Errors
     /// The [`TrustedListError`] of the first check that fails.
@@ -254,9 +260,16 @@ impl TrustedList {
         let sequence_number = check_sequence(scheme, last_accepted)?;
         Ok(Self {
             sequence_number,
+            profile,
             next_update,
             providers: read_providers(list, &values)?,
         })
+    }
+
+    /// The profile that the list was read under.
+    #[must_use]
+    pub const fn profile(&self) -> ListProfile {
+        self.profile
     }
 
     /// The sequence number. The caller keeps it for the next [`TrustedList::read`].
@@ -372,7 +385,7 @@ fn check_signer(
     Ok(())
 }
 
-/// Check the values of table D.1 that are fixed.
+/// Check the fixed values of the profile's table: D.1, E.1 or F.1.
 fn check_scheme(scheme: &Object, values: &Values) -> Result<(), TrustedListError> {
     let require = |name, holds: bool| holds.then_some(()).ok_or(TrustedListError::Field(name));
     let version = scheme.get("LoTEVersionIdentifier").and_then(Value::as_u64);

@@ -303,8 +303,13 @@ fn each_profile_accepts_its_own_list_and_refuses_the_others() {
         let issued = list.provider(&[1, 2, 3], ServiceType::Issuance, NOW);
         assert_eq!(issued, Ok(Some("Identity")), "{name}");
         // Under the profile of PID, the list type is the first value that differs.
-        let refused = read_as(&own, ListProfile::Pid).unwrap_err();
-        assert_eq!(refused, TrustedListError::Field("LoTEType"), "{name}");
+        // Each of the other profiles refuses it at the list type.
+        for other in [ListProfile::Pid, ListProfile::Wallet, ListProfile::WrpAc] {
+            if other != profile {
+                let refused = read_as(&own, other).unwrap_err();
+                assert_eq!(refused, TrustedListError::Field("LoTEType"), "{name}");
+            }
+        }
         // The services of annex D are not those of the other annexes.
         let pid_services = LIST.replace("EUPIDProvidersList", &format!("EU{name}"));
         let pid_services = pid_services
@@ -315,6 +320,18 @@ fn each_profile_accepts_its_own_list_and_refuses_the_others() {
     }
     let refused = read_as(LIST, ListProfile::Wallet).unwrap_err();
     assert_eq!(refused, TrustedListError::Field("LoTEType"));
+    let list = read_as(LIST, ListProfile::Pid).unwrap();
+    assert_eq!(list.profile(), ListProfile::Pid);
+}
+
+#[test]
+fn a_pointer_to_a_list_of_another_profile_is_refused() {
+    let wallet = LIST.replace(
+        r#""LoTEQualifiers": [{"LoTEType": "http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList"}]"#,
+        r#""LoTEQualifiers": [{"LoTEType": "http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList"}]"#,
+    );
+    let refused = read_as(&wallet, ListProfile::Pid).unwrap_err();
+    assert_eq!(refused, TrustedListError::Field("PointersToOtherLoTE"));
 }
 
 /// `LIST` signed by the key of `D`, read under this profile.
