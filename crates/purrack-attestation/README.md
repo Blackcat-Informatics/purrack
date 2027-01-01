@@ -147,7 +147,7 @@ for the certificate that verifies the register data. The crate does not read tha
 `PubEaa`, by annex H, is the profile whose services state a status. Its list keeps a history and has
 no pointer to itself. A certificate of a `notified` service counts from the starting time of that
 status on, or at once if the list states none. A `withdrawn` service gives nothing. History entries
-are not read, and a service that names its key without a certificate lists nothing.
+are not read, and a service that names its key without a certificate lists nothing. It has a service type for issuance and one for revocation.
 
 [`TrustedList::read`] takes the compact `JAdES` baseline B signature of the list, the profile that
 it must follow, the DER bytes of the certificate that the caller trusts to sign it, the present time
