@@ -469,6 +469,150 @@ fn a_list_of_public_sector_providers_keeps_the_rules_of_its_annex() {
     assert_eq!(refused(&shapeless), field);
 }
 
+const AUTHORITY: &str = "\
+MIIBjjCCATOgAwIBAgIBATAKBggqhkjOPQQDAjA8MQswCQYDVQQGEwJERTEZMBcGA1UECgwQQWNjZXNzIEF1dGhv\
+cml0eTESMBAGA1UEAwwJQWNjZXNzIENBMB4XDTI2MDEwMTAwMDAwMFoXDTMwMDEwMTAwMDAwMFowPDELMAkGA1UE\
+BhMCREUxGTAXBgNVBAoMEEFjY2VzcyBBdXRob3JpdHkxEjAQBgNVBAMMCUFjY2VzcyBDQTBZMBMGByqGSM49AgEG\
+CCqGSM49AwEHA0IABAOQGyTFc5FHIFFfCcnpsa4qTKy3nzNBP53dHGyb+0XC47MMGNMyAYatvV3O/0sVpuXDkM6s\
+Kx64V5hqy34j9hujJjAkMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49BAMCA0kA\
+MEYCIQC5OBTkdyGzeUKg4lb2Uy7Vg4/xaoNp+KUecQC3cK9QgAIhAK47u/j0giUKd79u/3jqiuldHcRJywy/40ok\
+sUhGGtL+\
+";
+
+const IMPOSTOR: &str = "\
+MIIBjDCCATOgAwIBAgIBATAKBggqhkjOPQQDAjA8MQswCQYDVQQGEwJERTEZMBcGA1UECgwQQWNjZXNzIEF1dGhv\
+cml0eTESMBAGA1UEAwwJQWNjZXNzIENBMB4XDTI2MDEwMTAwMDAwMFoXDTMwMDEwMTAwMDAwMFowPDELMAkGA1UE\
+BhMCREUxGTAXBgNVBAoMEEFjY2VzcyBBdXRob3JpdHkxEjAQBgNVBAMMCUFjY2VzcyBDQTBZMBMGByqGSM49AgEG\
+CCqGSM49AwEHA0IABCcjwxtxHeDvDkTXMqcc5TWQDq/EbRGF5CIRcN76Veq9VZ1tol9KfzeymV1hTPoE/3jFZWgC\
+XF9bQp6WvFpI+a6jJjAkMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49BAMCA0cA\
+MEQCICETxhphEvotlikkLhYCkN7RD8IV375+jC2Iw0I/yOkpAiBdQO8SCAnE/gyjOGrgyKPEjj6nAloU9agoik23\
++o5KQg==\
+";
+
+const NO_SIGN: &str = "\
+MIIBizCCATCgAwIBAgIBATAKBggqhkjOPQQDAjA8MQswCQYDVQQGEwJERTEZMBcGA1UECgwQQWNjZXNzIEF1dGhv\
+cml0eTESMBAGA1UEAwwJQWNjZXNzIENBMB4XDTI2MDEwMTAwMDAwMFoXDTMwMDEwMTAwMDAwMFowPDELMAkGA1UE\
+BhMCREUxGTAXBgNVBAoMEEFjY2VzcyBBdXRob3JpdHkxEjAQBgNVBAMMCUFjY2VzcyBDQTBZMBMGByqGSM49AgEG\
+CCqGSM49AwEHA0IABAOQGyTFc5FHIFFfCcnpsa4qTKy3nzNBP53dHGyb+0XC47MMGNMyAYatvV3O/0sVpuXDkM6s\
+Kx64V5hqy34j9hujIzAhMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgeAMAoGCCqGSM49BAMCA0kAMEYC\
+IQDM7le/VX+JnVX1xqoKaOSb3Ng4QH8fxKxm8Jp3tXgjLQIhAOdbZ51p5NKdc7Hz+HdFvTbatQZgy324ng3EPLJW\
+jEcQ\
+";
+
+const NO_CA: &str = "\
+MIIBhzCCAS2gAwIBAgIBATAKBggqhkjOPQQDAjA8MQswCQYDVQQGEwJERTEZMBcGA1UECgwQQWNjZXNzIEF1dGhv\
+cml0eTESMBAGA1UEAwwJQWNjZXNzIENBMB4XDTI2MDEwMTAwMDAwMFoXDTMwMDEwMTAwMDAwMFowPDELMAkGA1UE\
+BhMCREUxGTAXBgNVBAoMEEFjY2VzcyBBdXRob3JpdHkxEjAQBgNVBAMMCUFjY2VzcyBDQTBZMBMGByqGSM49AgEG\
+CCqGSM49AwEHA0IABAOQGyTFc5FHIFFfCcnpsa4qTKy3nzNBP53dHGyb+0XC47MMGNMyAYatvV3O/0sVpuXDkM6s\
+Kx64V5hqy34j9hujIDAeMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49BAMCA0gAMEUCIH+O\
+GieCWwqzvbtMf1z1yjcaxdJJY4tKNtSwc9WBD/5NAiEAySEeErQtshiVJDovAJsTYecOLc+67AbnZOeyiDXEXwM=\
+";
+
+const RENAMED: &str = "\
+MIIBjDCCATKgAwIBAgIBATAKBggqhkjOPQQDAjA9MQswCQYDVQQGEwJERTEaMBgGA1UECgwRQW5vdGhlciBBdXRo\
+b3JpdHkxEjAQBgNVBAMMCUFjY2VzcyBDQTAeFw0yNjAxMDEwMDAwMDBaFw0zMDAxMDEwMDAwMDBaMD0xCzAJBgNV\
+BAYTAkRFMRowGAYDVQQKDBFBbm90aGVyIEF1dGhvcml0eTESMBAGA1UEAwwJQWNjZXNzIENBMFkwEwYHKoZIzj0C\
+AQYIKoZIzj0DAQcDQgAEA5AbJMVzkUcgUV8JyemxripMrLefM0E/nd0cbJv7RcLjswwY0zIBhq29Xc7/SxWm5cOQ\
+zqwrHrhXmGrLfiP2G6MjMCEwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAgQwCgYIKoZIzj0EAwIDSAAw\
+RQIhAKRC2aqVDpwFjpI0/M/b/jnFWWpm3WJCvF2AuZyyCwBuAiBeHsBXMsIm/QETeXWSnAWR0OgXG3OTA+95cv6s\
+bzORlQ==\
+";
+
+const BIG_AUTHORITY: &str = "\
+MIIBxzCCAU2gAwIBAgIBATAKBggqhkjOPQQDAjA8MQswCQYDVQQGEwJERTEZMBcGA1UECgwQQWNjZXNzIEF1dGhv\
+cml0eTESMBAGA1UEAwwJQWNjZXNzIENBMB4XDTI2MDEwMTAwMDAwMFoXDTMwMDEwMTAwMDAwMFowPDELMAkGA1UE\
+BhMCREUxGTAXBgNVBAoMEEFjY2VzcyBBdXRob3JpdHkxEjAQBgNVBAMMCUFjY2VzcyBDQTB2MBAGByqGSM49AgEG\
+BSuBBAAiA2IABP9ZtDz5En7o+/S26eJuRmkZTzzcH3F+h4wLKp5dADNQhb8faKlfNt5wGKqYOHDCSaDhm1Xc4QsK\
+kZG3IfTWwz7IrRTa8TBg7AZfB8rUAsP7eoH9qwwQN0nmtzhrCuslVaMjMCEwDwYDVR0TAQH/BAUwAwEB/zAOBgNV\
+HQ8BAf8EBAMCAgQwCgYIKoZIzj0EAwIDaAAwZQIxAOJDWDIcgADwW3oI+XgTQ7HR9zzqyZ6r6XabQWcOwu07CTob\
+agmDXcEFEQBBhDztmwIwMfh2WOR2wxfnrgqFs/Qs7LmxC93jFgXrEX+amm8G01qr9vGwHh3Ay10hqtAEaVVd\
+";
+
+const ACCESS: &str = "\
+MIIBejCCASGgAwIBAgIBBzAKBggqhkjOPQQDAjA8MQswCQYDVQQGEwJERTEZMBcGA1UECgwQQWNjZXNzIEF1dGhv\
+cml0eTESMBAGA1UEAwwJQWNjZXNzIENBMB4XDTI2MDkwMTAwMDAwMFoXDTI2MTAwMTAwMDAwMFowMDELMAkGA1UE\
+BhMCREUxDTALBgNVBAoMBFNob3AxEjAQBgNVBAMMCXNob3AudGVzdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IA\
+BIReXDH2FV2YmjfCHBZZPr4BVVb+EEBNiJpDUNiR5RUltRek9lfsRJWf9AfXvNv/EWBQ8lFdoycsPjA1g5D2Giij\
+IDAeMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMAoGCCqGSM49BAMCA0cAMEQCIGTmhY7ygjdGyDg+wP+Z\
+TdhkLRNjDXw+amhh3t91M1CMAiA1cCOrlz8w+N8oX6VcowpmkMnvD9i3PnXOZSvjwzDIfA==\
+";
+
+const BELOW: &str = "\
+MIIBfjCCASSgAwIBAgIBBzAKBggqhkjOPQQDAjA8MQswCQYDVQQGEwJERTEZMBcGA1UECgwQQWNjZXNzIEF1dGhv\
+cml0eTESMBAGA1UEAwwJQWNjZXNzIENBMB4XDTI2MDkwMTAwMDAwMFoXDTI2MTAwMTAwMDAwMFowMDELMAkGA1UE\
+BhMCREUxDTALBgNVBAoMBFNob3AxEjAQBgNVBAMMCXNob3AudGVzdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IA\
+BIReXDH2FV2YmjfCHBZZPr4BVVb+EEBNiJpDUNiR5RUltRek9lfsRJWf9AfXvNv/EWBQ8lFdoycsPjA1g5D2Giij\
+IzAhMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49BAMCA0gAMEUCIQCwd3Bw4WVETQUJ\
+FjHSkMKBVwW4/Pn9s2C5Je0FoiHQgQIgXrKHWI9cCwaUpxPBcfMvUivvovnpM8GelVrUYQo14Uc=\
+";
+
+const BIG_ACCESS: &str = "\
+MIIBnDCCASGgAwIBAgIBBzAKBggqhkjOPQQDAjA8MQswCQYDVQQGEwJERTEZMBcGA1UECgwQQWNjZXNzIEF1dGhv\
+cml0eTESMBAGA1UEAwwJQWNjZXNzIENBMB4XDTI2MDkwMTAwMDAwMFoXDTI2MTAwMTAwMDAwMFowMDELMAkGA1UE\
+BhMCREUxDTALBgNVBAoMBFNob3AxEjAQBgNVBAMMCXNob3AudGVzdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IA\
+BIReXDH2FV2YmjfCHBZZPr4BVVb+EEBNiJpDUNiR5RUltRek9lfsRJWf9AfXvNv/EWBQ8lFdoycsPjA1g5D2Giij\
+IDAeMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMAoGCCqGSM49BAMCA2kAMGYCMQChy4LMuIBDQl1nnzrC\
+S09JxoIVscYrn8p8PGtCUsSLfsFykaqfX6WWxVdbaD5N3oQCMQCOAxhGoedmfJi9R6o1Go/M/ZsoJS8oSLwM60Wz\
+rh9FoxUja8zftyP7Uch/MVvr/TU=\
+";
+
+/// `LIST` in the form of annex F, whose provider issues with this certificate.
+fn access_list(authority: &str) -> TrustedList {
+    let list = LIST
+        .replace("EUPIDProvidersList", "EUWRPACProvidersList")
+        .replace(
+            "PIDProvidersList/StatusDetn",
+            "WRPACProvidersList/StatusDetn",
+        )
+        .replace("PIDProviders/schemerules", "WRPACProvidersList/schemerules")
+        .replace("SvcType/PID/", "SvcType/WRPAC/")
+        .replace("AQID", authority);
+    read_as(&list, ListProfile::WrpAc).unwrap()
+}
+
+#[test]
+fn a_listed_authority_is_found_from_the_certificate_that_it_issued() {
+    let access = der(ACCESS);
+    let list = access_list(AUTHORITY);
+    let find = |service, now| list.issuer_of(&access, service, now);
+    assert_eq!(find(ServiceType::Issuance, NOW), Ok(Some("Identity")));
+    assert_eq!(list.provider(&access, ServiceType::Issuance, NOW), Ok(None));
+    assert_eq!(find(ServiceType::Revocation, NOW), Ok(None));
+    // The access certificate ends before the list does.
+    let ended = UnixTime::from_micros(1_791_000_000_000_000);
+    assert_eq!(find(ServiceType::Issuance, ended), Ok(None));
+    assert_eq!(
+        find(ServiceType::Issuance, UnixTime::from_micros(NEXT)),
+        Err(TrustedListError::Expired)
+    );
+    let unread = list.issuer_of(&[1, 2, 3], ServiceType::Issuance, NOW);
+    assert!(matches!(unread, Err(TrustedListError::Unreadable(_))));
+}
+
+#[test]
+fn a_certificate_that_no_listed_authority_issued_has_no_provider() {
+    let find = |authority: &str, certificate: &[u8]| {
+        let list = access_list(authority);
+        let found = list.issuer_of(certificate, ServiceType::Issuance, NOW);
+        found.unwrap().map(str::to_owned)
+    };
+    for (name, authority, certificate) in [
+        ("another key with the same name", IMPOSTOR, ACCESS),
+        ("no right to sign certificates", NO_SIGN, ACCESS),
+        ("no authority", NO_CA, ACCESS),
+        ("the same key with another name", RENAMED, ACCESS),
+        ("an authority below the listed one", AUTHORITY, BELOW),
+        ("a key on another curve", BIG_AUTHORITY, BIG_ACCESS),
+        ("the authority itself", AUTHORITY, AUTHORITY),
+    ] {
+        assert_eq!(find(authority, &der(certificate)), None, "{name}");
+    }
+    let mut changed = der(ACCESS);
+    let at = changed.windows(9).position(|part| part == b"shop.test");
+    changed[at.unwrap()] = b'c';
+    assert_eq!(find(AUTHORITY, &changed), None);
+}
+
 #[test]
 fn a_pointer_to_a_list_of_another_profile_is_refused() {
     let wallet = LIST.replace(

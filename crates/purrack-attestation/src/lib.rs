@@ -5,6 +5,7 @@
 
 mod attestation;
 mod certificate;
+mod issued;
 mod pid;
 mod trusted_list;
 

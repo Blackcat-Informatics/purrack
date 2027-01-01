@@ -127,9 +127,7 @@ impl<'a> IssuerCertificate<'a> {
     /// Whether `now` lies in the period of the certificate, with its first and last second.
     #[must_use]
     pub fn is_valid_at(&self, now: UnixTime) -> bool {
-        let validity = self.0.validity();
-        let now = i64::try_from(now.seconds()).unwrap_or(i64::MAX);
-        (seconds(validity.not_before())..=seconds(validity.not_after())).contains(&now)
+        is_valid_at(&self.0, now)
     }
 
     /// The registered name of a legal person, or else the common name.
@@ -408,4 +406,11 @@ fn seconds(time: Time) -> i64 {
     let days = 365 * year + leap_days + day_of_year - 719_468;
     let minutes = (days * 24 + i64::from(time.hour())) * 60 + i64::from(time.minute());
     minutes * 60 + i64::from(time.second())
+}
+
+/// Whether `now` lies in the period of `certificate`, with its first and last second.
+pub(crate) fn is_valid_at(certificate: &Certificate<'_>, now: UnixTime) -> bool {
+    let validity = certificate.validity();
+    let now = i64::try_from(now.seconds()).unwrap_or(i64::MAX);
+    (seconds(validity.not_before())..=seconds(validity.not_after())).contains(&now)
 }
