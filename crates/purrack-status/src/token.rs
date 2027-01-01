@@ -204,8 +204,11 @@ impl StatusListToken {
         self.list.status(reference.index())
     }
 
-    /// What to keep of this list after [`status`](Self::status) accepts it, and to pass as
-    /// [`Freshness::newest`].
+    /// What to keep of this list, and to pass as [`Freshness::newest`].
+    ///
+    /// Keep it whenever [`status`](Self::status) returns a status, whatever the status, and
+    /// also when it returns [`StatusError::NoSuchIndex`], which it does only after the checks
+    /// of the time and the head pass.
     #[must_use]
     pub const fn head(&self) -> Head {
         Head {
