@@ -215,13 +215,13 @@ impl RegistrationCertificate {
     /// - The first entry of `x5c` is `provider_der`, which is valid at `now` and whose key signed.
     /// - `sub` is a text that is not empty, and `status` has a `status_list` with `idx` and `uri`.
     ///   `idx` is a JSON number. The numeric string that clause 6.2.6.1 names is refused.
-    /// - `iat` and `exp` are whole seconds. `iat` is not after `now`. `exp` is optional. It is after `now`, and at most twelve
-    ///   calendar months after `iat`.
+    /// - `iat` and `exp` are whole seconds. `iat` is not after `now`. `exp` is optional. It is
+    ///   after `now`, and at most twelve calendar months after `iat`.
     /// - `entitlements` has at least one of clause A.2. Others in it are ignored.
     /// - `intermediary`, if it is there, has a `sub`. Clause 5.2.4 also calls that member
     ///   `act.sub`, so an `act` must name the same party, and is refused alone.
     /// - Each entry of `credentials` has a `format` and a `meta`, and its `claim`, if it is
-    ///   there, is a list of paths.
+    ///   there, is a list of paths. A path for `mso_mdoc` is a namespace and an element.
     ///
     /// # Errors
     /// The [`RegistrationError`] of the first check that fails.
@@ -313,7 +313,8 @@ impl RegistrationCertificate {
     ///
     /// `queries` is the member `credentials` of a query in the Digital Credentials Query Language
     /// of `OpenID4VP` 1.0. The formats `dc+sd-jwt` and `mso_mdoc` are compared, and any other is
-    /// not registered.
+    /// not registered. This sees only that member, so the caller refuses a request in which a name
+    /// stands twice when it parses the whole.
     ///
     /// - Each type that a query names must be registered with its format.
     /// - Each claim must be registered for each of those types. A registered path covers what is
