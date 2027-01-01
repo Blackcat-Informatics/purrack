@@ -32,7 +32,7 @@ European Digital Identity Wallet, over the credentials of
 | [ETSI EN 319 412-5 V2.6.1](https://www.etsi.org/deliver/etsi_en/319400_319499/31941205/02.06.01_60/en_31941205v020601p.pdf), clause 4.2, with clauses 4.5 and 8.3 of TS 119 412-6 | The statements of a certificate about the role of its subject |
 | [ETSI EN 319 412-1 V1.6.1](https://www.etsi.org/deliver/etsi_en/319400_319499/31941201/01.06.01_60/en_31941201v010601p.pdf), clause 5.1.4 | The structure of `iss_reg_id` |
 | [PID Rulebook 1.7](https://github.com/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog/blob/288d7b5d0cf6688a844bf596935fd2ae359fc9ba/rulebooks/pid/pid-rulebook.md), chapters 2 and 4 | The claims `address.house_number`, `trust_anchor` and `attestation_legal_category` |
-| [ETSI TS 119 602 V1.1.1](https://www.etsi.org/deliver/etsi_ts/119600_119699/119602/01.01.01_60/ts_119602v010101p.pdf), clause 6 and annexes D to F and I | The lists of the providers of PID, of wallets and of wallet relying party access certificates, the list of registrars, and their profiles |
+| [ETSI TS 119 602 V1.1.1](https://www.etsi.org/deliver/etsi_ts/119600_119699/119602/01.01.01_60/ts_119602v010101p.pdf), clause 6 and annexes D to F, H and I | The lists of the providers of PID, of wallets, of wallet relying party access certificates and of public-sector attestations, the list of registrars, and their profiles |
 | [ETSI TS 119 182-1 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119100_119199/11918201/01.02.01_60/ts_11918201v010201p.pdf), clauses 5 and 6.3 | The header of the signature of that list |
 | [ARF 3.0.0, Annex 2](https://eudi.dev/3.0.0/annexes/annex-2/annex-2.02-high-level-requirements-by-topic/#VCR_01b), `VCR_01b` | The longest validity without a status list |
 | [Errata of the Commission](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications) to these texts, as published on 17 December 2026 | How its conformance tests read them. See [Errata](#errata) |
@@ -144,6 +144,11 @@ the service types, so a list of one profile is refused under another. The first 
 type for issuance and one for revocation. The list of registrars has one, `ServiceType::Register`,
 for the certificate that verifies the register data. The crate does not read that data.
 
+`PubEaa`, by annex H, is the profile whose services state a status. Its list keeps a history and has
+no pointer to itself. A certificate of a `notified` service counts from the starting time of that
+status on, or at once if the list states none. A `withdrawn` service gives nothing. History entries
+are not read, and a service that names its key without a certificate lists nothing. It has a service type for issuance and one for revocation.
+
 [`TrustedList::read`] takes the compact `JAdES` baseline B signature of the list, the profile that
 it must follow, the DER bytes of the certificate that the caller trusts to sign it, the present time
 and the highest sequence number that the caller accepted before. It accepts the list only with these
@@ -159,12 +164,12 @@ checks, and each refusal is a [`TrustedListError`] of its own:
   which a reader must not pass over.
 - The sequence number is not below the one that the caller gives. The caller keeps
   [`TrustedList::sequence_number`] for the next read.
-- Each service has a service type of the profile, and states no status.
+- Each service has a service type of the profile, and states a status only where the profile uses one.
 
-[`TrustedList::provider`] compares the bytes of a certificate with the listed ones. The list has
-no history, so it answers for the present only, and nothing once `NextUpdate` passes. A service
-without a type is refused, and so is a closed list, which has no next update. The crate fetches
-nothing.
+[`TrustedList::provider`] compares the bytes of a certificate with the listed ones. The crate reads
+no history, so the list answers for the present only, and nothing once `NextUpdate` passes. A
+service without a type is refused, and so is a closed list, which has no next update. The crate
+fetches nothing.
 
 ## Revocation
 
@@ -180,20 +185,19 @@ nothing.
     [`TrustedList::provider`] gives is not unique.
   - A credential can have no claim `status`, or another mechanism in it. Neither says that the
     credential is valid. The caller decides if it accepts such a credential.
-- **A certificate.** A listed provider that is no longer one, or a certificate that it gave up,
-  is removed from the list. A list that is kept still has it until `NextUpdate`, which can be six
-  months, so fetch the list more often. Read the newer list with the sequence number that was
-  accepted before, so that an older one is not accepted again.
+- **A certificate.** A listed provider that is no longer one, or a certificate that it gave up, is
+  removed from the list, or under annex H has its service withdrawn. A list that is kept still has
+  it until `NextUpdate`, which can be six months, so fetch the list more often. Read the newer list
+  with the sequence number that was accepted before, so that an older one is not accepted again.
 
 Neither a CRL nor OCSP is checked, for the certificate that signs the list or for a listed one,
 because `thin-rust-x509` 0.1.0 does not decode distribution points.
 
 ## Limits
 
-The crate reads the lists of annexes D, E, F and I of TS 119 602. It reads no list of annex G
-(wallet relying party registration) or H (public sector bodies). A certificate that
-[`IssuerCertificate::read`] reads is not yet one to trust, and the crate leaves these rules to the
-caller:
+The crate reads the lists of annexes D, E, F, H and I of TS 119 602. It reads no list of annex G
+(wallet relying party registration). A certificate that [`IssuerCertificate::read`] reads is not yet
+one to trust, and the crate leaves these rules to the caller:
 
 - A certificate has a path to a trusted list, its signature holds, and nobody revoked it.
   [`TrustedList::provider`] matches a listed certificate only, not one that it issued. The

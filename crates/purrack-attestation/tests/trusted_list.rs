@@ -353,6 +353,122 @@ fn a_list_of_registrars_names_the_registrar_of_a_register() {
     assert_eq!(refused, TrustedListError::ServiceType);
 }
 
+const NOTIFIED: &str = "http://uri.etsi.org/19602/PubEAAProvidersList/SvcStatus/notified";
+
+/// `LIST` in the form of annex H, with both services notified since the date of issue.
+fn pub_eaa_list() -> String {
+    let status = format!(
+        r#""ServiceStatus": "{NOTIFIED}", "StatusStartingTime": "2026-09-01T00:00:00Z",
+      "ServiceDigitalIdentity""#
+    );
+    let list = LIST
+        .replace("EUPIDProvidersList", "EUPubEAAProvidersList")
+        .replace(
+            "PIDProvidersList/StatusDetn",
+            "PubEAAProvidersList/StatusDetn",
+        )
+        .replace(
+            "PIDProviders/schemerules",
+            "PubEAAProvidersList/schemerules",
+        )
+        .replace("SvcType/PID/", "SvcType/PubEAA/")
+        .replace(r#""ServiceDigitalIdentity""#, &status);
+    let (before, rest) = list.split_once(r#""PointersToOtherLoTE""#).unwrap();
+    let (_, after) = rest.split_once(r#""ListIssueDateTime""#).unwrap();
+    format!(
+        r#"{before}"HistoricalInformationPeriod": 65535,
+    "ListIssueDateTime"{after}"#
+    )
+}
+
+#[test]
+fn a_list_of_public_sector_providers_lists_a_certificate_while_it_is_notified() {
+    let list = pub_eaa_list();
+    let read = |payload: &str| read_as(payload, ListProfile::PubEaa);
+    let issuance = |payload: &str| {
+        let list = read(payload).unwrap();
+        let found = list.provider(&[1, 2, 3], ServiceType::Issuance, NOW);
+        found.unwrap().map(str::to_owned)
+    };
+    assert_eq!(issuance(&list).as_deref(), Some("Identity"));
+    let both = read(&list).unwrap();
+    assert_eq!(both.may_state_status(&[1, 2, 3], &[4, 5, 6], NOW), Ok(true));
+    let withdrawn = list.replacen("SvcStatus/notified", "SvcStatus/withdrawn", 1);
+    assert_eq!(issuance(&withdrawn), None);
+    // A kept list lists a certificate from the start of its status, and not before.
+    let start = r#""StatusStartingTime": "2026-09-01T00:00:00Z""#;
+    let later = list.replacen(start, r#""StatusStartingTime": "2027-01-01T00:00:00Z""#, 1);
+    let kept = read(&later).unwrap();
+    let at = |time| kept.provider(&[1, 2, 3], ServiceType::Issuance, time);
+    assert_eq!(at(NOW), Ok(None));
+    let begun = UnixTime::from_micros(1_798_761_600_000_000);
+    assert_eq!(at(begun), Ok(Some("Identity")));
+    // The starting time is optional.
+    let undated = list.replacen(&format!("{start},"), "", 1);
+    assert_eq!(issuance(&undated).as_deref(), Some("Identity"));
+    // Only the current status counts, and both services must be in force.
+    let history = r#""ServiceHistory": [{"ServiceStatus": "NOTIFIED"}], "ServiceInformation""#;
+    let past = withdrawn.replacen(
+        r#""ServiceInformation""#,
+        &history.replace("NOTIFIED", NOTIFIED),
+        1,
+    );
+    assert_eq!(issuance(&past), None);
+    let (first, second) = list.split_once("SvcType/PubEAA/Revocation").unwrap();
+    let second = second.replacen("SvcStatus/notified", "SvcStatus/withdrawn", 1);
+    let unrevocable = read(&format!("{first}SvcType/PubEAA/Revocation{second}")).unwrap();
+    assert_eq!(
+        unrevocable.may_state_status(&[1, 2, 3], &[4, 5, 6], NOW),
+        Ok(false)
+    );
+    let certificate = r#""X509Certificates": [{"val": "AQID"}]"#;
+    let by_name = list.replace(certificate, r#""X509SubjectNames": ["CN=Identity"]"#);
+    assert_eq!(issuance(&by_name), None);
+    let one_address = list.replace(
+        r#",
+      {"lang": "en", "uriValue": "https://lists.test/earlier"}"#,
+        "",
+    );
+    assert_eq!(issuance(&one_address).as_deref(), Some("Identity"));
+}
+
+#[test]
+fn a_list_of_public_sector_providers_keeps_the_rules_of_its_annex() {
+    let list = pub_eaa_list();
+    let refused = |payload: &str| read_as(payload, ListProfile::PubEaa).unwrap_err();
+    let period = r#""HistoricalInformationPeriod": 65535"#;
+    for other in [
+        list.replace(period, r#""HistoricalInformationPeriod": 0"#),
+        list.replace(&format!("{period},"), ""),
+    ] {
+        let field = TrustedListError::Field("HistoricalInformationPeriod");
+        assert_eq!(refused(&other), field);
+    }
+    let pointing = list.replace(period, &format!(r#"{period}, "PointersToOtherLoTE": []"#));
+    let field = TrustedListError::Field("PointersToOtherLoTE");
+    assert_eq!(refused(&pointing), field);
+    for other in [
+        list.replacen("SvcStatus/notified", "SvcStatus/granted", 1),
+        list.replacen(&format!(r#""ServiceStatus": "{NOTIFIED}", "#), "", 1),
+    ] {
+        assert_eq!(refused(&other), TrustedListError::ServiceStatus);
+    }
+    let misdated = list.replacen(
+        "2026-09-01T00:00:00Z\",\n      \"ServiceDigital",
+        "2026-09-01\",\n      \"ServiceDigital",
+        1,
+    );
+    let field = TrustedListError::Field("StatusStartingTime");
+    assert_eq!(refused(&misdated), field);
+    let shapeless = list.replacen(
+        r#""X509Certificates": [{"val": "AQID"}]"#,
+        r#""X509Certificates": 1"#,
+        1,
+    );
+    let field = TrustedListError::Field("X509Certificates");
+    assert_eq!(refused(&shapeless), field);
+}
+
 #[test]
 fn a_pointer_to_a_list_of_another_profile_is_refused() {
     let wallet = LIST.replace(
