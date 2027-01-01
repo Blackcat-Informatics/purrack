@@ -17,7 +17,7 @@ European Digital Identity Wallet, over the credentials of
 | Issuer, wallet | [`IssuerCertificate::check_issuer`] | The certificate or the claims state the name and the country of the issuer |
 | Verifier | [`Attestation::new`] | A verified credential as an attestation of one [`Kind`] |
 | Verifier | [`Attestation::pid`] | A [`Pid`] with a typed view of the claims that the holder shows |
-| Verifier | [`TrustedList::read`] | The signed list of the providers of PID, with its signature and scheme checked |
+| Verifier | [`TrustedList::read`] | A signed list of providers of one [`ListProfile`], with its signature and scheme checked |
 | Verifier | [`TrustedList::provider`] | The provider whose service lists a certificate |
 | Verifier | [`TrustedList::may_state_status`] | Whether a certificate states the status of what another one signed |
 
@@ -32,7 +32,7 @@ European Digital Identity Wallet, over the credentials of
 | [ETSI EN 319 412-5 V2.6.1](https://www.etsi.org/deliver/etsi_en/319400_319499/31941205/02.06.01_60/en_31941205v020601p.pdf), clause 4.2, with clauses 4.5 and 8.3 of TS 119 412-6 | The statements of a certificate about the role of its subject |
 | [ETSI EN 319 412-1 V1.6.1](https://www.etsi.org/deliver/etsi_en/319400_319499/31941201/01.06.01_60/en_31941201v010601p.pdf), clause 5.1.4 | The structure of `iss_reg_id` |
 | [PID Rulebook 1.7](https://github.com/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog/blob/288d7b5d0cf6688a844bf596935fd2ae359fc9ba/rulebooks/pid/pid-rulebook.md), chapters 2 and 4 | The claims `address.house_number`, `trust_anchor` and `attestation_legal_category` |
-| [ETSI TS 119 602 V1.1.1](https://www.etsi.org/deliver/etsi_ts/119600_119699/119602/01.01.01_60/ts_119602v010101p.pdf), clause 6 and annex D | The list of the providers of PID and its profile |
+| [ETSI TS 119 602 V1.1.1](https://www.etsi.org/deliver/etsi_ts/119600_119699/119602/01.01.01_60/ts_119602v010101p.pdf), clause 6 and annexes D to F | The lists of the providers of PID, of wallets and of wallet relying party access certificates, and their profiles |
 | [ETSI TS 119 182-1 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119100_119199/11918201/01.02.01_60/ts_11918201v010201p.pdf), clauses 5 and 6.3 | The header of the signature of that list |
 | [Errata of the Commission](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications) to these texts, as published on 17 December 2026 | How its conformance tests read them. See [Errata](#errata) |
 
@@ -132,12 +132,16 @@ claims `trust_anchor`, `attestation_legal_category` and `address.house_number`. 
 domestic type for each claim that it does not name. [`check_published_text`] refuses the three in
 the common type, and nothing else does.
 
-## The list of the providers of PID
+## The lists of TS 119 602
 
-[`TrustedList::read`] takes the compact `JAdES` baseline B signature of the list, the DER bytes
-of the certificate that the caller trusts to sign it, the present time and the highest sequence
-number that the caller accepted before. It accepts the list only with these checks, and each
-refusal is a [`TrustedListError`] of its own:
+`ListProfile` says which profile a list follows: `Pid` by annex D, `Wallet` by annex E, `WrpAc` by
+annex F. Each fixes the list type, the status approach, the scheme rules and the two service types,
+so a list of one profile is refused under another.
+
+[`TrustedList::read`] takes the compact `JAdES` baseline B signature of the list, the profile that
+it must follow, the DER bytes of the certificate that the caller trusts to sign it, the present time
+and the highest sequence number that the caller accepted before. It accepts the list only with these
+checks, and each refusal is a [`TrustedListError`] of its own:
 
 - The signature is ES256. Its header has `iat` and names the trusted certificate, and it has
   none of the header parameters that the crate refuses.
@@ -149,7 +153,7 @@ refusal is a [`TrustedListError`] of its own:
   which a reader must not pass over.
 - The sequence number is not below the one that the caller gives. The caller keeps
   [`TrustedList::sequence_number`] for the next read.
-- Each service is one for issuance or revocation of PID, and states no status.
+- Each service is one for issuance or revocation of the profile's kind, and states no status.
 
 [`TrustedList::provider`] compares the bytes of a certificate with the listed ones. The list has
 no history, so it answers for the present only, and nothing once `NextUpdate` passes. A service
@@ -170,7 +174,7 @@ nothing.
     [`TrustedList::provider`] gives is not unique.
   - A credential can have no claim `status`, or another mechanism in it. Neither says that the
     credential is valid. The caller decides if it accepts such a credential.
-- **A certificate.** A provider of PID that is no longer one, or a certificate that it gave up,
+- **A certificate.** A listed provider that is no longer one, or a certificate that it gave up,
   is removed from the list. A list that is kept still has it until `NextUpdate`, which can be six
   months, so fetch the list more often. Read the newer list with the sequence number that was
   accepted before, so that an older one is not accepted again.
@@ -180,8 +184,8 @@ because `thin-rust-x509` 0.1.0 does not decode distribution points.
 
 ## Limits
 
-The crate reads one trusted list, that of the providers of PID. It reads no list of the providers
-of wallets or of attestations. A certificate that [`IssuerCertificate::read`] reads is not yet one
+The crate reads the lists of annexes D, E and F of TS 119 602. It reads no list of annex G (wallet
+relying party registration), H (public sector bodies) or I (registrars). A certificate that [`IssuerCertificate::read`] reads is not yet one
 to trust, and the crate leaves these rules to the caller:
 
 - A certificate has a path to a trusted list, its signature holds, and nobody revoked it.
@@ -201,7 +205,9 @@ to trust, and the crate leaves these rules to the caller:
   list that is signed with such a key is refused.
 - The header of a list names its signer by `x5t#S256` or `x5c`. `x5t#o` and `sigX5ts` are not
   read, and no path is built from the certificates of `x5c`.
-- A list is checked for what [its section](#the-list-of-the-providers-of-pid) names, not against the JSON schema of ETSI.
+- A list is checked for what [its section](#the-lists-of-ts-119-602) names, not against the JSON schema of ETSI.
+- `ServiceInformationExtensions` are not read, so the reference number of a wallet solution, which
+  annex E puts in `ServiceUniqueIdentifier`, is neither checked nor given.
 - `status` is checked for its `status_list` only. Another mechanism is not checked. The form of
   `uri` is checked only as a non-empty text, not as a URI.
 - A non-qualified attestation signed with a qualified certificate cannot be told apart from one

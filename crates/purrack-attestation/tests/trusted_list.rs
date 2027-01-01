@@ -11,8 +11,8 @@
 #![expect(clippy::unwrap_used, reason = "a failed step fails its test")]
 
 use purrack_attestation::{
-    IssuerCertificate, IssuerCertificateError, MAX_LIST_BYTES, ServiceType, TrustedList,
-    TrustedListError,
+    IssuerCertificate, IssuerCertificateError, ListProfile, MAX_LIST_BYTES, ServiceType,
+    TrustedList, TrustedListError,
 };
 use purrack_exchange::UnixTime;
 use purrack_sdjwt::{Es256SigningKey, Jws, SdJwtError, SigningKey};
@@ -172,7 +172,7 @@ fn read_at(
     now: UnixTime,
     last_accepted: Option<u64>,
 ) -> Result<TrustedList, TrustedListError> {
-    TrustedList::read(text, &der(COMMISSION), now, last_accepted)
+    TrustedList::read(text, ListProfile::Pid, &der(COMMISSION), now, last_accepted)
 }
 
 fn read(payload: &str) -> Result<TrustedList, TrustedListError> {
@@ -288,6 +288,60 @@ fn a_provider_states_the_status_of_its_own_credentials() {
 }
 
 #[test]
+fn each_profile_accepts_its_own_list_and_refuses_the_others() {
+    // The names of annexes E and F, in place of those of annex D in `LIST`.
+    for (profile, name, service) in [
+        (ListProfile::Wallet, "WalletProvidersList", "WalletSolution"),
+        (ListProfile::WrpAc, "WRPACProvidersList", "WRPAC"),
+    ] {
+        let own = LIST
+            .replace("EUPIDProvidersList", &format!("EU{name}"))
+            .replace("PIDProvidersList/StatusDetn", &format!("{name}/StatusDetn"))
+            .replace("PIDProviders/schemerules", &format!("{name}/schemerules"))
+            .replace("SvcType/PID/", &format!("SvcType/{service}/"));
+        let list = read_as(&own, profile).unwrap();
+        let issued = list.provider(&[1, 2, 3], ServiceType::Issuance, NOW);
+        assert_eq!(issued, Ok(Some("Identity")), "{name}");
+        // Each of the other profiles refuses it at the list type.
+        for other in [ListProfile::Pid, ListProfile::Wallet, ListProfile::WrpAc] {
+            if other != profile {
+                let refused = read_as(&own, other).unwrap_err();
+                assert_eq!(refused, TrustedListError::Field("LoTEType"), "{name}");
+            }
+        }
+        // The services of annex D are not those of the other annexes.
+        let pid_services = LIST.replace("EUPIDProvidersList", &format!("EU{name}"));
+        let pid_services = pid_services
+            .replace("PIDProvidersList/StatusDetn", &format!("{name}/StatusDetn"))
+            .replace("PIDProviders/schemerules", &format!("{name}/schemerules"));
+        let refused = read_as(&pid_services, profile).unwrap_err();
+        assert_eq!(refused, TrustedListError::ServiceType, "{name}");
+    }
+    for other in [ListProfile::Wallet, ListProfile::WrpAc] {
+        let refused = read_as(LIST, other).unwrap_err();
+        assert_eq!(refused, TrustedListError::Field("LoTEType"));
+    }
+    let list = read_as(LIST, ListProfile::Pid).unwrap();
+    assert_eq!(list.profile(), ListProfile::Pid);
+}
+
+#[test]
+fn a_pointer_to_a_list_of_another_profile_is_refused() {
+    let wallet = LIST.replace(
+        r#""LoTEQualifiers": [{"LoTEType": "http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList"}]"#,
+        r#""LoTEQualifiers": [{"LoTEType": "http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList"}]"#,
+    );
+    let refused = read_as(&wallet, ListProfile::Pid).unwrap_err();
+    assert_eq!(refused, TrustedListError::Field("PointersToOtherLoTE"));
+}
+
+/// `LIST` signed by the key of `D`, read under this profile.
+fn read_as(payload: &str, profile: ListProfile) -> Result<TrustedList, TrustedListError> {
+    let text = sign(&header(COMMISSION), payload, &D);
+    TrustedList::read(&text, profile, &der(COMMISSION), NOW, None)
+}
+
+#[test]
 fn a_list_over_the_size_limit_is_refused() {
     let text = "a".repeat(MAX_LIST_BYTES + 1);
     let refused = read_at(&text, NOW, None).unwrap_err();
@@ -348,7 +402,7 @@ fn a_header_that_does_not_name_the_trusted_certificate_is_refused() {
 #[test]
 fn a_signer_with_another_kind_of_key_is_refused() {
     let text = sign(&header(CURVE), LIST, &D);
-    let refused = TrustedList::read(&text, &der(CURVE), NOW, None).unwrap_err();
+    let refused = TrustedList::read(&text, ListProfile::Pid, &der(CURVE), NOW, None).unwrap_err();
     assert_eq!(refused, TrustedListError::SignerKey);
 }
 
@@ -369,7 +423,7 @@ fn a_signer_of_another_country_or_operator_is_refused() {
     // `SEAL` has the organisation that this list names, but its country is Germany.
     let german = changed("Synthetic Commission", "Synthetic Ages GmbH");
     let text = sign(&header(SEAL), &german, &D);
-    let refused = TrustedList::read(&text, &der(SEAL), NOW, None).unwrap_err();
+    let refused = TrustedList::read(&text, ListProfile::Pid, &der(SEAL), NOW, None).unwrap_err();
     assert_eq!(refused, TrustedListError::SignerSubject);
 }
 
