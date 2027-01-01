@@ -145,9 +145,9 @@ type for issuance and one for revocation. The list of registrars has one, `Servi
 for the certificate that verifies the register data. The crate does not read that data.
 
 `PubEaa`, by annex H, is the profile whose services state a status. Its list keeps a history and has
-no pointer to itself. A certificate counts only if its service was `notified`, and its starting time
-had come, when the list was read. A `withdrawn` service gives nothing. History entries are not read,
-and a service without a certificate lists nothing.
+no pointer to itself. A certificate of a `notified` service counts from the starting time of that
+status on, or at once if the list states none. A `withdrawn` service gives nothing. History entries
+are not read, and a service that names its key without a certificate lists nothing.
 
 [`TrustedList::read`] takes the compact `JAdES` baseline B signature of the list, the profile that
 it must follow, the DER bytes of the certificate that the caller trusts to sign it, the present time
@@ -166,10 +166,10 @@ checks, and each refusal is a [`TrustedListError`] of its own:
   [`TrustedList::sequence_number`] for the next read.
 - Each service has a service type of the profile, and states a status only where the profile uses one.
 
-[`TrustedList::provider`] compares the bytes of a certificate with the listed ones. The list has
-no history, so it answers for the present only, and nothing once `NextUpdate` passes. A service
-without a type is refused, and so is a closed list, which has no next update. The crate fetches
-nothing.
+[`TrustedList::provider`] compares the bytes of a certificate with the listed ones. The crate reads
+no history, so the list answers for the present only, and nothing once `NextUpdate` passes. A
+service without a type is refused, and so is a closed list, which has no next update. The crate
+fetches nothing.
 
 ## Revocation
 
@@ -185,10 +185,10 @@ nothing.
     [`TrustedList::provider`] gives is not unique.
   - A credential can have no claim `status`, or another mechanism in it. Neither says that the
     credential is valid. The caller decides if it accepts such a credential.
-- **A certificate.** A listed provider that is no longer one, or a certificate that it gave up,
-  is removed from the list. A list that is kept still has it until `NextUpdate`, which can be six
-  months, so fetch the list more often. Read the newer list with the sequence number that was
-  accepted before, so that an older one is not accepted again.
+- **A certificate.** A listed provider that is no longer one, or a certificate that it gave up, is
+  removed from the list, or under annex H has its service withdrawn. A list that is kept still has
+  it until `NextUpdate`, which can be six months, so fetch the list more often. Read the newer list
+  with the sequence number that was accepted before, so that an older one is not accepted again.
 
 Neither a CRL nor OCSP is checked, for the certificate that signs the list or for a listed one,
 because `thin-rust-x509` 0.1.0 does not decode distribution points.

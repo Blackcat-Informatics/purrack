@@ -142,7 +142,8 @@ const WHOLE_HISTORY: u64 = 65_535;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ServiceType {
     /// The service issues what the list's provider issues: person identification data, a wallet
-    /// solution or a wallet relying party access certificate, by the profile.
+    /// solution, a wallet relying party access certificate or a public-sector attestation, by the
+    /// profile.
     Issuance,
     /// The service states the validity of what the list's provider issues, by the profile.
     Revocation,
@@ -240,19 +241,30 @@ impl core::error::Error for TrustedListError {
 #[derive(Clone, Debug)]
 struct Provider {
     name: String,
-    services: Vec<(ServiceType, Vec<u8>)>,
+    services: Vec<Listed>,
+}
+
+/// One certificate that a service lists.
+#[derive(Clone, Debug)]
+struct Listed {
+    service: ServiceType,
+    /// The starting time of the status in microseconds since the epoch, or 0 without one.
+    since: u64,
+    der: Vec<u8>,
 }
 
 impl Provider {
-    fn lists(&self, service: ServiceType, certificate: &[u8]) -> bool {
+    fn lists(&self, service: ServiceType, certificate: &[u8], now: UnixTime) -> bool {
         let mut services = self.services.iter();
-        services.any(|(kind, listed)| *kind == service && listed == certificate)
+        services.any(|listed| {
+            listed.service == service && listed.since <= now.micros() && listed.der == certificate
+        })
     }
 }
 
 /// A list of providers whose signature and scheme were checked, for one [`ListProfile`].
 ///
-/// It answers for the present and no earlier time, since the profile has no history. Once
+/// It answers for the present and no earlier time, since no history is read. Once
 /// [`TrustedList::next_update`] passes it answers nothing, and the caller reads a newer list.
 ///
 /// # Limits
@@ -300,8 +312,9 @@ impl TrustedList {
     /// - Each service states a type of the profile's table (D.3, E.3, F.3, H.3 or I.3). A
     ///   service without a type is refused, since nothing says what its certificates are for.
     /// - Except under annex H, no service states a status. Under annex H each states `notified`
-    ///   or `withdrawn` and a `StatusStartingTime`. Only a service that is `notified`, with that
-    ///   time not after `now`, lists its certificates. History entries are not read.
+    ///   or `withdrawn`, and can state a `StatusStartingTime`. A `withdrawn` service lists
+    ///   nothing. A `notified` one lists its certificates from that time on, or at once without
+    ///   one. History entries are not read.
     ///
     /// `profile` fixes the list type, the status approach, the scheme rules and the service types
     /// that the list must have, so a list of another profile is refused.
@@ -338,7 +351,7 @@ impl TrustedList {
             sequence_number,
             profile,
             next_update,
-            providers: read_providers(list, &values, now)?,
+            providers: read_providers(list, &values)?,
         })
     }
 
@@ -364,7 +377,9 @@ impl TrustedList {
     /// `None` if no provider does.
     ///
     /// A listed certificate of an authority does not match a certificate that it issued. A
-    /// provider revokes a certificate by having it removed, so only a newer list shows that.
+    /// provider revokes a certificate by having it removed, or under annex H by having its
+    /// service withdrawn, so only a newer list shows that. Under annex H a certificate matches
+    /// from the starting time of its status on.
     /// The name is for people. Two providers can have the same one, so do not compare names.
     ///
     /// # Errors
@@ -378,7 +393,7 @@ impl TrustedList {
     ) -> Result<Option<&str>, TrustedListError> {
         self.check_current(now)?;
         let mut providers = self.providers.iter();
-        let provider = providers.find(|provider| provider.lists(service, certificate));
+        let provider = providers.find(|provider| provider.lists(service, certificate, now));
         Ok(provider.map(|provider| provider.name.as_str()))
     }
 
@@ -401,8 +416,8 @@ impl TrustedList {
     ) -> Result<bool, TrustedListError> {
         self.check_current(now)?;
         Ok(self.providers.iter().any(|provider| {
-            provider.lists(ServiceType::Issuance, issuer)
-                && provider.lists(ServiceType::Revocation, signer)
+            provider.lists(ServiceType::Issuance, issuer, now)
+                && provider.lists(ServiceType::Revocation, signer, now)
         }))
     }
 
@@ -462,7 +477,7 @@ fn check_signer(
     Ok(())
 }
 
-/// Check the fixed values of the profile's table: D.1, E.1, F.1 or I.1.
+/// Check the fixed values of the profile's table: D.1, E.1, F.1, H.1 or I.1.
 fn check_scheme(scheme: &Object, values: &Values) -> Result<(), TrustedListError> {
     let require = |name, holds: bool| holds.then_some(()).ok_or(TrustedListError::Field(name));
     let version = scheme.get("LoTEVersionIdentifier").and_then(Value::as_u64);
@@ -582,11 +597,7 @@ fn check_sequence(scheme: &Object, last_accepted: Option<u64>) -> Result<u64, Tr
 }
 
 /// The providers. A list with none has no `TrustedEntitiesList`.
-fn read_providers(
-    list: &Value,
-    values: &Values,
-    now: UnixTime,
-) -> Result<Vec<Provider>, TrustedListError> {
+fn read_providers(list: &Value, values: &Values) -> Result<Vec<Provider>, TrustedListError> {
     let Some(entities) = list.get("TrustedEntitiesList") else {
         return Ok(Vec::new());
     };
@@ -594,15 +605,11 @@ fn read_providers(
     let entities = entities.ok_or(TrustedListError::Field("TrustedEntitiesList"))?;
     entities
         .iter()
-        .map(|entity| read_provider(entity, values, now))
+        .map(|entity| read_provider(entity, values))
         .collect()
 }
 
-fn read_provider(
-    entity: &Value,
-    values: &Values,
-    now: UnixTime,
-) -> Result<Provider, TrustedListError> {
+fn read_provider(entity: &Value, values: &Values) -> Result<Provider, TrustedListError> {
     let names = entity
         .get("TrustedEntityInformation")
         .and_then(|information| information.get("TEName"))
@@ -628,18 +635,17 @@ fn read_provider(
         services: Vec::new(),
     };
     for service in services {
-        read_service(service, values, now, &mut provider.services)?;
+        read_service(service, values, &mut provider.services)?;
     }
     Ok(provider)
 }
 
-/// Add each certificate of `service` to `into`, for a service of the profile `values` that is
-/// in force at `now`.
+/// Add each certificate of `service` to `into`, for a service of the profile `values`. A
+/// withdrawn service adds none.
 fn read_service(
     service: &Value,
     values: &Values,
-    now: UnixTime,
-    into: &mut Vec<(ServiceType, Vec<u8>)>,
+    into: &mut Vec<Listed>,
 ) -> Result<(), TrustedListError> {
     let information = service.get("ServiceInformation").and_then(Value::as_object);
     let information = information.ok_or(TrustedListError::Field("ServiceInformation"))?;
@@ -649,32 +655,39 @@ fn read_service(
     let mut known = values.services.iter();
     let kind = known.find(|(name, _)| stated == Some(*name));
     let kind = kind.ok_or(TrustedListError::ServiceType)?.1;
-    let in_force = match values.statuses {
+    let since = match values.statuses {
         None if information.contains_key("ServiceStatus")
             || information.contains_key("StatusStartingTime") =>
         {
             return Err(TrustedListError::ServiceStatus);
         }
-        None => true,
+        None => 0,
         Some((notified, withdrawn)) => {
             let status = information.get("ServiceStatus").and_then(Value::as_str);
             if status != Some(notified) && status != Some(withdrawn) {
                 return Err(TrustedListError::ServiceStatus);
             }
-            let start = date(information, "StatusStartingTime")?;
-            let start = u64::try_from(start).map_or(0, |start| start.saturating_mul(1_000_000));
-            status == Some(notified) && start <= now.micros()
+            // Clause 6.6.0 makes the starting time optional.
+            let start = match information.get("StatusStartingTime") {
+                Some(_) => date(information, "StatusStartingTime")?,
+                None => 0,
+            };
+            if status == Some(withdrawn) {
+                return Ok(());
+            }
+            u64::try_from(start).map_or(0, |start| start.saturating_mul(1_000_000))
         }
     };
-    if !in_force {
-        return Ok(());
-    }
     let certificates = information
         .get("ServiceDigitalIdentity")
         .and_then(|identity| identity.get("X509Certificates"))
         .and_then(Value::as_array);
     // A profile with statuses lets a service name its key in another way, which lists nothing.
-    if certificates.is_none() && values.statuses.is_some() {
+    let names_it_another_way = information
+        .get("ServiceDigitalIdentity")
+        .and_then(Value::as_object)
+        .is_some_and(|identity| !identity.contains_key("X509Certificates"));
+    if names_it_another_way && values.statuses.is_some() {
         return Ok(());
     }
     let certificates = certificates
@@ -687,7 +700,11 @@ fn read_service(
             .and_then(decode_certificate)
             .filter(|der| !der.is_empty())
             .ok_or(TrustedListError::Certificate)?;
-        into.push((kind, der));
+        into.push(Listed {
+            service: kind,
+            since,
+            der,
+        });
     }
     Ok(())
 }
