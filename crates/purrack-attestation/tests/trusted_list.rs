@@ -302,7 +302,6 @@ fn each_profile_accepts_its_own_list_and_refuses_the_others() {
         let list = read_as(&own, profile).unwrap();
         let issued = list.provider(&[1, 2, 3], ServiceType::Issuance, NOW);
         assert_eq!(issued, Ok(Some("Identity")), "{name}");
-        // Under the profile of PID, the list type is the first value that differs.
         // Each of the other profiles refuses it at the list type.
         for other in [ListProfile::Pid, ListProfile::Wallet, ListProfile::WrpAc] {
             if other != profile {
@@ -318,8 +317,10 @@ fn each_profile_accepts_its_own_list_and_refuses_the_others() {
         let refused = read_as(&pid_services, profile).unwrap_err();
         assert_eq!(refused, TrustedListError::ServiceType, "{name}");
     }
-    let refused = read_as(LIST, ListProfile::Wallet).unwrap_err();
-    assert_eq!(refused, TrustedListError::Field("LoTEType"));
+    for other in [ListProfile::Wallet, ListProfile::WrpAc] {
+        let refused = read_as(LIST, other).unwrap_err();
+        assert_eq!(refused, TrustedListError::Field("LoTEType"));
+    }
     let list = read_as(LIST, ListProfile::Pid).unwrap();
     assert_eq!(list.profile(), ListProfile::Pid);
 }

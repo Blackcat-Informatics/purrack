@@ -174,7 +174,7 @@ nothing.
     [`TrustedList::provider`] gives is not unique.
   - A credential can have no claim `status`, or another mechanism in it. Neither says that the
     credential is valid. The caller decides if it accepts such a credential.
-- **A certificate.** A provider of PID that is no longer one, or a certificate that it gave up,
+- **A certificate.** A listed provider that is no longer one, or a certificate that it gave up,
   is removed from the list. A list that is kept still has it until `NextUpdate`, which can be six
   months, so fetch the list more often. Read the newer list with the sequence number that was
   accepted before, so that an older one is not accepted again.

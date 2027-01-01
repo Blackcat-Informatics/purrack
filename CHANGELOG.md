@@ -33,7 +33,7 @@
   usage and the role that it states by ETSI TS 119 412-6 and EN 319 412-5. It
   reads the signed lists of the providers of person identification data, of wallets
   and of wallet relying party access certificates by ETSI TS 119 602, annexes D to
-  F, and checks its signature, scheme, next update and sequence number. It names
+  F, and checks their signature, scheme, next update and sequence number. It names
   whose certificate may state the status of a provider's data, and
   answers nothing past the next update. It checks neither a CRL nor OCSP.
 - Add `purrack-solid`: a Solid client that reads a WebID profile, its storage,
