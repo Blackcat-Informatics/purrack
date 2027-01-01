@@ -382,9 +382,9 @@ fn with_verifier_info(info: &str) -> Result<PresentationRequest, RequestError> {
 #[test]
 fn a_registration_certificate_in_verifier_info_is_the_one_the_request_carries() {
     let compact = registration_text();
-    // The registrar's element comes first, as a conforming request carries both.
+    // The registrar's element comes first, as a request that carries both does.
     let info = format!(
-        r#"[{{"format": "registrar_dataset", "data": {{"identifier": "VATDE-123456789"}}}},
+        r#"[{REGISTRAR},
             {{"format": "registration_cert", "data": "{}"}}]"#,
         url(compact.as_bytes())
     );
@@ -514,6 +514,26 @@ fn registrar_dataset_with_a_missing_or_refused_member_is_refused() {
             "credential",
         ),
         (
+            "\"intendedUseIdentifier\": \"use-1\"",
+            "\"intendedUseIdentifier\": \"use-1\", \"credential\": [{\"format\": \"dc+sd-jwt\", \"meta\": null}]",
+            "credential",
+        ),
+        (
+            "\"intendedUseIdentifier\": \"use-1\"",
+            "\"intendedUseIdentifier\": \"use-1\", \"credential\": [{\"format\": \"dc+sd-jwt\", \"meta\": 7}]",
+            "credential",
+        ),
+        (
+            "\"identifier\": [{\"type\": \"http://data.europa.eu/eudi/id/VATIN\", \"identifier\": \"DE123456789\"}]",
+            "\"identifier\": []",
+            "identifier",
+        ),
+        (
+            "\"content\": \"Verify age\"",
+            "\"content\": \"\"",
+            "purpose",
+        ),
+        (
             "\"registryURI\": \"https://registrar.test/api\"",
             "\"registryURI\": \"\"",
             "registryURI",
@@ -552,6 +572,10 @@ fn registrar_dataset_with_a_missing_or_refused_member_is_refused() {
     for (old, new, name) in cases {
         assert_eq!(refusal(old, new), Err(RequestError::Field(name)), "{new}");
     }
+}
+
+#[test]
+fn registrar_element_that_is_refused_as_a_whole() {
     // The element that names credentials, or a second one, or empty data, is refused as a whole.
     let with_ids = REGISTRAR.replacen(
         "\"format\": \"registrar_dataset\"",
