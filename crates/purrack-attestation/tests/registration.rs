@@ -318,15 +318,17 @@ fn a_claim_that_is_not_registered_is_excess() {
         excess(&query(r#""urn:eudi:pid:1""#, second)),
         Ok(vec![Excess::Claim { query: 0, claim: 1 }])
     );
-    // A namespace of an mdoc does not cover its elements, and an element covers itself only.
-    let registered = changed(
-        r#""eu.europa.ec.eudi.pid.1", "age_over_18""#,
-        r#""eu.europa.ec.eudi.pid.1""#,
+    // A registered element of an array is not the whole array.
+    let registered = changed("[\"nationalities\", null]", "[\"nationalities\", 0]");
+    let every = query(
+        r#""urn:eudi:pid:1""#,
+        r#"{"path": ["nationalities", null]}"#,
     );
-    let mdoc = r#"[{"format": "mso_mdoc", "meta": {"doctype_value": "eu.europa.ec.eudi.pid.1"},
-        "claims": [{"path": ["eu.europa.ec.eudi.pid.1", "age_over_18"]}]}]"#;
-    let found = read(&registered).unwrap().excess(&queries(mdoc));
-    assert_eq!(found, Ok(first));
+    let found = read(&registered).unwrap().excess(&queries(&every));
+    assert_eq!(found, Ok(first.clone()));
+    let element = r#"[{"format": "mso_mdoc", "meta": {"doctype_value": "eu.europa.ec.eudi.pid.1"},
+        "claims": [{"path": ["eu.europa.ec.eudi.pid.1", "family_name"]}]}]"#;
+    assert_eq!(excess(element), Ok(first));
 }
 
 #[test]
@@ -353,6 +355,12 @@ fn a_query_that_cannot_be_compared_is_refused() {
         r#"{"format": "dc+sd-jwt", "meta": {}}"#,
         r#"{"format": "dc+sd-jwt", "meta": {"vct_values": []}}"#,
         r#"{"format": "mso_mdoc", "meta": {}}"#,
+        r#"{"format": "dc+sd-jwt", "meta": {"vct_values": ["urn:eudi:pid:1"]}, "claims": []}"#,
+        r#"{"format": "dc+sd-jwt", "meta": {"vct_values": ["urn:eudi:pid:1"]}, "claims": [{"path": ["address"]}], "claims": [{"path": ["family_name"]}]}"#,
+        r#"{"format": "dc+sd-jwt", "meta": {"vct_values": ["urn:eudi:pid:1"]}, "claims": [{"path": ["address"], "path": ["family_name"]}]}"#,
+        r#"{"format": "dc+sd-jwt", "meta": {"vct_values": ["urn:eudi:pid:1"], "vct_values": ["urn:test:other"]}}"#,
+        r#"{"format": "mso_mdoc", "meta": {"doctype_value": "eu.europa.ec.eudi.pid.1"}, "claims": [{"path": ["eu.europa.ec.eudi.pid.1"]}]}"#,
+        r#"{"format": "mso_mdoc", "meta": {"doctype_value": "eu.europa.ec.eudi.pid.1"}, "claims": [{"path": ["eu.europa.ec.eudi.pid.1", "age_over_18", "more"]}]}"#,
         r#"{"format": "dc+sd-jwt", "meta": {"vct_values": ["urn:eudi:pid:1"]}, "claims": {}}"#,
         r#"{"format": "dc+sd-jwt", "meta": {"vct_values": ["urn:eudi:pid:1"]}, "claims": [{"path": []}]}"#,
         r#"{"format": "dc+sd-jwt", "meta": {"vct_values": ["urn:eudi:pid:1"]}, "claims": [{"path": [-1]}]}"#,
@@ -401,6 +409,7 @@ fn a_registration_without_a_claim_that_it_needs_is_refused() {
         ("\"entitlements\":", "\"other\":", "entitlements"),
         ("\"vct_values\"", "\"other\"", "credentials"),
         ("[\"address\"]", "\"address\"", "credentials"),
+        ("\"age_over_18\"", "null", "credentials"),
     ] {
         let found = read(&changed(old, new)).unwrap_err();
         assert_eq!(found, RegistrationError::Field(field), "{old}");

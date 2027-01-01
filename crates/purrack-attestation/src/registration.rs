@@ -214,7 +214,8 @@ impl RegistrationCertificate {
     ///   `sigD`, `b64`, `x5t` or `crit`.
     /// - The first entry of `x5c` is `provider_der`, which is valid at `now` and whose key signed.
     /// - `sub` is a text that is not empty, and `status` has a `status_list` with `idx` and `uri`.
-    /// - `iat` is not after `now`. `exp` is optional. It is after `now`, and at most twelve
+    ///   `idx` is a JSON number. The numeric string that clause 6.2.6.1 names is refused.
+    /// - `iat` and `exp` are whole seconds. `iat` is not after `now`. `exp` is optional. It is after `now`, and at most twelve
     ///   calendar months after `iat`.
     /// - `entitlements` has at least one of clause A.2. Others in it are ignored.
     /// - `intermediary`, if it is there, has a `sub`. Clause 5.2.4 also calls that member
@@ -316,20 +317,28 @@ impl RegistrationCertificate {
     ///
     /// - Each type that a query names must be registered with its format.
     /// - Each claim must be registered for each of those types. A registered path covers what is
-    ///   below it in `dc+sd-jwt`, and only itself in `mso_mdoc`.
+    ///   below it in `dc+sd-jwt`. In `mso_mdoc` a path is a namespace and an element.
     /// - A registered credential without `claim` declares no claim, so each claim that a request
     ///   names there is too much.
-    /// - A claim that is registered with `values` covers a request for some of those values only.
+    /// - A claim that is registered with `values` covers a request for some of those values only. The
+    ///   values of two entries are not added together.
+    ///
+    /// Other members, such as `multiple` and `intent_to_retain`, are not compared, since the
+    /// registration has none of them.
     ///
     /// All the `claims` of a query count, also if its `claim_sets` offers a choice.
     ///
     /// # Errors
-    /// [`RegistrationError::Query`] if a query does not have the form that is compared.
+    /// [`RegistrationError::Query`] if a query does not have the form that is compared, or if a
+    /// name stands twice in it, in its `meta` or in one of its claims.
     pub fn excess(&self, queries: &[Value]) -> Result<Vec<Excess>, RegistrationError> {
         let mut excess = Vec::new();
         for (index, query) in queries.iter().enumerate() {
             let malformed = RegistrationError::Query(index);
             let asked = Registered::read(query, "claims").ok_or(malformed)?;
+            if query.get("claims").is_some() && asked.claims.is_empty() {
+                return Err(malformed);
+            }
             let same_type = |kind: &String| {
                 let credentials = self.credentials.iter();
                 credentials
@@ -344,7 +353,7 @@ impl RegistrationCertificate {
             for (claim, wanted) in asked.claims.iter().enumerate() {
                 let is_covered = |of_type: &Vec<&Registered>| {
                     let mut claims = of_type.iter().flat_map(|one| &one.claims);
-                    claims.any(|one| one.covers(wanted, &asked.format))
+                    claims.any(|one| one.covers(wanted))
                 };
                 if !registered.iter().all(is_covered) {
                     let query = index;
@@ -368,8 +377,9 @@ struct Registered {
 impl Registered {
     /// Read a credential whose claims are in the member `claims`.
     fn read(value: &Value, claims: &str) -> Option<Self> {
+        let value = unique(value)?;
         let format = text(value.get("format"))?;
-        let meta = value.get("meta")?.as_object()?;
+        let meta = unique(value.get("meta")?)?;
         let types = match format.as_str() {
             SD_JWT => {
                 let all = meta.get("vct_values")?.as_array()?;
@@ -382,7 +392,10 @@ impl Registered {
         let claims = match value.get(claims) {
             Some(claims) => {
                 let claims = claims.as_array()?;
-                claims.iter().map(Claim::read).collect::<Option<_>>()?
+                claims
+                    .iter()
+                    .map(|claim| Claim::read(claim, &format))
+                    .collect::<Option<_>>()?
             }
             None => Vec::new(),
         };
@@ -410,7 +423,8 @@ enum Step {
 }
 
 impl Claim {
-    fn read(value: &Value) -> Option<Self> {
+    fn read(value: &Value, format: &str) -> Option<Self> {
+        let value = unique(value)?;
         let path = value.get("path")?.as_array()?;
         let step = |step: &Value| match step {
             Value::Null => Some(Step::Every),
@@ -424,16 +438,18 @@ impl Claim {
             Some(values) => Some(values.as_array().filter(|all| !all.is_empty())?.clone()),
             None => None,
         };
-        (!path.is_empty()).then_some(Self { path, values })
+        // A path of an mdoc is a namespace and an element, by section 7.2.1.
+        let is_path = if format == MDOC {
+            matches!(path.as_slice(), [Step::Name(_), Step::Name(_)])
+        } else {
+            !path.is_empty()
+        };
+        is_path.then_some(Self { path, values })
     }
 
     /// Whether the registration of this claim covers the request for `wanted`.
-    fn covers(&self, wanted: &Self, format: &str) -> bool {
-        let reaches = if format == MDOC {
-            self.path.len() == wanted.path.len()
-        } else {
-            self.path.len() <= wanted.path.len()
-        };
+    fn covers(&self, wanted: &Self) -> bool {
+        let reaches = self.path.len() <= wanted.path.len();
         let mut steps = self.path.iter().zip(&wanted.path);
         let same = steps.all(|(own, other)| {
             own == other || matches!((own, other), (Step::Every, Step::Index(_)))
@@ -448,6 +464,13 @@ impl Claim {
         };
         reaches && same && has_values
     }
+}
+
+/// The object in `value`, if no name in it stands twice. Readers differ on which of two equal
+/// names counts, so another reader could answer more than what was compared.
+fn unique(value: &Value) -> Option<&Object> {
+    let object = value.as_object()?;
+    object.first_duplicate().is_none().then_some(object)
 }
 
 /// The text in `value`, if it is one that is not empty.
@@ -481,7 +504,8 @@ fn check_times(claims: &Object, now: UnixTime) -> Result<(), RegistrationError> 
     Ok(())
 }
 
-/// Check that `status` names a place in a status list, by GEN-6.2.6.1-04.
+/// Check that `status` names a place in a status list, by GEN-6.2.6.1-04. That clause calls
+/// `idx` a numeric string, and annex C and RFC 10100 have a number, as the reader of the list does.
 fn check_status(claims: &Object) -> Result<(), RegistrationError> {
     let list = claims.get("status").and_then(|one| one.get("status_list"));
     let has_place = list.is_some_and(|list| {

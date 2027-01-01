@@ -203,7 +203,8 @@ trusts. The wallet then does these steps:
 4. Read the status list that `status` names, with [`purrack-status`](../purrack-status/README.md).
 
 A registered credential without `claim` declares no claim, so each claim that a request names there
-is too much. A query that accepts several types needs the claim registered for each of them.
+is too much. A query that accepts several types needs the claim registered for each of them. A query
+in which a name stands twice is refused, since another reader could take the other value.
 
 Clause 5.2.4 names the intermediary in two ways, `intermediary.sub` and `act.sub`. The crate reads
 the first. It refuses a certificate whose `act` names another party or stands alone, so that it never
@@ -262,6 +263,8 @@ one to trust, and the crate leaves these rules to the caller:
   annex E puts in `ServiceUniqueIdentifier`, is neither checked nor given.
 - `ServiceName` and `ServiceSupplyPoint` are not read, so the name and the address of a register,
   which annex I puts there, are neither checked nor given.
+- The `idx` in the `status` of a registration certificate is a JSON number, as in annex C of TS 119
+  475 and in RFC 10100. The numeric string that its clause 6.2.6.1 names is refused.
 - A registration certificate in the form of a CBOR Web Token is not read. `status`, `policy_id` and
   the texts for display are not checked beyond the place in the status list. A relying party that is
   a natural person is refused by [`RegistrationCertificate::check_requester`], since the reader of
